@@ -80,6 +80,9 @@ pub enum Error {
     /// diagonal does not have, an origin given twice or the wrong number of
     /// values in origin order (`reserving-v02.md` decision 22).
     Apriori(String),
+    /// A link ratio exclusion (`Development::exclude`) names no observed
+    /// link ratio of the segment fitted (`reserving-v02.md` decision 40).
+    LinkExclusion(String),
     /// A method setting is out of its range; `expected` describes the range.
     InvalidSetting {
         name: &'static str,
@@ -200,17 +203,18 @@ pub enum Error {
     /// `alpha` other than 1, link ratio exclusions) is
     /// [`NotSupported`](Self::NotSupported).
     ClaimsDevelopment(&'static str),
-    /// Re-reserving failed in `failed` of `n_sims` simulations of the
-    /// one-year bootstrap; `source` is one of the failures (the first in
-    /// the order of their messages, so the same whatever the threads).
+    /// In the one-year or multi-year bootstrap, `failed` of `n_sims`
+    /// simulations failed during the draw or re-reserving. `source` is
+    /// the first failure in the order of their messages, independent of
+    /// thread scheduling.
     OneYear {
         failed: usize,
         n_sims: usize,
         source: Box<Error>,
     },
-    /// The tail could not be refitted on the pseudo factors of `failed` of
-    /// `n_sims` simulations of a bootstrap's lifetime view; `source` is one
-    /// of the failures (the first in the order of their messages).
+    /// In the lifetime bootstrap, `failed` of `n_sims` simulations failed
+    /// during refitting or projection. This includes a failed tail fit.
+    /// `source` is the first failure in the order of their messages.
     TailRefit {
         failed: usize,
         n_sims: usize,
@@ -317,6 +321,7 @@ impl fmt::Display for Error {
             Self::Inflation(why) => write!(f, "inflation: {why}"),
             Self::Bayes(why) => write!(f, "Bayesian reserving: {why}"),
             Self::Apriori(why) => write!(f, "apriori: {why}"),
+            Self::LinkExclusion(why) => write!(f, "exclude: {why}"),
             Self::Excess(why) => write!(f, "excess layer: {why}"),
             Self::PatternDraws(why) => write!(f, "pattern draws: {why}"),
             Self::Completed(why) => write!(f, "completed triangle: {why}"),
@@ -345,10 +350,24 @@ impl fmt::Display for Error {
                 failed,
                 n_sims,
                 source,
-            } => write!(
-                f,
-                "bootstrap: the tail could not be refitted in {failed} of {n_sims} simulations, for example: {source}"
-            ),
+            } => {
+                // The lifetime view groups all failed simulations in this
+                // variant. Keep the original message for actual tail errors.
+                let mut cause = source.as_ref();
+                while let Self::InSegment { source, .. } = cause {
+                    cause = source;
+                }
+                let what = match cause {
+                    Self::Tail(_) | Self::InvalidTail(_) => {
+                        "bootstrap: the tail could not be refitted"
+                    }
+                    _ => "bootstrap failed",
+                };
+                write!(
+                    f,
+                    "{what} in {failed} of {n_sims} simulations, for example: {source}"
+                )
+            }
             Self::Core(e) => e.fmt(f),
         }
     }

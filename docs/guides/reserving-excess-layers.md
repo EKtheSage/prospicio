@@ -10,7 +10,7 @@ unstable or fails.
 
 The usual method derives the layer's development from the dense ground-up
 triangle and a claim size distribution, then blends it with the layer's own
-data. `prospicio.reserving` has the parts (#192, design note
+data. `prospicio.reserving` has the parts (see
 `docs/design/reserving-excess.md`):
 
 * `ExcessPattern.from_ground_up` derives a layer pattern under a scale shift
@@ -75,7 +75,7 @@ The higher the layer, the larger its factor (near 2 on the highest). The
 layer's own triangle shows this only late, so the rest of this guide takes the
 factors from the dense ground-up triangle.
 
-## 2. Bloom and Patrik's example: the pitfall and the cure
+## 2. Bloom and Patrik's example: inflation bias and the scale-shift fix
 
 Year One has four claims, reported at 100, 375, 250 and 500 at 12 months.
 Ground-up losses develop by 3.60 from 12 to 24 months and by 1.25 from 24 to
@@ -126,7 +126,7 @@ Year 2, 24 months    3230.50  3,231
 Year 3, 12 months     264.69    265
 ```
 
-The trap is to develop this excess triangle alone. Inflation moved more of
+Developing this excess triangle directly introduces a bias. Inflation moved more of
 Year Two's claims above the deductible early, so the 12 to 24 month factor,
 from Years One and Two, overstates the development of Year Three:
 
@@ -159,7 +159,8 @@ True ultimate          4,677.5  4,678
 Overstatement (%)         22.5   22.5
 ```
 
-The cure is to trend the severity, not the pattern: cut the layer from each
+The remedy is to trend the severity to each year's price level rather than
+trending the pattern: cut the layer from each
 year's claim sizes at that year's price level. The severity is each year's
 ultimate claims (450, 1,687.5, 1,125 and 2,250 at Year One's prices), a `Grid`
 of four equal point masses. A step of 112.5 hits all four exactly, so the layer
@@ -300,7 +301,7 @@ is the development of the losses excess of `k` times `c^(q_i - q_j)`; with the
 counts above `k` as the base it also has a ratio of `(q - 1)` terms.
 `ParetoShape` takes the threshold, a shape at every age and at ultimate, and
 the base that the column holds (`base="counts"`, or an `ExcessLayer`). The
-column then holds the base development, not the ground-up losses.
+column then holds the base development rather than the ground-up losses.
 
 ```python
 from prospicio.reserving import ParetoShape
@@ -667,7 +668,7 @@ Pass the weights to `selected`:
 `ChainLadder(tail=p.tail, **p.selected(w))`.
 
 One book cannot rank the methods, because a few large claims decide the result.
-So we simulate a hundred books (seeds 1 to 100, the same model) and compare the
+So we simulate 100 books independently from the same model and compare the
 error of each layer's total ultimate under four methods: the layer's own chain
 ladder, the derived pattern, the blend with `k = 20`, and the BF with the derived
 pattern. Mean error and root mean square error (RMSE) are relative to the mean
@@ -807,7 +808,7 @@ prints only the exact prior. `fit.reserves` is the predictive distribution of
 the reserve.
 
 The layer has one share, so its error is common to every origin.
-`LayerSharePrior` models it so by default (`share_dependence="common"`, #518):
+`LayerSharePrior` models it so by default (`share_dependence="common"`):
 one gamma multiplier with mean 1 and cv `share_cv` applies to every origin's
 prior and is drawn with the other parameters, so all origins update the share
 together. `"per_origin"` draws an independent error at each origin. Each
@@ -834,11 +835,11 @@ each origin stays near its prior with the loss ratio's own cv, so the common
 share gives the narrower fitted interval.
 
 On a validation layer (a quarter of GenIns's paid triangle, in
-`knowledge/findings/excess-bayes-prior.md`), the mean total-reserve sd over seeds
-1 to 20 (common share) or 10 (independent errors) was about 497,000 at a share
+`knowledge/findings/excess-bayes-prior.md`), the average total-reserve SD across
+20 fits (common share) or 10 fits (independent errors) was about 497,000 at a share
 cv of 0.3 under the common share, and rose only about 2% as the cv went to 1.5.
 Under independent errors it rose from 514,000 to 730,000 (about 42%). One fit's
-sd moves by about 1.5% between seeds, so compare runs over several seeds. Where
+sd moves by about 1.5% between runs, so repeat the fit several times. Where
 the data cannot identify the share (few origins, or all origins immature), the
 common model's total stays wider.
 

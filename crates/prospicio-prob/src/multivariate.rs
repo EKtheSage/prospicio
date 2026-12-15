@@ -494,7 +494,6 @@ mod tests {
             PredictiveDistribution::from_gaussian(vec!["j".into()], keys(3), &mvn, n, 7).unwrap();
         let (m, c) = moments(pd.draw_matrix(), 3);
         for j in 0..3 {
-            // Within four standard errors of the mean.
             let se = (cov[j * 3 + j] / n as f64).sqrt();
             assert!((m[j] - mean[j]).abs() < 4.0 * se, "mean {j}: {}", m[j]);
         }

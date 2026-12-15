@@ -16,7 +16,10 @@ pub mod burr;
 pub mod capital;
 pub mod chf;
 pub mod copula;
+pub mod copula_serial;
+pub mod correlation;
 pub mod count_families;
+pub mod count_serial;
 pub mod counting;
 pub mod custom;
 pub mod discrete;
@@ -32,6 +35,8 @@ pub mod inverse_gamma;
 pub mod inverse_gaussian;
 #[cfg(feature = "arrow")]
 pub mod ipc;
+pub mod kappa;
+pub mod kumaraswamy;
 pub mod large_losses;
 pub mod levy;
 pub mod local_pareto;
@@ -48,6 +53,7 @@ pub mod portfolio;
 pub mod predictive;
 pub mod predictive_json;
 pub mod provenance;
+mod provenance_json;
 pub mod rearrangement;
 pub mod risk;
 pub mod rvine;
@@ -55,9 +61,11 @@ pub mod sampled;
 pub mod serial;
 pub mod severity;
 pub mod severity_fit;
+mod shape;
 pub mod size_of_loss;
 pub mod stable;
 pub mod statistics;
+pub mod target_fit;
 pub mod truncated;
 pub mod tweedie;
 pub mod vine;
@@ -87,6 +95,8 @@ pub use gamma::Gamma;
 pub use grid::{Discretization, DiscretizationReport, Grid};
 pub use inverse_gamma::InverseGamma;
 pub use inverse_gaussian::InverseGaussian;
+pub use kappa::Kappa;
+pub use kumaraswamy::Kumaraswamy;
 pub use large_losses::{FitStatistics, LargeLosses};
 pub use local_pareto::{
     LocalParetoApproximation, LocalParetoConversion, LogAffinePareto, local_pareto_to_piecewise,
@@ -109,3 +119,6 @@ pub use stable::{Stable, StableParameterization};
 pub use truncated::Truncated;
 pub use tweedie::Tweedie;
 pub use weibull::Weibull;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

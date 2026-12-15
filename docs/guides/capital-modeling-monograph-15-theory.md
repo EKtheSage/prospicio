@@ -634,8 +634,8 @@ unit pays. The other entries of Tables 4.6 to 4.8 agree to the four decimals
 printed, except the PH ratio for the worst year (1.9034 here, 1.9033 in the
 book) and the TVaR ratio for the total 36 (0.3940 here, 0.3941).
 
-These digits, like the dual power parameter (1.5952 here, 1.5951 in Table 4.5),
-show where each program's calibration stopped, not a different method.
+These last-digit differences, like the dual power parameter (1.5952 here versus
+1.5951 in Table 4.5), come from each program's solver stopping tolerance.
 prospicio solves for the premium of 53.565217 to about 1e-8, and its TVaR
 level, 0.27128713, is exact. A parameter a few millionths away prints the same
 and gives the book's digits:

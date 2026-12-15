@@ -52,9 +52,14 @@ loses a year at levels such as `p = 0.9`, `N = 10` (`1 - 0.9` is
 default VaR's comparison `r / N >= p`.
 
 `StatisticsGrid` names its columns `Mean`, `SD` (population),
-`CoV`, `Min`, `Max`, `Variance`, `Percentile <q>`, `TVaR <q>`,
-`Mean + <k> SD` and `Mean - <k> SD`, with the levels in percent as given,
-so a table from another tool can be joined on the names.
+`CoV`, `Min`, `Max`, `Variance`, `Percentile <q>`, `Percentile <q> - Mean`,
+`TVaR <q>`, `TVaR <q> - Mean`, `Mean + <k> SD` and `Mean - <k> SD`, in
+that order and with the levels in percent as given, so a table from
+another tool can be joined on the names. The two excesses over the mean
+(#1343) are there only when asked for (`var_excess_levels`,
+`tvar_excess_levels`): all of a grid's `Percentile <q> - Mean` follow all
+of its percentiles, and all of its `TVaR <q> - Mean` all of its TVaRs,
+each the cell of the same method less `Mean`.
 
 A bootstrap standard error of these statistics (`StatisticsGrid::bootstrap_se`)
 needs no resampled copy of the columns. A replicate is a count of how

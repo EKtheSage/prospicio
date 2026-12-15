@@ -215,7 +215,7 @@ calibrate_distortions <- function(x, premium, assets = NULL, extended = FALSE, f
 #'
 #' | `family` | parameter from `G` |
 #' |---|---|
-#' | `"ccoc"` | `r = G / (1 - G)` |
+#' | `"ccoc"` | \code{r = G / (1 - G)} |
 #' | `"ph"` | `rho = (1 - G) / (1 + G)` |
 #' | `"wang"` | `lambda = sqrt(2) qnorm((1 + G) / 2)` |
 #' | `"tsallis"` | `alpha = 1 / G - 1` |
@@ -335,11 +335,23 @@ S7::method(allocate, predictive_distribution) <- function(x, distortion, ...) {
 #' for each multiple, with levels in percent as given, so the names are
 #' stable keys to join on.
 #'
+#' The excess of a percentile or of a TVaR over the mean (the 99.5th
+#' percentile less the expected loss, say) is a cell too:
+#' `"Percentile <q> - Mean"` for each of `var_excess_levels`, after the
+#' percentiles, and `"TVaR <q> - Mean"` for each of `tvar_excess_levels`,
+#' after the TVaRs, read under `quantile` and `tvar` as [var_excess()] and
+#' [tvar_excess()] read them.
+#'
 #' @param x A numeric vector of draws, a [sampled] or a
 #'   [predictive_distribution] (one row per component).
 #' @param percentiles Percentiles, in percent, in `[0, 100]`.
 #' @param tvar_levels TVaR levels in percent.
 #' @param sd_multiples Multiples of the standard deviation.
+#' @param var_excess_levels The levels, in percent, of the percentiles
+#'   reported less the mean; none by default. They need not be among
+#'   `percentiles`.
+#' @param tvar_excess_levels The levels, in percent, of the TVaRs reported
+#'   less the mean; none by default. They need not be among `tvar_levels`.
 #' @param quantile `"inverted_cdf"` (the default, [VaR()]'s, R `type = 1`),
 #'   `"linear"` (`quantile(type = 7)`, numpy's default) or `"kth_largest"`
 #'   (the `k`-th largest draw, `k = max(1, floor((1 - p) n))`).
@@ -354,12 +366,17 @@ S7::method(allocate, predictive_distribution) <- function(x, distortion, ...) {
 #' st <- statistics(c(1, 2, 3, 4), 50, tvar_levels = 50,
 #'                  quantile = "linear", tvar = "linear")
 #' st[c("Percentile 50", "TVaR 50")]
+#' st <- statistics(c(1, 2, 3, 10), 75, tvar_levels = 50,
+#'                  var_excess_levels = 75, tvar_excess_levels = 50)
+#' st[c("Mean", "Percentile 75 - Mean", "TVaR 50 - Mean")]
 statistics <- function(x, percentiles, tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-                       sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact") {
+                       sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact",
+                       var_excess_levels = double(), tvar_excess_levels = double()) {
   one <- function(draws) {
     st <- rust_result(statistics_rust(
       as.double(draws), as.double(percentiles), as.double(tvar_levels),
-      as.double(sd_multiples), as.character(quantile), as.character(tvar)
+      as.double(sd_multiples), as.double(var_excess_levels), as.double(tvar_excess_levels),
+      as.character(quantile), as.character(tvar)
     ))
     stats::setNames(st$values, st$names)
   }
@@ -393,7 +410,8 @@ statistics <- function(x, percentiles, tvar_levels = c(99, 99.5, 99.6, 99.8, 99.
 #' @param hold_fixed `NULL`, or the fixed part of each column, of the same
 #'   kind as `x`: a vector for a vector, a list with the same names for a
 #'   list, a [predictive_distribution] with the same components for one.
-#' @param tvar_levels,sd_multiples,quantile,tvar As for [statistics()].
+#' @param tvar_levels,sd_multiples,quantile,tvar,var_excess_levels,tvar_excess_levels
+#'   As for [statistics()].
 #' @returns For draws or a [sampled], a named numeric vector of standard
 #'   errors. For a list, a data frame with an `item` column and one column
 #'   per statistic. For a [predictive_distribution], its `keys` data frame
@@ -405,7 +423,8 @@ statistics <- function(x, percentiles, tvar_levels = c(99, 99.5, 99.6, 99.8, 99.
 #' se["Mean"]
 bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed = NULL,
                          tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-                         sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact") {
+                         sd_multiples = c(1, 2, 3), quantile = "inverted_cdf", tvar = "exact",
+                         var_excess_levels = double(), tvar_excess_levels = double()) {
   columns_of <- function(y, keys) {
     lapply(seq_len(nrow(keys)), function(i) marginal(y, as.list(keys[i, , drop = FALSE]))@draws)
   }
@@ -426,6 +445,7 @@ bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed 
   st <- rust_result(bootstrap_se_rust(
     unlist(columns), length(columns), if (is.null(fixed)) NULL else unlist(fixed),
     as.double(percentiles), as.double(tvar_levels), as.double(sd_multiples),
+    as.double(var_excess_levels), as.double(tvar_excess_levels),
     as.character(quantile), as.character(tvar), as.double(replicates), as.double(seed)
   ))
   rows <- do.call(rbind, lapply(st$values, function(v) stats::setNames(v, st$names)))
@@ -459,6 +479,10 @@ bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed 
 #' @param tvar_levels TVaR levels in percent.
 #' @param rule `"round_half_even"` (the default: halves to the even index, as
 #'   R's `round()` and Python's do), `"floor"` or `"ceil"`.
+#' @param var_excess_levels,tvar_excess_levels The levels, in percent, of
+#'   the cells `"Percentile <q> - Mean"` and `"TVaR <q> - Mean"`: the
+#'   reading at that percentile or TVaR less this table's `"Mean"`, the item
+#'   at the driver's mean and not the item's own mean. None by default.
 #' @returns A data frame: for a [predictive_distribution] its `keys` with one
 #'   column per statistic, otherwise an `item` column and one column per
 #'   statistic.
@@ -468,7 +492,8 @@ bootstrap_se <- function(x, percentiles, replicates = 200, seed = 0, hold_fixed 
 #' co_statistics(list(margin = c(0.3, 0, 0.4, 0.2, 0.1)), ulr, 62.5, tvar_levels = 62.5)
 co_statistics <- function(items, driver, percentiles,
                           tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
-                          rule = "round_half_even") {
+                          rule = "round_half_even", var_excess_levels = double(),
+                          tvar_excess_levels = double()) {
   pd <- S7::S7_inherits(items, predictive_distribution)
   if (pd) {
     m <- draw_matrix(items)
@@ -484,7 +509,8 @@ co_statistics <- function(items, driver, percentiles,
   }
   st <- rust_result(co_statistics_rust(
     as.double(driver), as.double(unlist(columns, use.names = FALSE)),
-    as.double(percentiles), as.double(tvar_levels), as.character(rule)
+    as.double(percentiles), as.double(tvar_levels), as.double(var_excess_levels),
+    as.double(tvar_excess_levels), as.character(rule)
   ))
   values <- st$values
   colnames(values) <- st$names
@@ -715,6 +741,256 @@ nested_archimedean_copula <- function(family = c("clayton", "gumbel"), tree) {
 #' @export
 nac_node <- function(theta, leaves = numeric(), children = list()) {
   list(as.double(theta), as.double(leaves), children)
+}
+
+#' Save and load copulas as JSON
+#'
+#' `copula_to_json()` writes a Gaussian, Student t, Archimedean, nested
+#' Archimedean or vine copula as a versioned JSON document: its family and
+#' parameters, numbers bit for bit. `copula_from_json()` reads it back as an
+#' equal copula, which draws the same numbers from the same random number
+#' seed.
+#'
+#' The Gaussian and Student t copulas save the Cholesky factor of their
+#' correlation matrix, `factor`, so the reload does not factor it again. A
+#' document written by hand or by another program may give the matrix
+#' itself, `correlation`, in place of the factor. A nested Archimedean tree
+#' is saved to 63 levels (the nodes from the root to the deepest node), the
+#' depth the reader takes: `copula_to_json()` stops with an error for a
+#' deeper one.
+#'
+#' A C- or D-vine from [vine_copula()] is saved as family `vine` with its
+#' `kind` (`"canonical"` or `"drawable"`), its `order` (0-based, so one
+#' less than the `order` given to [vine_copula()]), `trunc_level`, the
+#' number of trees kept, and its pair copulas by tree; an R-vine from
+#' [rvine_copula()] as family `r_vine` with its R-vine `matrix` (1-based,
+#' as [rvine_structure()] gives it, 0 in the rows of the trees not kept),
+#' `trunc_level` and its pair copulas. A C- or D-vine reloads as itself,
+#' not as an R-vine.
+#'
+#' @param copula A [copula] from [gaussian_copula()], [t_copula()],
+#'   [archimedean_copula()], [nested_archimedean_copula()], [vine_copula()]
+#'   or [rvine_copula()].
+#' @param text A document written by `copula_to_json()`.
+#' @returns `copula_to_json()`: a single string. `copula_from_json()`: the
+#'   [copula].
+#' @export
+#' @examples
+#' c3 <- archimedean_copula("clayton", 2, dim = 3)
+#' back <- copula_from_json(copula_to_json(c3))
+#' identical(copula_sample(back, 2, seed = 1), copula_sample(c3, 2, seed = 1))
+#' v <- vine_copula("c", 1:3, list(list(pair_copula("student", 0.5, nu = 4),
+#'                                      pair_copula("clayton", 1.5, 180))))
+#' identical(copula_sample(copula_from_json(copula_to_json(v)), 2, seed = 1),
+#'           copula_sample(v, 2, seed = 1))
+copula_to_json <- function(copula) {
+  # The argument hides the class of its name, so the pointer is tested.
+  # Other classes of the package (a tower, a panel, a GLM) have a `to_json`
+  # of their own, which would write their document here.
+  if (!inherits(copula@ptr, "RiskCopula")) stop("expected a copula", call. = FALSE)
+  rust_result(copula@ptr$to_json())
+}
+
+#' @rdname copula_to_json
+#' @export
+copula_from_json <- function(text) {
+  copula(rust_result(RiskCopula$from_json(as.character(text))))
+}
+
+#' The nearest correlation matrix
+#'
+#' A correlation matrix set by judgement, entry by entry, or put together
+#' from blocks is often not positive definite, and [gaussian_copula()] and
+#' [t_copula()] refuse it. `nearest_correlation()` returns the nearest
+#' matrix in the Frobenius norm that is symmetric, has a unit diagonal and
+#' has every eigenvalue at or above `min_eigenvalue`, and reports how far it
+#' is from the matrix given. Nothing repairs a matrix silently: the copulas
+#' keep refusing an invalid one.
+#'
+#' The method is Higham's alternating projections with Dykstra's correction
+#' (Higham 2002, "Computing the nearest correlation matrix: a problem from
+#' finance", IMA Journal of Numerical Analysis 22), without weights. With
+#' `min_eigenvalue = 0` the result is Higham's, which is singular whenever
+#' the matrix given, made symmetric and with its diagonal set to 1, is not
+#' positive semi-definite, so the copulas refuse it or accept it only by
+#' rounding; the small positive default makes it positive definite. The
+#' eigenvalues of the result are at or above `min_eigenvalue` to rounding,
+#' also when `max_iterations` was reached. Its entries are right to about
+#' `tolerance`, or to about `1e-15` times the largest absolute entry of the
+#' matrix given where that is more.
+#'
+#' A matrix that passes already (symmetric, a diagonal of exactly 1, entries
+#' in `[-1, 1]`, the smallest eigenvalue at or above `min_eigenvalue`) comes
+#' back bit for bit, with `changed` `FALSE` and no iterations, and so does a
+#' result given back with the same `min_eigenvalue`. That test is against
+#' `min_eigenvalue`, not against the copulas' own: a positive definite
+#' matrix whose smallest eigenvalue is `1e-9` is moved under the default.
+#'
+#' @param matrix A square numeric matrix. It need not be symmetric or have a
+#'   unit diagonal: the iteration starts from `(A + t(A)) / 2` with its
+#'   diagonal set to 1, which has the same nearest matrix.
+#' @param min_eigenvalue The floor on the eigenvalues of the result, in
+#'   `[0, 1)`.
+#' @param tolerance In `(0, 1)`. The iteration stops when the change of its
+#'   unit-diagonal iterate over a sweep and that iterate's distance from the
+#'   one with the eigenvalues raised are each at most this share of the
+#'   iterate's Frobenius norm.
+#' @param max_iterations The most sweeps. Reaching it is not an error:
+#'   `converged` is `FALSE` and the last iterate is returned, brought to the
+#'   floor.
+#' @returns A list with `matrix` (symmetric, a diagonal of exactly 1, with
+#'   the dimension names of the matrix given), `distance` (the Frobenius
+#'   norm of the change from the matrix as given), `max_change` (the largest
+#'   absolute change of an entry), `min_eigenvalue_before` (of
+#'   `(A + t(A)) / 2`), `min_eigenvalue_after` (of the result),
+#'   `iterations`, `converged` and `changed`.
+#' @export
+#' @examples
+#' a <- matrix(c(1, 0.9, 0.9,
+#'               0.9, 1, -0.9,
+#'               0.9, -0.9, 1), 3, byrow = TRUE)
+#' near <- nearest_correlation(a)
+#' round(near$matrix, 6)
+#' c(near$distance, near$max_change, near$min_eigenvalue_before)
+#' gaussian_copula(near$matrix)
+nearest_correlation <- function(matrix, min_eigenvalue = 1e-8, tolerance = 1e-10,
+                                max_iterations = 1000) {
+  a <- as.matrix(matrix)
+  if (nrow(a) != ncol(a)) stop("matrix must be square", call. = FALSE)
+  # Row by row, since the matrix given need not be symmetric; the result is.
+  near <- rust_result(nearest_correlation_rust(as.double(t(a)), as.double(nrow(a)),
+                                               as.double(min_eigenvalue), as.double(tolerance),
+                                               as.double(max_iterations)))
+  near$matrix <- array(near$matrix, dim(a), dimnames(a))
+  near
+}
+
+#' Expand a correlation matrix between classes to their members
+#'
+#' The correlation matrix between the members of classes, from a matrix
+#' between the classes, the class of each member and the correlation between
+#' two members of one class. Entry `(i, j)` of the result is 1 on the
+#' diagonal, `within` of the class for two different members of one class,
+#' and the entry of `classes` for members of two different classes. A class
+#' may have no member; its row of `classes` and its value of `within` are
+#' then not used, and neither is the value of `within` for a class with one
+#' member.
+#'
+#' Whether the result is positive definite is reported and is not an error,
+#' so a matrix that is not can be passed to [nearest_correlation()] on
+#' purpose. With `n` members in a class and `w` its value of `within`, the
+#' eigenvalues of the result are `1 - w`, `n - 1` times for each class, and
+#' those of the reduced matrix `B` over the classes that have members, which
+#' has `1 + (n - 1) * w` on its diagonal and `sqrt(n_c * n_d) * classes[c, d]`
+#' off it. So the result is positive definite exactly when `w < 1` for every
+#' class with two or more members and `B` is positive definite. The flag is
+#' decided from that rule, so within rounding of the boundary a copula's own
+#' factorisation of the matrix can decide the other way.
+#'
+#' @param classes A square numeric matrix, the correlation matrix between
+#'   the classes: exactly symmetric, with a diagonal of exactly 1 and entries
+#'   in `[-1, 1]`. It need not be positive definite.
+#' @param class_of The class of each member, in member order. A numeric
+#'   vector holds indices into `classes` that count from one. A factor or a
+#'   character vector holds class names, which are matched against the
+#'   dimension names of `classes`: its row names, or its column names when it
+#'   has no row names, and the two must agree when it has both. A factor is
+#'   matched by its labels and never by its integer codes, since the order
+#'   of its levels need not be the order of the matrix. The names of
+#'   `class_of`, when it has them, become the dimension names of the result.
+#' @param within The correlation between two members of one class, in
+#'   `[-1, 1]`: one value for every class, or one value per class in the
+#'   order of `classes`. When a vector of one value per class has names,
+#'   they are class names, and each value goes to the class of its name
+#'   whatever the order: `classes` must then have dimension names (as for a
+#'   `class_of` of names), and every class its name. The name of a single
+#'   value is not used.
+#' @returns A list with `matrix` (one row per member: exactly symmetric, a
+#'   diagonal of exactly 1), `is_positive_definite` and `defect`: `NA` when
+#'   the matrix is positive definite, else the first of three reasons that
+#'   applies, in words. A class with two or more members has a within-class
+#'   correlation of 1; a within-class correlation is at or below
+#'   `-1 / (n - 1)` for its class of `n` members; or the correlations between
+#'   classes are too strong for those within them, or for one another (the
+#'   reduced matrix is not positive definite).
+#' @export
+#' @examples
+#' classes <- matrix(c(1, 0.3,
+#'                     0.3, 1), 2, byrow = TRUE,
+#'                   dimnames = list(c("a", "b"), c("a", "b")))
+#' expanded <- expand_correlation(classes, c(1, 1, 2), 0.5)
+#' expanded$matrix
+#' expanded$is_positive_definite
+#' gaussian_copula(expanded$matrix)
+#' # The classes by name, and one value of within per class.
+#' expand_correlation(classes, c(x = "a", y = "b", z = "a"), c(0.5, 0.2))$matrix
+#' # 0.1 within a class cannot go with 0.9 between the classes: the matrix
+#' # is returned all the same, and can be repaired.
+#' bad <- expand_correlation(matrix(c(1, 0.9, 0.9, 1), 2), c(1, 1, 2, 2), 0.1)
+#' bad$defect
+#' gaussian_copula(nearest_correlation(bad$matrix)$matrix)
+expand_correlation <- function(classes, class_of, within) {
+  a <- as.matrix(classes)
+  if (nrow(a) != ncol(a)) stop("classes must be square", call. = FALSE)
+  k <- nrow(a)
+  # The names of the classes, asked for only where names are matched
+  # against them: a matrix without them, or with names that disagree, is
+  # accepted when the classes are given by index and position.
+  class_names <- function(when) {
+    labels <- rownames(a)
+    if (is.null(labels)) {
+      labels <- colnames(a)
+    } else if (!is.null(colnames(a)) && !identical(labels, colnames(a))) {
+      stop("the row names and the column names of classes must agree", call. = FALSE)
+    }
+    if (is.null(labels)) {
+      stop(sprintf("classes must have dimension names when %s", when), call. = FALSE)
+    }
+    if (anyDuplicated(labels)) {
+      stop("the dimension names of classes must be unique", call. = FALSE)
+    }
+    labels
+  }
+  if (is.factor(class_of) || is.character(class_of)) {
+    labels <- class_names("class_of is a factor or a character vector")
+    # By label: the levels of a factor need not be in the matrix's order.
+    index <- match(as.character(class_of), labels)
+    if (anyNA(index)) {
+      stop(sprintf("class_of names a class that classes does not have: %s",
+                   as.character(class_of)[is.na(index)][1]), call. = FALSE)
+    }
+  } else if (is.numeric(class_of)) {
+    index <- as.double(class_of)
+    if (anyNA(index) || any(index != floor(index)) || any(index < 1) || any(index > k)) {
+      stop("class_of must hold whole class indices from 1 to the number of classes",
+           call. = FALSE)
+    }
+  } else {
+    stop("class_of must be a numeric vector, a factor or a character vector", call. = FALSE)
+  }
+  w <- as.double(within)
+  if (length(w) == 1L) {
+    w <- rep(w, k)
+  } else if (!is.null(names(within)) && length(w) == k) {
+    # By name, as class_of: the names of within need not be in the matrix's
+    # order, and dropping them would put the values on the wrong classes.
+    # Unique class names, each found among as many names, are all of them.
+    labels <- class_names("within has names")
+    position <- match(labels, names(within))
+    if (anyNA(position)) {
+      stop(sprintf("within has names, and none of them is the class: %s",
+                   labels[is.na(position)][1]), call. = FALSE)
+    }
+    w <- w[position]
+  }
+  # Row by row, as the Rust function reads it; a matrix that is not
+  # symmetric is refused there.
+  expanded <- rust_result(expand_correlation_rust(as.double(t(a)), as.double(k), index - 1, w))
+  n <- length(index)
+  members <- names(class_of)
+  expanded$matrix <- array(expanded$matrix, c(n, n),
+                           if (!is.null(members)) list(members, members))
+  expanded
 }
 
 #' Vine copulas

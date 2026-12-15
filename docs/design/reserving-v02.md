@@ -1,6 +1,6 @@
 # Design note: Reserving v0.2 (expected-loss methods, tails, Clark, one-year view, dependence between lines)
 
-Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
+Status: **Implemented** (PRs #131–#137, #150, #156, #157, #159, #160, #163, #171 for decision 10, #172 for decision 9; decision 11 on branch `one-year-tail`; decision 12 built on branch `claude/selected-patterns`, in Rust, Python and R; decision 13 built on branch `claude/development-averages`, in Rust, Python and R; decision 14 built on branch `claude/bootstrap-exclusions`, in Rust, Python and R; decision 15 built on branch `claude/diagonal-pr1`, in Rust; decision 16 built on branch `claude/diagonal-pr2`, in Rust; decision 17 built on branch `claude/diagonal-pr3`, in Rust; decision 18 built on branch `claude/diagonal-basis`, in Rust; decisions 15 to 18 in Python and R and decision 19 built on branch `claude/diagonal-bindings`, in Rust, Python and R; decision 20 built on branch `claude/one-value-pattern`, in Rust, Python and R; decision 21 built on branch `claude/uy-pattern`, in Rust, Python and R; decision 22 built on branch `claude/apriori-by-origin`, in Rust, Python and R; decision 23 built on branch `claude/benchmark-curve`, in Rust, Python and R; decision 24 built on branch `claude/ulr-column`, in Rust, Python and R, its item 4 follow-up `ulr_mean` on branch `claude/ulr-mean`, in Rust, Python and R; decisions 20 to 24 accepted by the user on 2026-10-27; decision 25 accepted by the user on 2026-10-27 (replace, the Weibull the default) and built on branch `claude/ay-monthly-reading`, in Rust, Python and R; decision 26 built on branch `claude/loss-ratio-draws`, in Rust, Python and R, its item 5 accepted by the user on 2026-10-28 as proposed; decision 27 built on branch `claude/mack-assumption-tests`, in Rust, Python and R, its item 6 accepted by the user on 2026-10-28 as built; decision 29 built on branch `claude/unify-not-supported`, issue #580, in Rust, Python and R, its items 4, 5 and 9 open for the user; decision 30 built on branch `claude/monthly-pattern-speed`, issue #717, in Rust, with no API change in Python and R, its item 2 open for the user; decision 31 built on branch `claude/development-curves`, in Rust, Python and R, its items proposed for the user's acceptance; decision 32 built on branch `claude/paid-incurred-chain`, in Rust, Python and R; decision 33 built on branch `claude/munich-chain-ladder`, in Rust, Python and R, its items 5 and 6 open and item 11 settled by decision 39; decision 34 built on branch `claude/friedland-exhibits`, in Rust, Python and R, items 8 to 12 open; decisions 35 and 36 built on branch `claude/friedland-counts`, issues #555 and #554, in Rust, Python and R, their items 8 and 9 and 4 to 6 open for the user; decision 37 built on branch `claude/friedland-expenses`, issue #558, in Rust, Python and R, its items 3, 5, 8, 11 and 12 open; decision 39 built on branch `t3/munich-bootstrap-1`, issue #1275, in Rust, Python and R, its item 10 open; decision 40 built on branch `t3/link-exclusions-1387`, issue #1387, in Rust, Python and R, its item 11 open; decision 41 built on branch `t3/diagonal-outcome-1388`, issue #1388, in Rust, Python and R, its item 11 open for the user) · Lane: Reserving · Depends on: `triangle.md`, `docs/architecture.md` (v0.2 row of the roadmap)
 
 ## Goal
 
@@ -10,6 +10,16 @@ an exposure column, tail factors, Clark's growth-curve methods, and the
 one-year view of Merz and Wüthrich. Every method lands in Rust, Python and R
 in the same PR, with parity tests against chainladder-python and R
 ChainLadder.
+
+## Recording engine versions (#1400)
+
+Use `ReserveFit::versions()` or `prospicio_reserving::versions()` when
+writing a deterministic result. Each name is paired with the version
+compiled into that crate. Python exposes `prospicio.reserving.versions()`
+and R exposes `reserving_versions()`. The Bayesian crate appears when
+the feature is enabled. These functions report the running build. Store
+their results with the fit to preserve the original identifiers across
+an upgrade. For a saved stochastic result, read its stored provenance.
 
 ## Pull requests
 
@@ -508,6 +518,32 @@ Per simulation, on its own `StreamRng` stream:
    which equals the opening reserve less the year's simulated payment and
    the closing reserve.
 
+#### Several successive years (#1393)
+
+`OdpBootstrap::multi_year` and `MackBootstrap::multi_year` follow a single
+segment for a positive number of twelve-month periods. Each simulation
+resamples the opening triangle once, draws its tail once, and simulates
+claims in calendar order. ODP carries the expected cumulative amount from
+its pseudo triangle separately from the simulated cumulative amount.
+Mack uses the previous simulated cumulative amount in the next step.
+Each tail payment closes its origin once. The first year uses exactly the
+one-year simulation's draw order, and extending the horizon preserves the
+earlier results.
+
+The booking method sees only the original triangle and simulated cells
+available at that year end. The exposure history stays fixed. The method
+refits its development assumptions at each date. A completed tail stays
+closed on later refits. With ultimate `U(t)` the release during year `t`
+is `U(t-1) - U(t)` and the cumulative release is `U(0) - U(t)`. Thus the
+draws in `MultiYearFit::cdr` and `cumulative_cdr` are paired by simulation,
+year (from one) and origin. A failed simulation fails the result, and an
+observer can cancel between blocks of paths. Python exposes `multi_year`
+on each bootstrap. R exposes `odp_multi_year()` and `mack_multi_year()`.
+Both require one segment. Rank correlation reorders the one-year
+draws across segments, so R rejects that option for multi-year paths.
+Both languages accept `by_age` for the simulation and the bookings at
+each year end. See decision 13 for the rules and the Rust calls.
+
 #### The coming year
 
 The coming year is the twelve months after the segment's valuation `V`,
@@ -644,7 +680,7 @@ times that ratio within five Monte Carlo standard errors. It pins this
 implementation's output; it is not a check against Merz–Wüthrich.
 
 Bindings: Python `OdpBootstrap.one_year(triangle, column, method,
-exposure=None)`, `method` a `ChainLadder`, `ExpectedLoss`,
+exposure=None, bootstrap_ldf=True, *, by_age=None)`, `method` a `ChainLadder`, `ExpectedLoss`,
 `BornhuetterFerguson`, `Benktander` or `CapeCod` (exposure required for the
 last four), returns a `OneYearFit` over every segment, with `cdr` the
 `PredictiveDistribution`, the bootstrap's `development`, `fitted`,
@@ -655,7 +691,8 @@ fit at once), so the method is named by a string, next to
 c("chain_ladder", "expected_loss", "bornhuetter_ferguson", "benktander",
 "cape_cod"), exposure = NULL, apriori = 1, n_iters = 1, trend = 0,
 decay = 1, average = "volume", sigma_interpolation = "log-linear",
-tail = 1, n_sims = 10000, seed = 0, process = c("gamma", "none"))`, with
+tail = 1, n_sims = 10000, seed = 0, process = c("gamma", "none"), ...,
+by_age = NULL, exclude = NULL)`, with
 the settings of `chain_ladder()`, `expected_loss()`,
 `bornhuetter_ferguson()`, `benktander()` and `cape_cod()`. Giving a
 setting the method does not read (`apriori` to the chain ladder, say) is
@@ -832,7 +869,8 @@ standard errors.
 
 Bindings: Python `MackBootstrap(n_sims=10000, seed=0, process="gamma",
 average="volume", sigma_interpolation="log-linear",
-centre_residuals=True).one_year(triangle, column, method, exposure=None)`
+centre_residuals=True).one_year(triangle, column, method, exposure=None,
+bootstrap_ldf=True, *, by_age=None)`
 returns the same `OneYearFit` with `model == "mack"`, `mack` (the
 `MackFit` of every segment), Mack's `residuals`, and no `fitted` or
 `scale` (an error). R `mack_one_year(...)`, beside `odp_one_year()` with
@@ -2260,6 +2298,15 @@ drop_high, drop_low, preserve)` (read 2026-10-18). R ChainLadder's
 which is the reference for Mack's standard errors under them. Neither has
 a geometric average.
 
+The mask changes only observed links. Projected cells need unit weights
+in R's risk recursion. When a single link is retained and it belongs to
+a later origin, ChainLadder 0.2.21 can use a zero first-row weight for the
+imputed factor error. The reference generator uses the retained origin's
+volume in that case and reruns R's risk recursions. Those rows name the
+adjustment in their source. All 165 standard errors must be finite.
+The shared parity check accepts an infinite endpoint only when the result
+is the same signed infinity.
+
 1. **Settings.** `Development` gets three fields, each with a default
    that keeps the current fit:
 
@@ -2438,6 +2485,65 @@ it:
    R's `mack_one_year()` takes `mack_n_periods`, `mack_drop_high` and
    `mack_drop_low` beside `mack_average`. Python's `OdpBootstrap` takes
    none of them (it has no average).
+
+#### An estimator for each starting age (#1399)
+
+Implemented in Rust, Python and R on 2026-12-12. For example, fit
+`ChainLadder(average="simple")` with
+`by_age={12: {"average": "volume", "n_periods": 5}}`, or call
+`chain_ladder(tri, average = "simple", by_age = list("12" = list(n_periods = 5)))`
+in R. The 12-to-24 factor uses the latest five origin periods. Later
+links use the simple average over all eligible origins.
+
+* In Rust the `fit_by_age` methods take a slice of starting months and
+  `AgeEstimator` values. Existing model literals and single-setting calls
+  remain valid. Each override specifies a whole estimator, with defaults
+  of volume, all periods and zero drops. An unlisted age follows the
+  model. A repeated or unrecognised starting age is an error. Named
+  exclusions still apply before the age's window and drops. The link
+  mask and the fit use the same rules.
+* These are estimates with parameter error. The selected-pattern weights
+  still apply after estimation. Mack carries each exponent through the
+  conditional variance, its recursion and the completed cells. When
+  exponents differ the common `alpha` is NaN and `alpha_by_age` records
+  the exponents in link order on the Mack fit, including in its saved
+  document. A mixed Mack fit, its segmented fit and any enclosing
+  Mack bootstrap use format version 2. Version 1 readers reject these
+  documents before using the missing common exponent in the variance
+  recursion. A common exponent still writes version 1.
+* The analytical claims development result checks the filters applied
+  at each age. A global window or drop does not count if every age has
+  an override. Named exclusions still count.
+* Interpolation compares sigmas measured with the same exponent. Use
+  each other age's retained pairs, measured again at the exponent of
+  the age to fill. The tail uses the final link's scale. A standalone
+  tail fit lacks the retained pairs and cannot recover a mixed tail
+  sigma. Fit the chain ladder or Mack with its tail in that case.
+* For the ultimate bootstrap, one estimator governs the original fit
+  and every pseudo factor, with the original link mask held fixed. ODP
+  keeps its incremental Pearson residual and process model. Mack uses
+  the age's exponent both to standardise the residual and to apply it.
+  The geometric average remains a point estimator only.
+* All ODP horizons check the retained ratios on the resampled triangle
+  before applying a tail or drawing process noise. A zero starting amount
+  makes a retained simple ratio undefined. Report that link's age index
+  and count the failed simulations. A gamma shape outside the finite range
+  also fails the simulation. The parameter-only path needs no gamma shape.
+* For annual results, pass the same `by_age` settings to `one_year` or
+  `multi_year`. Rust has `one_year_by_age`, `one_year_segments_by_age`
+  and `multi_year_by_age` on both bootstraps, with `_observed` variants.
+  R also accepts named `exclude` entries on its annual calls. Python
+  takes these from the booking method.
+* Each listed age uses the chosen estimator for the simulation, opening
+  estimate and subsequent bookings. An unlisted age keeps the existing
+  defaults of the bootstrap and the booking method, which can differ.
+  An override is redundant in the audit record only if it matches both.
+* The simulation holds the opening selection fixed when resampling
+  factors. At each year end the booking method moves the window and ranks
+  the observed links again, including the new diagonal. This also applies
+  to the development factors in Bornhuetter-Ferguson, Benktander and
+  Cape Cod. Exposure and any supplied prior stay fixed. Selected pattern
+  weights are applied to the estimates as before.
 
 ### 14. The bootstraps and the one-year views under the exclusions
 
@@ -5462,24 +5568,22 @@ R's `MCLpaid` and `MCLincurred` (`validation/data/mcl.csv`).
     out under Mack, item 5). Quarg and Mack's printed tables could not be
     compared: the paper is not in `knowledge/references/`. R's `MCLpaid`
     and `MCLincurred` are its data, and R's output stands in for it.
-11. **No prediction error** (open decision). Neither library gives the
-    Munich chain ladder a standard error; Liu and Verrall (2010) bootstrap
-    it. `MunichFit` carries each column's Mack standard errors (`paid`,
-    `incurred`), which are the separate chain ladders', not the Munich
-    projection's. A bootstrap is a later PR if wanted. Settled by decision
-    39 (#1275): `MunichBootstrap`, Liu and Verrall's bootstrap, gives the
-    Munich projection a predictive distribution; `MunichFit` and its Mack
-    fits are unchanged.
+11. **Munich prediction error** (settled by decision 39, #1275).
+    `MunichFit` carries the separate paid and incurred Mack standard
+    errors. For a predictive distribution of the Munich projection, use
+    `MunichBootstrap`, which implements Liu and Verrall's bootstrap.
 12. **Bindings.** Python: `MunichChainLadder(sigma_interpolation_paid=
     "log-linear", sigma_interpolation_incurred="log-linear",
-    tail_paid=None, tail_incurred=None).fit(tri, "paid", "incurred")`
+    tail_paid=None, tail_incurred=None, *, terminal_sigmas=None).fit(tri,
+    "paid", "incurred")`
     returning `MunichFit` (per-origin lists, the per-age lists and lambdas
     of a single segment, `mack_paid` and `mack_incurred` as `MackFit`,
     `to_frame()`, `development_frame()`, `totals_frame()`,
     `segment(**keys)`). R: `munich_chain_ladder(triangle, paid = "paid",
     incurred = "incurred", sigma_interpolation_paid = "log-linear",
     sigma_interpolation_incurred = "log-linear", tail_paid = 1,
-    tail_incurred = 1)` returning a `munich_fit` with the same properties,
+    tail_incurred = 1, terminal_sigmas = NULL)` returning a `munich_fit`
+    with the same properties,
     `as.data.frame()`, `print`, `totals_frame()`, `development_frame()`
     and `segment()`.
 
@@ -6494,6 +6598,23 @@ incurred residuals of one draw come from the same cell.
      round-off, and the default, log-linear, rounds seven paid origins off
      the column and gives a paid total of 16193.08. The rounded Table 8
      estimates do not identify the authors' exact terminal sigmas.
+   - **A specified last sigma** (#1275, 2026-12-12). Supply a pair in
+     paid, incurred order for the one observed ratio on the last link.
+     The values must be finite and non-negative. Both columns must have
+     no tail. An estimable final link retains its observed information,
+     so supplying this option there is an error. With no pair the
+     original interpolation applies.
+     In Rust use `fit_with_terminal_sigmas(&tri, "paid", "incurred", [0.1, 0.1])`
+     on `MunichChainLadder` or `MunichBootstrap`. The former also takes
+     the pair in `fit_segments_with_terminal_sigmas`. Python takes
+     `terminal_sigmas=(0.1, 0.1)` on either constructor and R takes
+     `terminal_sigmas = c(0.1, 0.1)` on either fitting function.
+     Apply the pair before computing each column's Mack errors and
+     keep it in every refit. Record both choices in the bootstrap
+     provenance. The single-ratio link contributes no residuals to
+     the pool. The ratio dispersions retain their ordinary estimates.
+     `reserving_munich_fixed_sigmas.rs` compares the resulting point
+     reserves to the numeric R arm for both published examples.
    - **The last link's sigma against R** (`scripts/reserving_munich_terminal_sigma_r.R`,
      `reference/reserving_munich_terminal_sigma_r.csv`, R 4.5.3 and
      ChainLadder 0.2.21, item 9): `est.sigma = "Mack"` and R's default
@@ -6577,8 +6698,8 @@ incurred residuals of one draw come from the same cell.
      gives 6596.497 and 7194.513, and prospicio's default (log-linear,
      which R replaces by Mack's rule on this data) 6918.531 and 7182.824;
      the rhos, lambdas and other sigmas are the same under all three.
-     The public `MunichBootstrap` offers log-linear interpolation and Mack's
-     rule for its terminal sigmas.
+     The public `MunichBootstrap` offers log-linear interpolation, Mack's
+     rule and an explicit pair of final sigmas (item 8).
    - **Its effect on the bootstrap** (a wrapper around the numpy port, not
      kept in the repository; Quarg and Mack's data, normal process, 100,000
      simulations, the last link's sigma held at the convention's value in
@@ -6601,13 +6722,43 @@ incurred residuals of one draw come from the same cell.
      987.16 (6.58) against 991; two copies of the incurred history gave
      995.29 (6.42) against 980. The internal control of item 8 gives the
      same within error. R's analytic Mack with Mack's rule gives paid
-     origins 2 to 5 14.8, 52.9, 69.6 and 71.7. A delta-method estimate (not
-     a simulation of the paper) of Mack's rule for the last sigma plus a
-     parameter error on the single-ratio last factor, which this bootstrap
-     keeps at its observed ratio, gives about 13.8, 52.2, 69.0 and 71.4:
-     the paper may resample that link too, reading its "zero residuals ...
-     left out" as leaving them out of the pool only. This is a hypothesis,
-     not built: it would widen, not narrow, the Munich columns below.
+     origins 2 to 5 14.8, 52.9, 69.6 and 71.7.
+   - **An extra draw at the last link** (#1275, Table 4). This checks
+     the earlier delta-method conjecture against the Mack *controls*.
+     In all three runs first estimate the terminal sigma by Mack's rule
+     on the observed triangle, then hold that value fixed during every
+     refit. The public comparison uses `fit_with_terminal_sigmas`.
+     Applying Mack's rule anew within each refit would be different.
+
+     Keep the observed final factor, or add `sigma r / sqrt(D)`, where
+     `D` is the one observed exposure. One draw `r` from the 20 available
+     residuals affects *all* unfinished origins. Use either the original
+     pool or the pool standardised to mean zero and variance one. The
+     extra draw is independent of earlier links and process noise.
+     Propagate its first two moments through the sum before calculating
+     the total variance, including the covariance across origins.
+
+     | Final factor | Paid origin 2 | Incurred origin 2 | Paid total SD | Incurred total SD |
+     |---|---:|---:|---:|---:|
+     | Fixed | 10.18 | 5.95 | 988.86 to 989.24 | 994.42 to 994.58 |
+     | Draw from the pool | 14.79 | 8.67 | 998.07 to 998.45 | 997.72 to 997.89 |
+     | Standardised draw | 14.81 | 8.67 | 997.80 to 998.18 | 997.63 to 997.80 |
+     | Table 4 | 15 | 9 | 991 | 980 |
+
+     For origin 2 only the final step remains. A standardised draw
+     restores exactly the parameter variance of the analytic Mack fit.
+     Drawing from the original pool also gives 52.76, 69.49 and 71.57
+     for paid origins 3 to 5. The ranges bound the population SD using
+     `|E X| <= E |X| <= sqrt(E X²)` for process variance. Table 4 gives
+     sample estimates from 10,000 simulations. Agreement at origin 2
+     cannot establish how the authors drew the final factor, and these
+     controls do not identify their Munich adjustments.
+
+     Run `cargo test -p prospicio-validation --test validation reserving_munich_terminal_draw:: -- --nocapture`
+     for all years and both totals. An independent check with R ChainLadder
+     0.2.21 (`validation/scripts/reserving_munich_terminal_draw.R`) uses
+     60 batches of 10,000 paths per column. All 42 estimates were within
+     three Monte Carlo standard errors of the calculated ranges.
    - **Lloyd's Munich prediction errors.** On the published head 1da7fa22
      (default normal process, log-linear sigma, 10,000 simulations), 100
      independent public runs gave mean within-run standard deviations
@@ -6638,6 +6789,14 @@ incurred residuals of one draw come from the same cell.
      tuned to the published values. The conditional SD of 1885 describes
      this fixed fit only. It gives no lower bound for the SD of a full
      bootstrap under a different convention.
+   - **Published percentages** (#1275). The independent arithmetic
+     check in `validation/scripts/reserving_munich_published_ratios.py`
+     reads Table 10 as a percentage of the corresponding reserve.
+     Allowing for rounding in all three inputs, the 20 Munich entries
+     agree with the intervals from Tables 8 and 9. Three ordinary
+     chain ladder paid entries do not (2002, 2003 and 2009). See
+     `knowledge/references/liu-verrall-2010-munich-bootstrap.md`.
+     Those controls cannot explain the gap in the Munich totals.
    - **The rerunnable Lloyd's diagnostic** (#1275 follow-up, opt-in, not in
      CI): `cargo test --release -p prospicio-validation --test validation
      reserving_munich_lloyds::table_9_diagnostic -- --ignored --nocapture`
@@ -6721,9 +6880,193 @@ incurred residuals of one draw come from the same cell.
      against Table 8's bootstrap 16451. This settles the convention's
      effect within this replication only; the authors' bootstrap
      conventions remain unknown. The remaining gap on the totals is 279
-     paid and 287 incurred under log-linear, 314 and 287 under 0.1. A
-     separate candidate, not studied: the terminal step's `rho*` at the
-     fit's estimate.
+     paid and 287 incurred under log-linear, 314 and 287 under 0.1. The
+     terminal step's `rho*` at the fit's estimate is the next bullet.
+   - **The terminal `rho*` on Lloyd's** (#1275, opt-in, not in CI):
+     `uv run validation/scripts/reserving_munich_lloyds_terminal_rho.py`
+     (400 paired runs of 10,000, the terminal sigma study's seeds, about a
+     minute). `rho_P(s)` is the standard deviation of the ratios `I/P` at
+     age `s` around `q^-1(s)` (weights `P`), `rho_I(s)` that of `P/I`
+     around `q(s)` (weights `I`); it enters each projection step only
+     through the lambda correction, `lambda* sigma* / rho* (ratio -
+     centre)`. The last step, 108 to 120 months, uses `rho*` at age 108.
+     On Lloyd's two origins are observed there, so the fit estimates it
+     from two cells: paid 0.467111, incurred 0.460005, checked by hand
+     from the data file and against R's `rhoP.sigma` and `rhoI.sigma`.
+     The single-ratio last link forms no residual quadruple, so the
+     bootstrap draws no pseudo ratio at age 108 and each refit fills
+     `rho*(108)` log-linearly (paid mean 0.211, 1st to 99th percentiles
+     0.057 to 0.414; incurred 0.291, 0.078 to 0.567). The two arms differ
+     only in that slot, paid and incurred, at prediction: the refit's fill
+     (as built, which reproduces the terminal sigma study's default arm to
+     the digit) or the fit's two-cell estimate in every simulation. The
+     fit, the pseudo history, every other resampled parameter (sigma
+     log-linear in both), the process variance, the picks and the
+     normals are shared, and the script asserts it; age 120's `rho` enters
+     no projection. Its checks: for the three committed pick vectors the
+     refit's `rho*(108)` equals the committed `resampled` rows, and origin
+     2002's one-step projection equals a hand calculation from those rows
+     in both arms, paid and incurred. The median paid terminal multiplier
+     `lambda* sigma* / rho*` falls from 0.068 to 0.029 (99th percentile
+     0.276 to 0.088). Paired changes, fixed less default, in the mean
+     within-run SD (sample SD, paired standard error): paid 2009 -0.14
+     (0.02), 2010 -1.44 (0.02), total -0.83 (0.05); incurred 2009 +0.48
+     (0.05), 2010 +0.17 (0.02), total +1.57 (0.09). On Rust's divisor
+     (`sqrt(9999/10000)`) the levels are paid 2009 571.59 to 571.45, 2010
+     2047.22 to 2045.78, total 2190.24 to 2189.41; incurred 600.08 to
+     600.56, 2118.14 to 2118.32, 2281.17 to 2282.74; the default arm is
+     within 1.81 combined Monte Carlo standard errors of the public
+     bootstrap's 400 runs. Against Table 9 as printed (read again from the
+     CAS PDF, p. 134) the gaps are paid total 279.2 to 278.4, paid 2010
+     285.2 to 283.8, incurred total 287.2 to 288.7 and incurred 2010
+     300.1 to 300.3. Origin-specific counterexamples: paid 2004 to 2006
+     rise (+1.14, +0.45, +0.49; z 19 to 44) while the paid total falls;
+     origin 2002 moves away from the printed 10 (paid 3.39 to 2.97,
+     incurred 4.43 to 4.35); every other developing incurred origin rises.
+     The within-run interquartile range divided by 1.349 fell by 0.93
+     (paired SE 0.17) for the paid total and rose by 0.70 (SE 0.08) for
+     the incurred total. Both changes have the same sign as the changes
+     in SD. Across runs, the median change in the incurred SD was +1.03
+     and the largest was +14.77. These summaries measure central spread
+     and variation across runs. Quantifying the tail contribution would
+     require comparing contributions to variance within each run.
+     This is one slot at prediction, under the
+     log-linear terminal sigma, paired; the "fixing `rho*` at the fit's"
+     of the Lloyd's prediction errors bullet above was an earlier, unpaired
+     change, and the knowledge note's 143 of the uncentred mean's bias is
+     on Quarg and Mack's data, of the mean rather than the spread. The two changes together are checked below.
+   - **Conditional variance bounds** (#1275, 2026-12-12).
+     `validation/scripts/reserving_munich_lloyds_bounds.py` uses the NumPy
+     refits from steps 1 to 5 and integrates the process in step 7. For a
+     refit, let `X = (P, I)`. Multiplying each corrected link ratio by
+     its cumulative amount makes the next conditional mean linear in `X`.
+     With `b = lambda_P sigma_P / rho_P` and
+     `c = lambda_I sigma_I / rho_I`, the rows of its matrix `A` are
+     `(f_P - b q_inverse, b)` and `(c, f_I - c q)`. Here the two ratios
+     are separately refitted.
+     The next covariance is `A V A^T + diag(sigma^2 E|X|)`. Bound
+     `E|X|` between `|E X|` and `sqrt((E X)^2 + diag(V_upper))`. The
+     two recursions start together at the observed pair. Given the
+     refit, process variances add across origins. For a total, take the
+     variance of the **sum** of conditional means to retain the
+     dependence from the shared refit.
+     Over 40 paired batches of 10,000 refits, the estimated total SD
+     intervals are 2190.47 to 2191.58 paid and 2281.20 to 2282.45
+     incurred at the defaults. With both final sigmas set to 0.1 and
+     ratio dispersions refitted, they are 2228.03 to 2229.18 paid and
+     2280.37 to 2281.62 incurred (lower endpoint SEs 3.76 and 0.87).
+     Fixing both last sigmas at 0.1 and both 108-month ratio
+     dispersions at their fitted values gives 2192.75 to 2193.86 and
+     2282.12 to 2283.36. This last combination gives 9.75 and 9.84 for
+     origin 2002, which round to the printed tens. The totals still
+     exceed 1911 and 1994. These are process bounds estimated from
+     sampled refits. The endpoints have Monte Carlo error (SEs of the
+     lower endpoints 0.80 and 0.84 at defaults, 0.79 and 0.91 with
+     both changes). The authors' settings remain unknown.
+     The two reference files cover the means and variance bounds of
+     all 90 projected cells and both total reserves at the defaults and
+     with fixed sigmas, refitting the ratios in both. CI compares independent
+     batches from the public bootstrap with these estimates using six
+     combined Monte Carlo standard errors. The paper's Table 9 is a
+     separate, open replication question.
+   - **Chain ladder controls.** Passing the same column for paid and
+     incurred removes the Munich correction. The controls in
+     `validation/tests/reserving_munich_chain_controls.rs` integrate the
+     refits directly from the Lloyd's observations. For the `n > 1`
+     observed pairs `(x, y)` at an age, write `D = sum(x)`,
+     `B = sum(sqrt(x))` and `f = sum(y) / D`. Pool the 44 adjusted
+     residuals `(y - f x) / (sigma sqrt(x)) sqrt(n / (n - 1))`.
+     Call their population mean and variance `m` and `v`. Sampling each
+     slot independently with replacement gives
+     `E(F*) = f + sigma m B / D` and `Var(F*) = sigma² v / D`.
+     Subtracting the weighted fitted mean in each refit gives
+     `E(sigma*²) = sigma² (v + m² (n - B² / D) / (n - 1))`.
+     The single-ratio final factor stays fixed.
+     For a cumulative value with mean `M` and variance `V`, the next
+     variance is `E(F*²) V + Var(F*) M² + E(sigma*²) E|X|`. Bound
+     `E|X|` by `|M|` and `sqrt(M² + V)`. For the total, apply the
+     shared factor to the sum of the origins at that step and add
+     their independent process variances. CI checks all nine unfinished
+     origins and the total against 24 batches of 1024 simulations per
+     column, allowing six Monte Carlo standard errors.
+     The first incurred process innovation of 2010, propagated even
+     at the later mean factors alone, gives a population SD lower
+     bound of about 2089.49 whatever the last sigma. Table 9 gives 1963
+     for the chain ladder incurred control. This comparison neither
+     bounds a finite sample SD nor assumes the paper used this control.
+   - **Dependence of process draws** (#1275, origin 2010).
+     `uv run validation/scripts/reserving_munich_lloyds_dependence.py`
+     keeps the refits, conditional means and marginal process variances
+     of the Munich example. It allows any correlation between the two
+     innovations at each age, even one that depends on the whole history.
+     A change to the dependence of the residuals sampled for the refit is
+     outside this comparison.
+
+     For a refit write `X' = A X + e` as above. Given all previous pairs
+     and the refit, `e` has mean zero and marginal variances `s² |X|`.
+     With `m = E X` and marginal SD upper bounds `u`, set
+     `L = |m|` and `H = sqrt(m² + u²)`. These bound `E|X|`. Starting
+     at the observed pair with `u = 0`, propagate `m' = A m` and
+     `u' = sqrt((|A| u)² + s² H)` by the triangle inequality and
+     orthogonality of the next innovation to the past. Here `|A|`
+     takes absolute values entry by entry.
+
+     For either ultimate, pull its row back through the matrices after
+     the step to get weights `w` on that step's two innovations. The two
+     contributions have root mean squares between `|w| s sqrt(L)` and
+     `|w| s sqrt(H)`. The distance between these two intervals, zero
+     if they overlap, bounds the SD of the sum from below by the reverse
+     triangle inequality. Distinct steps are orthogonal. Add the squared
+     distances over steps, average over refits and add the variance of
+     the conditional mean. No assumption about other origins enters.
+
+     In 40 batches of 10,000 refits, the estimated lower bound for the
+     incurred SD was 1861.10 at the defaults, 1858.88 fixing both final
+     sigmas at 0.1, 1861.57 fixing both final ratio dispersions at their
+     fitted values and 1860.12 fixing both pairs. Monte Carlo SEs were
+     0.96. Table 9 reports 1818. Process dependence alone therefore
+     appears insufficient to explain the incurred difference under these
+     conventions. The corresponding paid bounds (1764.39, 1781.43,
+     1761.98 and 1768.32) do not show that separation from 1762 for
+     every setting. These are estimates for population SDs. The paper
+     gives neither the Lloyd's simulation count nor every refit choice.
+   - **Fitted claims and the next prediction** (#1275, opt-in).
+     Run `uv run validation/scripts/reserving_munich_lloyds_history.py`.
+     Page 129 describes computing fitted claims backwards from the
+     latest diagonal. For each paid and incurred row, divide its latest
+     value by the successive development factors to recover that history.
+     Each age total stays the same, but the individual weights change.
+
+     Use these fitted values under the square root in the donor Pearson
+     residuals, in step 2 when recovering pseudo ratios, or in both.
+     Keep steps 3 and 5 on observed weights and fit the slopes on the
+     sampled residuals in step 4. Substituting the same values in both
+     places cancels when each residual returns to its own cell, except
+     for the slopes. Resampling moves the residuals between cells.
+
+     Across 40 paired batches of 10,000 refits with the default final
+     settings, the estimated lower endpoints of the total SD bounds were
+
+     | Weight substitution | Paid | Incurred |
+     |---|---:|---:|
+     | None | 2190.47 | 2281.20 |
+     | Step 2 | 2192.15 | 2282.73 |
+     | Donors | 2198.45 | 2293.46 |
+     | Both | 2200.08 | 2294.92 |
+
+     The upper endpoints are within 1.3 of the lower ones. Fixing
+     both last sigmas at 0.1 and both ratio dispersions at their
+     fitted values also leaves all estimates above the 1911 and 1994
+     of Table 9. Monte Carlo SEs of the lower endpoints are below 1.
+
+     Separately, using conditional means as the previous predictions in
+     step 7 removes every process shock before the last link from the
+     ultimate. The total variance then adds the mean of the final
+     innovation variances to the variance of the sum of the conditional
+     means. At observed weights the estimated total SDs fall to 935.75
+     and 969.11 (936.29 and 971.43 with both terminal choices fixed).
+     These checks leave the choice of observed weights and recursive
+     simulation unchanged. They do not identify the authors' choices.
 10. **Not built** (open decisions). A tail on either column
     (`Error::NotSupported { setting: "tail_paid" }`), segments (the fit
     takes a single-segment triangle; R and Python take one triangle), the
@@ -6731,8 +7074,8 @@ incurred residuals of one draw come from the same cell.
     residuals, and a one-year view.
 11. **Bindings.** Python: `MunichBootstrap(n_sims=10_000, seed=0,
     process="normal", sigma_interpolation_paid="log-linear",
-    sigma_interpolation_incurred="log-linear", cell_levels=None).fit(tri,
-    "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
+    sigma_interpolation_incurred="log-linear", cell_levels=None, *,
+    terminal_sigmas=None).fit(tri, "paid", "incurred")` returning `MunichBootstrapFit` with `munich`
     (`MunichFit`), `origins`, `development`, `reserves_paid`,
     `reserves_incurred`, `correlation`, the residual grids,
     `completed(triangle, column=None, levels=None, *, response="paid")`,
@@ -6740,10 +7083,329 @@ incurred residuals of one draw come from the same cell.
     `munich_bootstrap(triangle, paid = "paid", incurred = "incurred",
     n_sims = 10000, seed = 0, process = "normal", sigma_interpolation_paid
     = "log-linear", sigma_interpolation_incurred = "log-linear",
-    cell_levels = c(0.05, 0.5, 0.95))` returning a `munich_bootstrap_fit`
-    with the same properties (residuals as origin x development matrices,
+    cell_levels = c(0.05, 0.5, 0.95), ..., terminal_sigmas = NULL)`.
+    Give `terminal_sigmas` by its full name. Placing it after `...`
+    keeps `t` as an abbreviation for `triangle`. The result is a
+    `munich_bootstrap_fit` with the same properties (residuals as
+    origin x development matrices,
     `resampled` a function of the picks), `as.data.frame()`, `print`,
     `totals_frame()` and `completed(fit, triangle, column = NULL, levels =
     NULL, response = "paid")`. Tests: `python/tests/test_reserving_munich_bootstrap.py`
     and `R/prospicio/tests/test-reserving-munich-bootstrap.R`, each also
     checking the port's resampled parameters through the binding.
+
+### 40. Link ratios left out by name
+
+Status: **Built** (2026-12-11), issue #1387, branch
+`t3/link-exclusions-1387`, in Rust, Python and R. Item 11 is open for the
+user.
+
+`Development` had `n_periods`, `drop_high` and `drop_low` (decision 13), but
+no way to leave out one outlying link ratio, one origin or one calendar
+diagonal, a routine step of a reserving review. The way around it, a
+scratch copy of the triangle without the cell and its factor passed back as
+a selected pattern, gives the right point estimate, but the selected age
+then carries no parameter error (decision 12 item 6), so Mack's and the
+bootstraps' uncertainty is understated, and `n_links` and sigma ignore the
+exclusion.
+
+1. **The type.** `pub enum LinkExclusion { Link { origin: Month, age: Lag
+   }, Origin(Month), Valuation(Month) }` and `Development::exclude:
+   Vec<LinkExclusion>`, empty by default. The issue sketched
+   `Origin(Period)`; a `Month` is used instead, any month of the origin's
+   period naming it, because a `Period` carries a grain the caller would
+   have to match to the triangle's and the bindings already read origins
+   as months (`Month::january(1982)` for 1982, a date for any grain).
+   `age` is the age in months that starts the link, as in chainladder-python's
+   `drop=('1982', 12)` and in `ldf_weight` by age.
+
+2. **`Valuation` names the links that start on it.** `Valuation(m)` leaves
+   out every link whose starting cell is valued at `m`, the development
+   from that diagonal to the next. That is chainladder-python 0.10.1's
+   `drop_valuation` (its `_drop_valuation` drops the cells valued then and
+   keeps the first `n_dev - 1` columns; on RAA `drop_valuation='1988'`
+   gives the factors 2.857994, 1.544686, ..., checked in the test), and the
+   end `n_periods` measures from (decision 13 item 2). A valuation is the
+   exact month: on an annual triangle valued at December, `1988-12`.
+
+3. **Order: names first, then `n_periods`, then the drops.** The named
+   link ratios are left out first; `n_periods` keeps the rest that start
+   in its window; `drop_high` and `drop_low` rank only the link ratios
+   still kept. The first two commute; the drops do not. chainladder-python
+   ranks the drops over the link ratios `n_periods` keeps with the named
+   ones still in (its weights multiply), so a link dropped by name that is
+   also the highest uses up `drop_high`: on RAA `drop=('1982', 12)` with
+   `drop_high=1` leaves the factor at 12 months 2.816738, as the drop
+   alone. Here the second highest goes as well. A link left out by name is
+   not data the average sees, and "the medial average of the rest" is the
+   reading a reviewer writes down. Parity with chainladder-python holds
+   for named exclusions alone and with `n_periods`.
+
+4. **One mask.** The named link ratios enter the private per-age filter
+   behind `Development::kept_mask` (decision 14 item 1), so the factor,
+   sigma, volume, `n_links` and `excluded` of the fit, Mack's lifetime
+   standard errors (R's `MackChainLadder(weights = W)` with `W` the mask),
+   both bootstraps' residuals, pseudo factors and scale, and their
+   one-year views follow them with no code of their own. The ratio
+   development of `expense.rs` builds its additive mask through the same
+   `kept_mask` and so should follow them too, but no test checks it.
+   `has_exclusions` counts a non-empty list, so Merz and Wüthrich's
+   closed form, the Munich chain ladder and a latest diagonal (both its
+   own fit and a method that takes its development from a source fit)
+   refuse it as they refuse `n_periods` (item 11). A saved Mack fit keeps
+   the refusal: `exclusions_set` is written with it (tested by a round
+   trip).
+
+5. **The ODP bootstrap gets `exclude` too.** It has no `Development`
+   (decision 14 item 4), so `OdpBootstrap::exclude` is a field beside
+   `n_periods` and the drops. The bootstraps' crate-internal `Exclusions`
+   carries the list sorted and without repeats, so in a one-year view the
+   bootstrap's own list equals the method's in any order; the rule of
+   decision 14 item 6 holds (the method's when the bootstrap sets none, an
+   `ExclusionsMismatch` naming both lists when they differ). Each
+   simulation keeps the observed triangle's mask, as the drops do.
+
+6. **`Development::kept_links(triangle, column)`**, public, returns the
+   mask by origin then link, the layout of
+   `DevelopmentExhibit::link_ratios`, for an exhibit to strike out the
+   observed link ratios that are false. It needs a single-segment
+   triangle. It is an error wherever the fit is one with the same
+   settings (an age whose every link ratio is excluded, item 8), so it
+   never shows a mask for averages the fit would refuse. The exhibit
+   itself gets no new field, so no struct literal breaks (item 11).
+
+7. **An exclusion that names nothing is an error.** `Error::LinkExclusion`
+   (new) when an exclusion names no observed link ratio of the segment
+   fitted: an origin outside the triangle, an age that starts no link, a
+   link not yet observed, a valuation that is not the month of a diagonal
+   (`Valuation(1988-01)` on a December triangle). A typo is then never
+   silently ignored. The cost is under `fit_segments`, where each segment
+   is checked on its own, so an origin only some segments have is an
+   error (item 11).
+
+8. **An age left with no link ratio is an error**, `Error::Factor` with
+   "every link ratio at this age is excluded", as `n_periods` (decision 13
+   "As built" item 4) and unlike the drops, which keep every link where
+   they would leave none: leaving out by name is explicit, so it is
+   honoured or refused, never skipped. On RAA, `Origin(1981)` takes the
+   only link of the oldest age. When a pattern fully selects that age, its
+   own factor is missing (NaN, no sigma, no volume), as an age with no
+   link ratio is (decision 15 item 1), and the methods that need it refuse
+   it as they do there. The ratio development's additive differences
+   (`RatioDevelopment`) give the same error and reason, unless the
+   difference at that age is selected.
+
+9. **No saved document changes.** The development settings are not
+   written to any document. A saved fit holds `DevelopmentFit`'s
+   `n_links` and `excluded`, which already carry the effect, and a
+   bootstrap's provenance gets the parameter `exclude` only when the list
+   is not empty; `Development`'s `Debug` text, which the provenance
+   records, leaves the field out when it is empty. Both bootstraps record
+   the list sorted and without repeats, so the same exclusions in another
+   order, which give the same draws, give the same provenance. So no
+   format version moves and no frozen file is added, and every fit
+   without an exclusion is unchanged bit for bit (the crate's unit tests
+   and the validation tests run unchanged).
+
+10. **What it gives on RAA.** Leaving out 1982's link from 12 to 24
+    months, the issue's example:
+
+    | | without | with |
+    |---|---:|---:|
+    | factor 12 to 24 | 2.9994 | 2.8167 |
+    | total reserve | 52,135.2 | 51,014.8 |
+    | Mack total standard error | 26,880.7 | 19,304.7 |
+    | Mack standard error, 1990 | 24,565.8 | 15,948.4 |
+    | Mack bootstrap, total sd (4,000 sims, gamma process) | 27,219 | 19,098 |
+    | ODP bootstrap, total sd (4,000 sims) | 18,731 | 17,716 |
+    | ODP scale | 983.6 | 966.4 |
+
+    Mack's figures are R ChainLadder 0.2.21's to 1e-9
+    (`validation/reference/reserving_link_exclusions_r.csv`, which also
+    has GenIns and a whole origin, a diagonal, two links with a diagonal,
+    and a link with `n_periods` and a drop). The scratch-copy route would
+    give the same factor and reserve and a smaller standard error still,
+    since the selected age would carry no parameter error at all. Mack's
+    standard error falls by 28% because the 1982 link (40.4, from 106 to
+    4,285, against 1.6 to 8.8 for the others) dominates sigma at 12 months
+    (167.0 to 102.7) while its small volume moves the factor little;
+    Mack's bootstrap follows it. The ODP bootstrap falls by 5% only: it
+    loses one residual of 55 and its scale barely moves, since its
+    residuals are of the incremental cells, not of the link ratios. The
+    bootstraps are also checked bit for bit: leaving out by name the
+    diagonals that `n_periods = n` leaves out gives the same draws, in
+    Mack's bootstrap and in the ODP bootstrap, as `n_periods` (whose
+    bootstraps decision 14 checked against chainladder-python and Mack).
+
+11. **Open for the user** (each with the recommendation):
+    - *The drops' ranking* (item 3): keep ranking without the named
+      exclusions (recommended), or rank as chainladder-python does.
+    - *Unmatched names under segments* (item 7): keep the error
+      (recommended for a single triangle), or, under `fit_segments` only,
+      accept a name that matches some segment and fail only when it
+      matches none. Recommended: change it only when a multi-segment use
+      asks for it.
+    - *Merz and Wüthrich's closed form*: with fixed 0/1 weights that keep
+      the coming diagonal, the formulas go through with the kept volumes
+      (decision 14 item 8) and a named exclusion does not move with the
+      window, so the closed form could take `exclude` (not `n_periods` or
+      the drops). Recommended: leave the rejection until a reference for
+      the closed form under weights exists; R's `CDR` is not one (decision
+      14 item 8).
+    - *A `kept` field on `DevelopmentExhibit`*: recommended as a follow-up
+      with the exhibit's printing, since it adds a public field.
+    - *Backtests*: a name must match an observed link of the triangle
+      fitted, so a backtest that refits the method on earlier valuations
+      (`diagonal_backtest`) would likely fail on a cut where a recent
+      named link is not yet observed. Not checked. Recommended: decide
+      with the unmatched-names question above.
+    - *The other constructors in the bindings*: Python and R take
+      `exclude` on the chain ladder, Mack and both bootstraps; the
+      expected-loss methods, the development exhibit's selection and the
+      development curves take it in Rust only, listed in the lane's Next as
+      `[link-exclusions-bindings]`.
+
+**Checks.** `validation/tests/reserving_link_exclusions.rs`: R
+ChainLadder's `MackChainLadder(weights = W)` (factors, sigmas, standard
+errors by origin and in total, total reserve) on RAA and GenIns under five
+settings; the issue's numbers; chainladder-python's `drop_valuation`
+factors; the diagonals named against `n_periods` in Mack and both
+bootstraps, bit for bit; the one-year views inheriting the method's list in
+any order and the mismatch error; the errors of items 7 and 8 and the fully
+selected age; the empty list against the default (`Debug` text and
+provenance). Python: `python/tests/test_reserving_link_exclusions.py`; R:
+`R/prospicio/tests/test-reserving-link-exclusions.R`.
+
+**Bindings.** Python: `exclude=[("link", 1982, 12), ("origin", 1985),
+("valuation", datetime.date(1988, 12, 31))]` on `ChainLadder`, `Mack`,
+`MackBootstrap` and `OdpBootstrap`, after the existing arguments, with an
+`exclude` getter (tuples with dates on the first of their month), the list
+in `repr` when not empty, and `ChainLadder.kept_links(triangle, column)`. An
+origin is an integer year or a date; a valuation must be a date (an integer
+year would read as January, decision 19 item 10). R: `exclude =
+data.frame(kind, origin, age, valuation)` on `chain_ladder()`, `mack()`,
+`mack_bootstrap()` and `odp_bootstrap()`, unused columns `NA`, the origin a
+year or a Date and the valuation a Date, and `kept_links(triangle, ...)`, a
+logical matrix of origins by links. Both bindings resolve the selected
+pattern on the triangle's origin grain before validating the mask, as the
+fit does. An age with every link excluded is valid when the resolved
+pattern supplies its entire factor (#1387, #1410).
+
+### 41. The outcome of a new diagonal: actual less expected and the claims development result
+
+Status: **Built** (2026-12-11), issue #1388, branch
+`t3/diagonal-outcome-1388`, in Rust, Python and R.
+
+A reserving roll-forward reports, per origin, the increment the opening
+fit expected over the new diagonal, the increment that came, actual less
+expected, and the change in ultimate between the opening fit and the refit
+(the claims development result, CDR). Before this decision no call gave
+these signed amounts:
+
+- `ClaimsDevelopmentResult` (`one_year.rs`) holds Merz and Wuthrich's
+  standard errors of the CDR, and `OneYearFit.cdr`
+  (`one_year_bootstrap.rs`) and the Bayesian one-year fits a simulated
+  distribution of it with mean near zero, not the observed result between
+  two valuations.
+- `prospicio_models::monitor::actual_vs_expected` sums actual and expected
+  over the rows of a GLM by period (its `PeriodSummary` keeps both, so
+  their difference is one subtraction away) but knows nothing of
+  triangles, origins or two fits.
+- `diagonal_backtest`'s `actual_vs_expected` metric (`backtest.rs`) is the
+  ratio of a held-out diagonal's total to its forecast within one triangle.
+- `UltimateExhibit` shows ultimates side by side with no difference, and
+  the IFRS 17 groups' `roll_forward` takes actual and expected cash flows
+  as inputs: its period result reports the experience adjustment, paid
+  less expected claims for a group of contracts (`ifrs17/mod.rs`, the
+  `experience` of `roll_forward`), from cash flows the user gives, not per
+  origin from two reserving fits.
+
+1. **The call.** `CompletedTriangle::diagonal_outcome(&self, closing:
+   &CompletedTriangle) -> Result<DiagonalOutcome>`, on the opening fit's
+   completed triangle (decision 38) and the closing (refitted) one, in
+   place of the issue's five-argument `diagonal_outcome(opening_fit,
+   opening_triangle, closing_fit, closing_triangle, column)` or a method of
+   `ReserveFit`. A completed triangle already carries the observed cells,
+   each origin's latest age, the projected cells, the tail age and the
+   ultimate, so the outcome needs nothing else; every fit with a completed
+   triangle takes part (the chain ladder, Mack, Clark, the expected-loss
+   methods, Munich, the paid-incurred chain, the GLMs, the bootstraps and
+   the Bayesian models), a wider set than the `ReserveFit` implementors,
+   and the bindings bind one method and one type rather than one call per
+   fit class. The five-argument form is
+   `opening_fit.completed(opening_triangle, column)?.diagonal_outcome(&closing_fit.completed(closing_triangle, column)?)`.
+2. **`DiagonalOutcome`.** Per origin, oldest first: `opening_age`,
+   `closing_age`, `opening_latest`, `expected`, `actual`,
+   `actual_less_expected`, `opening_ultimate`, `closing_ultimate` and
+   `cdr`; the totals `total_expected`, `total_actual`,
+   `total_actual_less_expected`, `total_opening_ultimate`,
+   `total_closing_ultimate` and `total_cdr`; `to_long()` one row per
+   origin.
+3. **Signs.** `actual_less_expected = actual - expected`, positive when
+   more came than expected (adverse). `cdr = opening_ultimate -
+   closing_ultimate`, the sign of the one-year views (decision 8), negative
+   when the ultimate rose (adverse). With the reserves `U - latest`,
+   `cdr = opening reserve - actual - closing reserve` for every origin with
+   an actual, exactly; the tests assert it.
+4. **Matching.** Origins by period, cells by age, never by position: the
+   closing triangle may add an origin and an age. The two columns must be
+   the same, every opening origin must be in the closing triangle and observed
+   there at an age no earlier than in the opening one (an origin the
+   opening triangle observes and the closing one observes at no age is
+   refused too), and the closing triangle's latest
+   valuation must be after the opening one's; each is an error.
+5. **The window.** Each opening origin's increment runs from its opening
+   latest age to its latest age in the closing triangle: one development
+   period for an annual roll-forward of an annual triangle, several for a
+   longer step or a finer grain. The actual is the closing latest value
+   less the opening latest value as the opening triangle has it, so a
+   restated earlier cell lands in the actual (and the identity of item 3
+   still holds).
+6. **Expected.** The opening completed triangle's cell at the closing age
+   less the opening latest value: the chain ladder's `latest (CDF(l) /
+   CDF(k) - 1)` and, for a method with its own ultimate, its reserve
+   emerging by the pattern, `reserve (1/CDF(k) - 1/CDF(l)) / (1 -
+   1/CDF(l))` (decision 38), which for the Bornhuetter-Ferguson method is
+   `expected loss (1/CDF(k) - 1/CDF(l))`. For a method with a
+   distribution the cells and the ultimates are means of the simulations.
+   A closing age between two ages of the opening grid is an error.
+7. **The oldest origin and the tail.** Past the opening triangle's oldest
+   age (not counting a tail age) the opening ultimate is expected: the
+   oldest origin without a tail expects 0, and with a tail it expects the
+   whole tail in the one step, as the one-year bootstrap values the tail
+   (decision 11). Spread over several periods (a decayed constant, a
+   curve), the whole tail is an upper bound on one year's tail
+   development.
+8. **No actual.** An origin the closing triangle observes at no later age
+   than the opening one (the oldest origin when the closing triangle adds
+   no age, or a missing cell) has `actual` and `actual_less_expected` NaN;
+   its `closing_age` is the age it reaches at the closing valuation and
+   `expected` runs to it. The totals of expected, actual and actual less
+   expected run over the origins with an actual only, so that total actual
+   less expected is the sum of the rows'; the ultimates' and the CDR's
+   totals run over every origin, since the CDR is defined without an
+   actual.
+9. **A new origin.** An origin the closing triangle adds has no opening
+   ultimate and is left out of the rows and the totals, as in Merz and
+   Wuthrich's CDR. An opening origin with no observed cell (a
+   compartmental model's population origin) starts from 0 at age 0.
+10. **Bindings.** Python: `CompletedTriangle.diagonal_outcome(closing)`
+    returning `DiagonalOutcome` with the fields as properties and
+    `to_frame()`. R: `diagonal_outcome(opening, closing)` on two
+    `completed()` triangles, returning a `diagonal_outcome` with the
+    per-origin vectors named by origin (`NA` with no actual), `totals` (a
+    named vector) and `as.data.frame()`. Tests:
+    `validation/tests/reserving_diagonal_outcome.rs` (hand values on a 4 x
+    4 triangle: the chain ladder without a tail, a constant tail, the
+    Bornhuetter-Ferguson method, an origin with no actual, a restatement,
+    the refusals), `python/tests/test_reserving_diagonal_outcome.py` and
+    `R/prospicio/tests/test-reserving-diagonal-outcome.R`.
+11. **Open, for the user.** (a) Whether to add the issue's five-argument
+    free function as a convenience over item 1; the recommendation is no,
+    since it would need one binding per fit class for what one chained
+    call does. (b) Whether the tail step should expect only the first
+    period's share of a spread tail (`TailFit::ldf` past the oldest age)
+    rather than the whole tail; the recommendation is to keep the whole
+    tail, the one-year bootstrap's convention, until a user needs the
+    split. (c) Whether to give the outcome over segments (`SegmentFits` of
+    completed triangles); not built, one segment at a time for now.

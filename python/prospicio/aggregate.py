@@ -12,10 +12,12 @@ a book and its annual covers, and occurrence_source the joint gross and ceded lo
 its occurrence covers are walked over; pnl_program prices a book and its covers from
 target combined ratios), and a term of accident months shared by its underwriting
 years (Timeline, Exposure), and self-exciting (Hawkes) event times for
-clustered catastrophe years (Hawkes, HawkesFit). Layers and towers are in
-``prospicio.reinsurance``."""
+clustered catastrophe years (Hawkes, HawkesFit), and attritional losses by class
+from a premium and a loss ratio distribution each (attritional_losses). Layers and
+towers are in ``prospicio.reinsurance``."""
 
 import math
+from decimal import Decimal, InvalidOperation
 
 from .prospicio_native import (
     Approximation,
@@ -43,6 +45,7 @@ from .prospicio_native import (
     RenewalRuin,
     Ruin,
     Timeline,
+    attritional_losses,
     audit_grid,
     Validation,
     validate_grid,
@@ -76,7 +79,9 @@ from .prospicio_native import (
     stack,
     wiener_hopf,
     year_correlation_for_ratio,
+    ylt_from_json,
     ylt_hash,
+    ylt_to_json,
     day_hour_times,
 )
 
@@ -101,6 +106,7 @@ __all__ = [
     "CompoundReport",
     "simulate_events",
     "simulate_events_weighted",
+    "attritional_losses",
     "EventSet",
     "Hawkes",
     "HawkesFit",
@@ -110,7 +116,9 @@ __all__ = [
     "Exposure",
     "read_ylt",
     "year_correlation_for_ratio",
+    "ylt_from_json",
     "ylt_hash",
+    "ylt_to_json",
     "day_hour_times",
     "occurrence_exceedance",
     "occurrence_pml",
@@ -160,6 +168,27 @@ def _whole(text, column, row):
     return int(value)
 
 
+def _occurrence_id(value, column, row):
+    """An occurrence id from a cell: ``None`` when it is empty or missing,
+    otherwise a whole number, never renumbered, so that equal ids in two
+    files stay equal (#1383)."""
+    if value is None or (isinstance(value, str) and value.strip() == ""):
+        return None
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    # Read decimal text and Parquet decimals before converting to either
+    # float (which can round a fraction away) or int (which truncates it).
+    try:
+        number = Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        number = Decimal("NaN")
+    if not number.is_finite() or number != number.to_integral_value():
+        raise ValueError(f"row {row}: {column} {value!r} is not a whole number")
+    if not 0 <= number < 2**53:
+        raise ValueError(f"row {row}: {column} must be non-negative and below 2^53")
+    return int(number)
+
+
 def _number_or_nan(v):
     """A cell as a float, NaN when it is empty or not a number, so that the
     core's checks name the row."""
@@ -187,6 +216,7 @@ def read_ylt(
     expected=None,
     file_format=None,
     losses_negative=False,
+    occurrence=None,
 ):
     """Reads a year loss table from a CSV or Parquet file into years of
     events, checked and expanded to a run's simulations.
@@ -199,7 +229,8 @@ def read_ylt(
     and expanded as ``EventSet.from_ylt`` describes. The file's bytes are
     hashed (``ylt_hash``) into the events' ``input_hash``, which results
     keep in their provenance. Rows sharing a slot, one event hitting
-    several classes, stay separate losses.
+    several classes, stay separate losses, unless an ``occurrence`` column
+    makes them one occurrence.
 
     Parameters
     ----------
@@ -242,6 +273,13 @@ def read_ylt(
         The file stores losses as negative numbers, money going out, as some
         vendor and cedent files do: each must be at most 0 and is read with
         its sign flipped. Without it a negative loss is an error.
+    occurrence : str, optional
+        The column of each row's occurrence id (#1383): rows of one year
+        with the same id are one occurrence, whose total an occurrence layer
+        reads and whose recovery it splits back to the rows. Whole numbers
+        below 2**53, read as given (so two files keyed by one vendor
+        catalogue agree); an empty cell is an occurrence of its own. The
+        slot column may serve.
 
     Returns
     -------
@@ -275,6 +313,8 @@ def read_ylt(
         raise ValueError("an hour column needs a day column")
     timed = [c for c in (time, day, hour) if c is not None]
     columns = [year, loss] + ([slot] if slot is not None else []) + timed + labels
+    if occurrence is not None and occurrence not in columns:
+        columns.append(occurrence)
     if file_format is None:
         file_format = "parquet" if path.suffix.lower() in (".parquet", ".pq") else "csv"
     if file_format == "parquet":
@@ -292,6 +332,11 @@ def read_ylt(
         losses = [float(x) for x in cols[loss]]
         timed_values = {c: [_number_or_nan(v) for v in cols[c]] for c in timed}
         label_values = {d: [str(v) for v in cols[d]] for d in labels}
+        ids = (
+            [_occurrence_id(v, occurrence, k) for k, v in enumerate(cols[occurrence], start=1)]
+            if occurrence is not None
+            else None
+        )
     elif file_format == "csv":
         import csv
 
@@ -302,7 +347,10 @@ def read_ylt(
         years, slots, losses = [], [] if slot is not None else None, []
         timed_values = {c: [] for c in timed}
         label_values = {d: [] for d in labels}
+        ids = [] if occurrence is not None else None
         for row, r in enumerate(reader, start=1):
+            if occurrence is not None:
+                ids.append(_occurrence_id(r[occurrence], occurrence, row))
             years.append(_whole(r[year], year, row))
             if slot is not None:
                 slots.append(_whole(r[slot], slot, row))
@@ -333,4 +381,5 @@ def read_ylt(
         expected=expected,
         source_hash=ylt_hash(data),
         losses_negative=losses_negative,
+        occurrence_ids=ids,
     )

@@ -6,7 +6,7 @@ pattern or its own loss ratio. The Bayesian Bornhuetter-Ferguson
 expected loss ratio, how far a company's level strays from it, how far an
 origin strays from its company, and a view of the pattern.
 `prospicio.reserving.IndustryPrior` estimates these numbers from other
-companies' triangles of the same line (#604, decision 29 of
+companies' triangles of the same line (see
 `docs/design/reserving-bayes.md`).
 
 No data ship with the library. This guide fetches Schedule P triangles from
@@ -342,14 +342,16 @@ pa   1.083   1.028  1.170
 ol   1.335   1.074  1.813
 ```
 
-The table says three things, and the last matters most.
+Three patterns stand out in the table, and the coverage result is the most
+important:
 
-* **Against the vague model, the prior helps where a thin triangle is weak.**
-  The error falls on workers' compensation and commercial auto, and it falls a
-  long way on other liability, where a few thin triangles send the vague model's
-  ultimates far off. Those few posteriors run away, so that one number moves with
-  the smallest change: the R twin of this table prints 2.4 where this one prints
-  1.8. On personal auto, the stable line, the prior is a little worse.
+* **Against the vague model, the prior stabilises thin triangles.**
+  Root mean squared relative error falls on workers' compensation and commercial auto, and
+  drops sharply on other liability, where sparse triangles produce very unstable
+  ultimates under a vague prior. Because a few extreme posteriors dominate that
+  other-liability average, it is sensitive to MCMC variation (2.4 in the R run
+  versus 1.8 here). On personal auto, the most stable line, the prior has
+  slightly higher error.
 * **Against the plain chain ladder, the gain is small.** The prior is a little
   better on workers' compensation and commercial auto and a little worse on
   personal auto and other liability. All three methods share the tail factor,
@@ -363,9 +365,10 @@ The table says three things, and the last matters most.
   (section 7), and read `knowledge/findings/industry-prior-thin-programs.md` for
   the details.
 
-So the prior's value on a four-origin program is a stable answer, not a better
-interval. It keeps a weak triangle from producing a wild ultimate. It does not
-replace judgment about the tail. The sampler here is short, so a few fits warn
+On a four-origin program, the industry prior primarily stabilises point
+estimates on sparse triangles rather than improving predictive interval
+coverage. It prevents extreme ultimates when early cells are thin, while tail
+selection still requires actuarial judgment. The sampler here is short, so a few fits warn
 of an R-hat just above 1.01. A real analysis would use the default sampler.
 
 ## 7. Using it
@@ -379,6 +382,6 @@ of an R-hat just above 1.01. A real analysis would use the default sampler.
   `percent_developed_sd` holds that spread: use it to widen the tail by hand,
   as section 6 shows you must.
 * A model that pools the programs themselves, in place of fixing a prior from
-  outside, is `HierarchicalBf` (decision 30 of `docs/design/reserving-bayes.md`).
+  outside, is `HierarchicalBf` (see `docs/design/reserving-bayes.md`).
 * `examples/ils_deal_analysis.ipynb` uses this prior on a deal, with synthetic
   peers so that it runs without the fetch.

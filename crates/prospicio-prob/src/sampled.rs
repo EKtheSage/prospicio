@@ -76,6 +76,60 @@ pub trait Empirical: Distribution {
         method.tvar(self.sorted(), p)
     }
 
+    /// The excess of the value at risk at level `p` over the mean,
+    /// `var(p) - mean` (#1343): what a capital measure such as the 99.5th
+    /// percentile less the expected loss reads. It is negative when the
+    /// quantile is below the mean, and fails as [`var`](Self::var) does.
+    ///
+    /// ```
+    /// use prospicio_prob::{Empirical, Sampled};
+    ///
+    /// let s = Sampled::new(vec![1.0, 2.0, 3.0, 10.0]).unwrap();
+    /// // The mean is 4 and the 75th percentile is the third draw.
+    /// assert_eq!(s.var_excess(0.75), Ok(3.0 - 4.0));
+    /// assert_eq!(s.var_excess(1.0), Ok(10.0 - 4.0));
+    /// ```
+    fn var_excess(&self, p: f64) -> Result<f64> {
+        Ok(self.var(p)? - self.mean())
+    }
+
+    /// The excess of the tail value at risk at level `p` over the mean,
+    /// `tvar(p) - mean` (#1343). The exact TVaR is at least the mean, so
+    /// this is negative only by rounding; it fails as [`tvar`](Self::tvar)
+    /// does.
+    ///
+    /// ```
+    /// use prospicio_prob::{Empirical, Sampled};
+    ///
+    /// let s = Sampled::new(vec![1.0, 2.0, 3.0, 10.0]).unwrap();
+    /// // The mean is 4 and the worst half averages 6.5.
+    /// assert_eq!(s.tvar_excess(0.5), Ok(6.5 - 4.0));
+    /// assert_eq!(s.tvar_excess(0.0), Ok(0.0));
+    /// ```
+    fn tvar_excess(&self, p: f64) -> Result<f64> {
+        Ok(self.tvar(p)? - self.mean())
+    }
+
+    /// [`var_excess`](Self::var_excess) under `method`:
+    /// `var_with(p, method) - mean`.
+    ///
+    /// ```
+    /// use prospicio_prob::statistics::QuantileMethod;
+    /// use prospicio_prob::{Empirical, Sampled};
+    ///
+    /// let s = Sampled::new(vec![1.0, 2.0, 3.0, 10.0]).unwrap();
+    /// assert_eq!(s.var_excess_with(0.5, QuantileMethod::Linear), Ok(2.5 - 4.0));
+    /// ```
+    fn var_excess_with(&self, p: f64, method: QuantileMethod) -> Result<f64> {
+        Ok(self.var_with(p, method)? - self.mean())
+    }
+
+    /// [`tvar_excess`](Self::tvar_excess) under `method`:
+    /// `tvar_with(p, method) - mean`.
+    fn tvar_excess_with(&self, p: f64, method: TvarMethod) -> Result<f64> {
+        Ok(self.tvar_with(p, method)? - self.mean())
+    }
+
     /// The mean of the draws between the levels `p_low` and `p_high`, a
     /// band of bad years such as the 98th to 99th percentiles (#583); see
     /// [`window_tvar_sorted`](crate::risk::window_tvar_sorted).

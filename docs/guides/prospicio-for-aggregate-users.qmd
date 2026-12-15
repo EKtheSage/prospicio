@@ -274,10 +274,10 @@ gamma, mean           5,000
 gamma, 99.9%         11,166  11,166
 ```
 
-The digits can differ by the cap, but the ordering is the point: the
-lognormal's 99.9% sits well above the gamma's.
+The exact digits depend on the cap, and the lognormal's 99.9% quantile sits
+well above the gamma's.
 
-## 5. Frequency: Poisson is an opinion
+## 5. Over-dispersed frequency
 
 A Poisson count says that years differ only by chance. Years can also differ for
 reasons that all claims share (weather, inflation, the legal climate). Then the
@@ -335,7 +335,7 @@ logarithmic are count constructors too (`zero_truncated_count()`,
 `mixing = "inverse_gaussian"`). The Python guide
 [Severity and frequency](severity-and-frequency.md) explains when to use which.
 
-## 6. Trust, but verify
+## 6. Validating the grid
 
 `aggregate` validates (the V in Mildenhall's SUVA-use cycle) by comparing moments computed exactly from the specification with moments estimated from the FFT output. The grid of prospicio carries the same audit in its `report` property. The closed form:
 
@@ -488,7 +488,7 @@ step while the means stay exact.
 
 An annual cover is an `aggregate_stop_loss()`, applied to the total of the year.
 The stop loss of the session attaches at 30,000 on a book that averages 9,814, so
-it never pays. An attachment inside the distribution makes the point:
+it never pays. An attachment inside the loss distribution illustrates the cover:
 
 ```{r}
 year <- compound_distribution(poisson_count(100), book, POINTS, method = "fft")
@@ -514,11 +514,11 @@ moments by view) and the contract terms are in the Python guides
 package has them as `occurrence_layer_statistics()`,
 `aggregate_layer_statistics()` and the `with_*()` contract terms.
 
-## 9. The head to head: FFT against Monte Carlo
+## 9. Comparing FFT and Monte Carlo
 
 Simulate the casualty book five times at 20,000 years each and read the 99.9% quantile.
 `simulate_events()` draws each year from its own stream of the generator, so the
-same seed gives the same years in R, Python and Rust:
+same random-number setting gives the same simulated years in R, Python and Rust:
 
 ```{r}
 exact <- quantile(casualty, 0.999)
@@ -659,7 +659,7 @@ guide [Risk loads and distortions](risk-loads-and-distortions.md) explains which
 distortion to choose and how to allocate. In R, `calibrate_portfolio()`
 calibrates a distortion to a quote.
 
-## 11. Everything is an object you can read
+## 11. Inspecting grid probabilities
 
 The probabilities of a grid are the numeric vector `@probs`, and `natural_price()` returns a `data.frame`, so a table or a `ggplot2` chart is one line away:
 
@@ -710,8 +710,8 @@ F(20,000) 0.031989
 
 The R package runs the same Rust code as the Python package, so the Python
 guide's timings against `aggregate` apply to R too: a release build ran 1.1 to
-2.1 times faster end to end on the workloads of this tour. They were not
-measured from R, and CI does not check them.
+2.1 times faster end to end on the workloads of this tour. The timings were
+measured in Python rather than R and are illustrative.
 
 `compound_auto()` sizes the grid for an unlimited severity. With a limit or a
 portfolio, you pick the step and read `aliasing_error` and `tail_mass` (section
@@ -727,6 +727,8 @@ total is the product of their transforms. prospicio supports both: a mixed
 Poisson count compounded on a mixture, and `fft_bivariate()` with a mixed count.
 `capital_portfolio()` on a list of grids treats units as independent, as the
 portfolios of `aggregate` do.
+
+## Further reading
 
 The Python guides below apply to R too.
 

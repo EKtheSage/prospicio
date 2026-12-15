@@ -14,15 +14,16 @@ use crate::distribution::Distribution;
 use crate::evt::Gpd;
 use crate::severity::Severity;
 use crate::{
-    Affine, Beta, Burr, Custom, Exponential, Gamma, Grid, InverseGamma, InverseGaussian,
-    LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto, PolicyLimits,
-    Sampled, SizeOfLoss, Truncated, Tweedie, Weibull,
+    Affine, Beta, Burr, Custom, Exponential, Gamma, Grid, InverseGamma, InverseGaussian, Kappa,
+    Kumaraswamy, LogAffinePareto, Loglogistic, Lognormal, Mixture, Pareto, PiecewisePareto,
+    PolicyLimits, Sampled, SizeOfLoss, Truncated, Tweedie, Weibull,
 };
 
 /// Any native univariate distribution.
 ///
-/// Every variant is a [`Distribution`]; all but [`Dist::Sampled`] are also
-/// a [`Severity`], which [`Dist::as_severity`] exposes. A `Mixture` is held
+/// Every variant is a [`Distribution`]; all but [`Dist::Sampled`], and a
+/// [`Dist::Kappa`] that is not a severity ([`Kappa::is_severity`]), are
+/// also a [`Severity`], which [`Dist::as_severity`] exposes. A `Mixture` is held
 /// in an [`Arc`] (its components are trait objects), so cloning a `Dist`
 /// never copies one.
 ///
@@ -56,6 +57,11 @@ pub enum Dist {
     InverseGaussian(InverseGaussian),
     Burr(Burr),
     Beta(Beta),
+    Kumaraswamy(Kumaraswamy),
+    /// Hosking's four-parameter kappa distribution: a severity where its
+    /// lower end is finite and neither shape is above 1
+    /// ([`Kappa::is_severity`]).
+    Kappa(Kappa),
     /// A severity conditioned on a window; held in an [`Arc`], like a
     /// mixture, since it holds a distribution itself.
     Truncated(Arc<Truncated>),
@@ -90,6 +96,8 @@ macro_rules! each {
             Dist::InverseGaussian($d) => $call,
             Dist::Burr($d) => $call,
             Dist::Beta($d) => $call,
+            Dist::Kumaraswamy($d) => $call,
+            Dist::Kappa($d) => $call,
             Dist::Truncated($d) => $call,
             Dist::Affine($d) => $call,
             Dist::PolicyLimits($d) => $call,
@@ -107,8 +115,8 @@ impl Dist {
     /// `"piecewise_pareto"`, `"log_affine_pareto"`, `"generalized_pareto"`,
     /// `"exponential"`, `"gamma"`, `"tweedie"`, `"weibull"`, `"loglogistic"`,
     /// `"inverse_gamma"`, `"inverse_gaussian"`, `"burr"`, `"beta"`,
-    /// `"truncated"`, `"affine"`, `"mixture"`, `"grid"`, `"size_of_loss"`, `"sampled"` or
-    /// `"custom"`.
+    /// `"kumaraswamy"`, `"kappa"`, `"truncated"`, `"affine"`, `"policy_limits"`,
+    /// `"mixture"`, `"grid"`, `"size_of_loss"`, `"sampled"` or `"custom"`.
     pub fn family(&self) -> &'static str {
         match self {
             Self::Lognormal(_) => "lognormal",
@@ -125,6 +133,8 @@ impl Dist {
             Self::InverseGaussian(_) => "inverse_gaussian",
             Self::Burr(_) => "burr",
             Self::Beta(_) => "beta",
+            Self::Kumaraswamy(_) => "kumaraswamy",
+            Self::Kappa(_) => "kappa",
             Self::Truncated(_) => "truncated",
             Self::Affine(_) => "affine",
             Self::PolicyLimits(_) => "policy_limits",
@@ -137,8 +147,11 @@ impl Dist {
     }
 
     /// The distribution as a [`Severity`] (limited expected values, layers),
-    /// or `None` for [`Dist::Sampled`]: draws have no exact layer moments
-    /// (`docs/design/distributions.md`).
+    /// or `None` for [`Dist::Sampled`], whose draws have no exact layer
+    /// moments, and for a [`Dist::Kappa`] that is not a severity
+    /// ([`Kappa::is_severity`]: a support without a lower end, since a
+    /// severity's losses start at a finite one, or a shape above 1;
+    /// `docs/design/distributions.md`).
     pub fn as_severity(&self) -> Option<&(dyn Severity + Send + Sync)> {
         Some(match self {
             Self::Lognormal(d) => d,
@@ -155,6 +168,8 @@ impl Dist {
             Self::InverseGaussian(d) => d,
             Self::Burr(d) => d,
             Self::Beta(d) => d,
+            Self::Kumaraswamy(d) => d,
+            Self::Kappa(d) if d.is_severity() => d,
             Self::Truncated(d) => d.as_ref(),
             Self::Affine(d) => d.as_ref(),
             Self::PolicyLimits(d) => d.as_ref(),
@@ -162,7 +177,7 @@ impl Dist {
             Self::Grid(d) => d,
             Self::SizeOfLoss(d) => d,
             Self::Custom(d) => d,
-            Self::Sampled(_) => return None,
+            Self::Sampled(_) | Self::Kappa(_) => return None,
         })
     }
 }
@@ -174,6 +189,17 @@ impl Distribution for Dist {
 
     fn variance(&self) -> f64 {
         each!(self, d => d.variance())
+    }
+
+    /// The square root of the variance, and the Kumaraswamy's and the
+    /// kappa's own, which hold where the variance has left the floats'
+    /// range.
+    fn std_dev(&self) -> f64 {
+        match self {
+            Self::Kumaraswamy(d) => d.std_dev(),
+            Self::Kappa(d) => d.std_dev(),
+            _ => self.variance().sqrt(),
+        }
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -198,6 +224,10 @@ impl Distribution for Dist {
 
     fn is_parallel_safe(&self) -> bool {
         each!(self, d => d.is_parallel_safe())
+    }
+
+    fn lower_bound(&self) -> f64 {
+        each!(self, d => d.lower_bound())
     }
 }
 
@@ -228,6 +258,8 @@ from_family!(
     InverseGaussian(InverseGaussian),
     Burr(Burr),
     Beta(Beta),
+    Kumaraswamy(Kumaraswamy),
+    Kappa(Kappa),
     Grid(Grid),
     SizeOfLoss(SizeOfLoss),
     Sampled(Sampled),
@@ -235,7 +267,7 @@ from_family!(
 );
 
 /// A [`Dist`] known to be a [`Severity`]: every variant but
-/// [`Dist::Sampled`].
+/// [`Dist::Sampled`] and a [`Dist::Kappa`] that is not a severity.
 ///
 /// This is what the bindings accept wherever a loss severity is required
 /// (collective models, layers, copula marginals, mixture components). It
@@ -267,13 +299,16 @@ impl SeverityDist {
 }
 
 impl TryFrom<Dist> for SeverityDist {
-    /// The distribution back, when it is [`Dist::Sampled`].
+    /// The distribution back, when it is not a severity
+    /// ([`Dist::as_severity`]): a [`Dist::Sampled`], or a [`Dist::Kappa`]
+    /// that is not a severity.
     type Error = Dist;
 
     fn try_from(d: Dist) -> std::result::Result<Self, Dist> {
-        match d {
-            Dist::Sampled(_) => Err(d),
-            d => Ok(Self(d)),
+        if d.as_severity().is_some() {
+            Ok(Self(d))
+        } else {
+            Err(d)
         }
     }
 }
@@ -302,6 +337,8 @@ macro_rules! each_severity {
             Dist::InverseGaussian($d) => $call,
             Dist::Burr($d) => $call,
             Dist::Beta($d) => $call,
+            Dist::Kumaraswamy($d) => $call,
+            Dist::Kappa($d) => $call,
             Dist::Truncated($d) => $call,
             Dist::Affine($d) => $call,
             Dist::PolicyLimits($d) => $call,
@@ -321,6 +358,10 @@ impl Distribution for SeverityDist {
 
     fn variance(&self) -> f64 {
         self.0.variance()
+    }
+
+    fn std_dev(&self) -> f64 {
+        self.0.std_dev()
     }
 
     fn cdf(&self, x: f64) -> f64 {
@@ -345,6 +386,10 @@ impl Distribution for SeverityDist {
 
     fn is_parallel_safe(&self) -> bool {
         self.0.is_parallel_safe()
+    }
+
+    fn lower_bound(&self) -> f64 {
+        self.0.lower_bound()
     }
 }
 
@@ -387,6 +432,35 @@ impl Severity for SeverityDist {
     fn third_moment(&self) -> Option<f64> {
         each_severity!(self, d => d.third_moment())
     }
+
+    fn fourth_moment(&self) -> Option<f64> {
+        each_severity!(self, d => d.fourth_moment())
+    }
+
+    fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        each_severity!(self, d => d.layer_third_moment(limit, attachment))
+    }
+
+    fn breaks(&self) -> Vec<f64> {
+        each_severity!(self, d => d.breaks())
+    }
+
+    fn survival_rounding(&self) -> f64 {
+        each_severity!(self, d => d.survival_rounding())
+    }
+
+    /// Through the trait object: `Grid` and `Gpd` have `tvar` methods of
+    /// their own, which a call by method syntax would take in place of
+    /// the trait's.
+    fn tvar(&self, p: f64) -> Result<f64> {
+        self.0
+            .as_severity()
+            .expect("SeverityDist never holds Sampled")
+            .tvar(p)
+    }
 }
 
 impl From<Mixture> for Dist {
@@ -418,6 +492,8 @@ mod tests {
             InverseGaussian::from_mean_cv(1000.0, 0.7).unwrap().into(),
             Burr::new(2.0, 1.5, 900.0).unwrap().into(),
             Beta::new(2.0, 3.0, 5000.0).unwrap().into(),
+            Kumaraswamy::new(2.0, 3.0, 5000.0).unwrap().into(),
+            Kappa::new(1000.0, 400.0, -0.1, 0.5).unwrap().into(),
             Truncated::new(
                 SeverityDist::try_from(Dist::from(ln)).unwrap(),
                 100.0,
@@ -504,6 +580,16 @@ mod tests {
                     );
                     assert_eq!(s.mean(), d.mean(), "{family}");
                     assert_eq!(s.dist().family(), family);
+                    // The moments and the tail value at risk are the
+                    // family's own through the trait, bit for bit.
+                    assert_eq!(s.third_moment(), r.third_moment(), "{family}");
+                    assert_eq!(s.fourth_moment(), r.fourth_moment(), "{family}");
+                    assert_eq!(
+                        s.layer_third_moment(500.0, 200.0).to_bits(),
+                        r.layer_third_moment(500.0, 200.0).to_bits(),
+                        "{family}"
+                    );
+                    assert_eq!(s.tvar(0.9), r.tvar(0.9), "{family}");
                 }
                 Err(back) => {
                     assert_eq!(family, "sampled");
@@ -511,5 +597,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_kappa_is_a_severity_where_its_lower_end_is_finite() {
+        // From 732, and the Gumbel distribution on the whole line.
+        let bounded = Dist::from(Kappa::new(1000.0, 400.0, -0.1, 0.5).unwrap());
+        let whole = Dist::from(Kappa::new(1000.0, 400.0, 0.0, 0.0).unwrap());
+        assert_eq!((bounded.family(), whole.family()), ("kappa", "kappa"));
+        assert!(bounded.as_severity().is_some() && whole.as_severity().is_none());
+        assert!(SeverityDist::try_from(bounded).is_ok());
+        let back = SeverityDist::try_from(whole.clone()).unwrap_err();
+        assert_eq!(back.family(), "kappa");
+        // Both are distributions.
+        assert!(whole.mean().is_finite() && whole.lower_bound() == f64::NEG_INFINITY);
+        assert_eq!(whole.cdf(1000.0), (-1.0f64).exp());
     }
 }

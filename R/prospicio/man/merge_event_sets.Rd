@@ -19,7 +19,8 @@ times on both, each year's losses are merged in time order (\code{x}'s first on
 a tie); with times on neither, \code{x}'s losses come first. Sums insured are
 kept when both sets carry them. Labels (\code{\link[=with_labels]{with_labels()}}) are kept when
 either carries them: \code{x}'s dimensions, then \code{y}'s new ones, with \code{""} for
-a loss without a value in a dimension.
+a loss without a value in a dimension. Read the original streams from
+\code{provenance(total(merged))$sources} in merge order.
 }
 \examples{
 cat <- event_set_from_long(1, 100, 2)

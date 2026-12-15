@@ -112,6 +112,11 @@ impl Severity for Weibull {
         Some(self.raw_moment(3.0))
     }
 
+    /// `θ⁴ Γ(1 + 4/k)`.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(self.raw_moment(4.0))
+    }
+
     /// `E[min(X, u)] = λ Γ(1 + 1/k) P(1 + 1/k, z) + u e^(-z)`.
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {

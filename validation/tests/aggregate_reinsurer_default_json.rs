@@ -160,7 +160,7 @@ fn refuses_what_the_builders_or_the_format_refuse() {
     let with = tower().to_json_with_panel(&panel());
     let own = panel().to_json();
     for (from, to) in [
-        ("\"format_version\":11", "\"format_version\":14"),
+        ("\"format_version\":11", "\"format_version\":99"),
         ("\"panel\":{", "\"panel\":\"x\",\"y\":{"),
         ("\"name\":\"Re C\"", "\"name\":\"Re A\""),
         ("\"layer\":\"10x10\"", "\"layer\":\"\""),
@@ -280,10 +280,10 @@ fn the_panel_key_is_an_object_or_null_or_missing() {
         tower().to_json_with_panel(&panel()),
         with_panel_value(Some(Value::Null)),
     ] {
-        let newer = text.replacen("\"format_version\":11", "\"format_version\":14", 1);
+        let newer = text.replacen("\"format_version\":11", "\"format_version\":99", 1);
         assert_ne!(newer, text);
         let e = Tower::from_json_with_panel(&newer).unwrap_err().to_string();
-        assert!(e.contains("format_version 14"), "{e}");
+        assert!(e.contains("format_version 99"), "{e}");
     }
     // The nested panel is versioned by the tower's document: the keys of a
     // panel document inside it, a newer version among them, are ignored.

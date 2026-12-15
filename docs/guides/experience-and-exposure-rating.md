@@ -126,8 +126,8 @@ burning = pd.DataFrame({
 as a decimal year, amount). `prepare` restates them to the prospective period; the rate is 0 because this
 history is already as-if. `burning_cost(tower, years, premium=..., development=...)` applies the tower to each
 year, develops the layer total and divides by the premium. With a premium and a factor of 1.0,
-`mean_loss_cost` is the average annual layer loss, one entry for each layer. The burning cost is exact for the
-history, and that is its limit: no loss reached 10 xs 10, so its cost is zero, and zero is not a price.
+`mean_loss_cost` is the average annual layer loss, one entry for each layer. The burning cost reflects only the
+observed history: because no loss in these ten years reached 10 xs 10, its empirical burning cost is zero, which cannot serve as a price for the layer.
 
 ```python
 alpha_hat = Pareto.fit(LOSSES, 1.0).alpha
@@ -527,7 +527,7 @@ burning cost of 1 xs 1 (27 claims) and of 2 xs 2 (9 claims) has a relative stand
 and `c = 3` misses them by 0.15 and 0.35 in log, each within one standard error. So the experience does not
 reject `c = 3`. Use the scan to see whether experience and curve disagree by more than the noise, and keep a
 range of plausible `c` (here 3 to 4). The rest of this guide uses `c = 3`, which is also near the "drawn from"
-column of the first layer table (a real pricing never knows it).
+column of the first layer table (unknown in practice).
 
 Two calibrations find `c` directly, and each returns the curve and its `c`:
 
@@ -632,12 +632,12 @@ curve interpolates linearly. The table must have small steps near zero, because 
 the first chord `x1 / G(x1)`. Its layer shares are piecewise linear approximations (section 3 measures the
 difference).
 
-**Pitfalls**:
+**Cautions**:
 
 - A curve is a shape. It has no information about the occupancy, construction or protection of the cedant.
 - The expected loss is the premium that you give times the loss ratio that you give. An inadequate premium gives
   a low price without a warning.
-- `expected_claims()` counts losses of all sizes, most of them very small, not only those that pierce a layer.
+- `expected_claims()` counts losses of all sizes, including small claims below any layer attachment.
 - The sum insured of a band is its MPL. Use the MPL when a risk cannot lose its full value.
 
 ## 3. Exposure rating: casualty
@@ -770,7 +770,7 @@ changes the answer more than any other input, so run two or three severities and
 Experience is worth more in a low layer, because more losses pierce it. **Classical (limited fluctuation)
 credibility** gives the number of claims that the experience needs to stand alone: the **full credibility
 standard**. With fewer claims, `Z = sqrt(n / standard)`. For layers, `n` is the number of claims **in the
-layer**, the losses that pierce it, not the number in the book.
+layer** (those that pierce it) rather than total book claims.
 
 ```python
 lf = LimitedFluctuation(0.90, 0.10)
@@ -849,7 +849,7 @@ You can also weight frequency and severity separately, with `frequency_standard(
 ### A complement from a collective of cedants
 
 With loss ratios for many similar cedants, or many years of one cedant, use **Bühlmann–Straub** credibility.
-It takes the weights from the data, not from a standard. `buhlmann_straub(ratios, weights)` takes one row for
+It derives weights from the variance within and between groups rather than a chosen full-credibility standard. `buhlmann_straub(ratios, weights)` takes one row for
 each group (a cedant), one column for each period and a weight (premium) for each cell. The fit gives the
 collective mean, the variance components, and each group's credibility and premium.
 
@@ -998,8 +998,8 @@ The inputs to `fit_references` were the blended 1 xs 1, the exposure 5 xs 5, the
 - **They give the inputs exactly, noise included.** The alphas can jump between pieces (the smallest in this
   fit is 0.55). `diagnostics()` lists each alpha below 1, and each pair of adjacent alphas with a ratio of more
   than two (both thresholds are arguments). Here there are two pieces below 1 and five jumps.
-  `fit_references(..., alpha_bounds=(lo, hi))` keeps the alphas in a range. Read the layer losses and
-  frequencies, not the alphas.
+  `fit_references(..., alpha_bounds=(lo, hi))` keeps the alphas in a range. Evaluate the fit by its layer losses and
+  frequencies rather than individual piece alphas.
 - **The fit fills the gaps between references.** Here 2 xs 2 is 2.117, against 1.060 by exposure and 1.014 in
   the blend. Add a reference for each layer that matters, and compare it with the other evidence.
 - **The tail above the highest reference is an assumption**: the alpha of the unlimited layer, or
@@ -1010,8 +1010,8 @@ The inputs to `fit_references` were the blended 1 xs 1, the exposure 5 xs 5, the
 With a small number of large losses, do these steps in this order:
 
 1. **Start from exposure** if there is a profile, and give the range of `c`.
-2. **Use the experience as a check and a small adjustment**, with the credibility of section 4. A low `Z` is a
-   fact about the data.
+2. **Use the experience as a check and a small adjustment**, with the credibility of section 4. A low `Z` reflects
+   the limited layer experience.
 3. **Take the alpha from outside the sample**: your benchmark for the line, the lower layers, or the exposure
    curve or tower (section 5).
 4. **Use all the information in the losses.** A loss that a policy limit caps was at least that large

@@ -1867,6 +1867,35 @@ pattern_values <- function(pattern, rate = 0, t = double()) {
                                      as.double(t)))
 }
 
+#' Save and load a payment pattern
+#'
+#' `payment_pattern_to_json()` writes a [payment_pattern()] as a versioned
+#' JSON document (format `risk_rs.payment_pattern`), its times and shares
+#' bit for bit. `payment_pattern_from_json()` reads it back through the same
+#' checks as [payment_pattern()].
+#'
+#' @param pattern A [payment_pattern()].
+#' @param text A document written by `payment_pattern_to_json()`.
+#' @returns `payment_pattern_to_json()`: a single string.
+#'   `payment_pattern_from_json()`: a `payment_pattern`.
+#' @seealso [payment_pattern()].
+#' @export
+#' @examples
+#' p <- payment_pattern(c(1, 2, 3, 4), c(0.3, 0.3, 0.3, 0.1))
+#' text <- payment_pattern_to_json(p)
+#' identical(payment_pattern_from_json(text)$shares, p$shares)
+payment_pattern_to_json <- function(pattern) {
+  rust_result(pricing_payment_pattern_to_json(as.double(pattern$times),
+                                              as.double(pattern$shares)))
+}
+
+#' @rdname payment_pattern_to_json
+#' @export
+payment_pattern_from_json <- function(text) {
+  r <- rust_result(pricing_payment_pattern_from_json(as.character(text)))
+  structure(r, class = "payment_pattern")
+}
+
 #' Monthly patterns from a payment pattern
 #'
 #' `payment_pattern_monthly()` reads a [payment_pattern()] at the end of
@@ -1941,6 +1970,38 @@ cashflow_patterns_from_annual <- function(written, pattern, policy_months = 12,
                                            as.double(policy_months), match.arg(interpolation),
                                            if (is.null(accident_period)) "" else accident_period,
                                            match.arg(reading), match.arg(written_timing)))
+}
+
+#' Save and load monthly patterns
+#'
+#' `cashflow_patterns_to_json()` writes the monthly written, earned and paid
+#' patterns of [cashflow_terms()] as a versioned JSON document (format
+#' `risk_rs.monthly_patterns`), numbers bit for bit: the object a deal run's
+#' document nests. `cashflow_patterns_from_json()` reads it back.
+#'
+#' @param patterns A list of `written`, `earned` and `paid`, as
+#'   [cashflow_patterns_from_annual()] returns: cumulative monthly shares,
+#'   finite and of one length.
+#' @param text A document written by `cashflow_patterns_to_json()`.
+#' @returns `cashflow_patterns_to_json()`: a single string.
+#'   `cashflow_patterns_from_json()`: a list of `written`, `earned` and
+#'   `paid`.
+#' @seealso [cashflow_patterns_from_annual()], [cashflow_terms()].
+#' @export
+#' @examples
+#' pats <- list(written = c(1, 1), earned = c(0.5, 1), paid = c(0.1, 0.4))
+#' text <- cashflow_patterns_to_json(pats)
+#' identical(cashflow_patterns_from_json(text), pats)
+cashflow_patterns_to_json <- function(patterns) {
+  rust_result(pricing_monthly_patterns_to_json(as.double(patterns$written),
+                                               as.double(patterns$earned),
+                                               as.double(patterns$paid)))
+}
+
+#' @rdname cashflow_patterns_to_json
+#' @export
+cashflow_patterns_from_json <- function(text) {
+  rust_result(pricing_monthly_patterns_from_json(as.character(text)))
 }
 
 #' Price over a payout
@@ -2036,6 +2097,58 @@ cash_flow_rows <- function(flows, times) {
 npv <- function(flows, times, rate, unit = "years") {
   rust_result(pricing_npv(cash_flow_rows(flows, times), as.double(times), as.double(rate),
                           unit))
+}
+
+monthly_flow_matrix <- function(flows) {
+  if (!is.numeric(flows)) stop("flows must be numeric", call. = FALSE)
+  if (is.null(dim(flows))) flows <- matrix(flows, nrow = 1)
+  if (!is.matrix(flows) || !ncol(flows)) {
+    stop("flows must be a vector or a matrix with at least one month", call. = FALSE)
+  }
+  flows
+}
+
+#' Net present value of monthly cash flows on a curve or simulated paths
+#'
+#' @param flows A numeric vector or matrix of monthly flows beginning at
+#'   month zero, with a row per simulation, such as `cashflow_run(...)$flows`.
+#' @param discount A function of time in years returning one finite positive
+#'   discount factor. Called once per month from zero.
+#' @param deflators Monthly [esg_scenarios], a [predictive_distribution]
+#'   with integer `month` or `step` keys, or a matrix of monthly factors.
+#'   Supply one row per simulation in the same order as `flows`. Include
+#'   month zero. Paths may extend beyond the last month of `flows`.
+#' @returns One net present value per simulation.
+#' @seealso [npv()], [book_cashflows()].
+#' @export
+#' @examples
+#' flows <- rbind(c(-10, 12), c(-10, 12))
+#' npv_with(flows, function(t) 1.05^(-t))
+#' npv_deflated(flows, rbind(c(1, 0.75), c(1, 1)))
+npv_with <- function(flows, discount) {
+  flows <- monthly_flow_matrix(flows)
+  if (!is.function(discount)) stop("discount must be a function", call. = FALSE)
+  factors <- vapply((seq_len(ncol(flows)) - 1) / 12, discount, numeric(1))
+  rust_result(pricing_npv_with(as.double(t(flows)), factors))
+}
+
+#' @rdname npv_with
+#' @export
+npv_deflated <- function(flows, deflators) {
+  flows <- monthly_flow_matrix(flows)
+  if (inherits(deflators, "prospicio::esg_scenarios")) {
+    if (deflators@step != "monthly") stop("monthly deflators required", call. = FALSE)
+    deflators <- rust_result(deflators@ptr$deflators())
+  }
+  if (is.matrix(deflators) && is.numeric(deflators)) {
+    keys <- data.frame(month = seq_len(ncol(deflators)) - 1L)
+    deflators <- predictive_distribution(deflators, keys)
+  }
+  if (!inherits(deflators, "prospicio::predictive_distribution")) {
+    stop("deflators must be monthly scenarios, a predictive distribution or a numeric matrix",
+         call. = FALSE)
+  }
+  rust_result(pricing_npv_deflated(as.double(t(flows)), ncol(flows), deflators@ptr))
 }
 
 #' @rdname npv
@@ -2210,6 +2323,50 @@ cat_bond_apply <- function(bond, years) {
   ))
   structure(c(r, list(principal = bond$principal, term_years = bond$term_years)),
             class = "cat_bond_losses")
+}
+
+#' Save and load a cat bond
+#'
+#' `cat_bond_to_json()` writes a [cat_bond()] as a versioned JSON document
+#' (format `risk_rs.cat_bond`): its trigger, tranche, principal and term,
+#' numbers bit for bit. The bond is checked as [cat_bond_apply()] checks it,
+#' so a bond that would not apply is refused. `cat_bond_from_json()` reads
+#' the document back to an equal `cat_bond`, the payout table as a data
+#' frame of doubles `measure` and `share`. [cat_bond()] keeps the payout as
+#' given, so a bond whose payout was a list or had integer columns comes
+#' back equal in value (`all.equal()`) but not `identical()`.
+#'
+#' @param bond A [cat_bond()].
+#' @param text A document written by `cat_bond_to_json()`.
+#' @returns `cat_bond_to_json()`: a single string. `cat_bond_from_json()`:
+#'   a `cat_bond`.
+#' @seealso [cat_bond()].
+#' @export
+#' @examples
+#' bond <- cat_bond("parametric", 0.1, 0.9, weights = c(1, 0.5),
+#'                  payout = data.frame(measure = c(30, 60), share = c(0, 1)),
+#'                  principal = 50, term_years = 2)
+#' text <- cat_bond_to_json(bond)
+#' identical(cat_bond_from_json(text), bond)
+cat_bond_to_json <- function(bond) {
+  rust_result(cat_bond_to_json_rust(
+    bond$trigger, bond$attachment, bond$exhaustion, bond$basis, bond$weights,
+    if (is.null(bond$payout)) double() else as.double(bond$payout$measure),
+    if (is.null(bond$payout)) double() else as.double(bond$payout$share),
+    bond$principal, bond$term_years
+  ))
+}
+
+#' @rdname cat_bond_to_json
+#' @export
+cat_bond_from_json <- function(text) {
+  r <- rust_result(cat_bond_from_json_rust(as.character(text)))
+  payout <- if (r$trigger == "parametric") {
+    data.frame(measure = r$payout_x, share = r$payout_y)
+  }
+  cat_bond(r$trigger, r$attachment, r$exhaustion, basis = r$basis,
+           weights = if (length(r$weights) > 0) r$weights, payout = payout,
+           principal = r$principal, term_years = r$term_years)
 }
 
 #' @rdname cat_bond

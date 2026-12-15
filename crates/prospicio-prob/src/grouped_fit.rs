@@ -302,7 +302,7 @@ fn options() -> NelderMead {
 }
 
 /// The best of several Nelder–Mead runs over the unconstrained parameters.
-fn minimize(
+pub(crate) fn minimize(
     family: Family,
     starts: &[Vec<f64>],
     objective: impl Fn(&Dist) -> f64,

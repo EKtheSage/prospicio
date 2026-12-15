@@ -45,6 +45,53 @@ macro_rules! severity_class {
                 self.inner.std_dev()
             }
 
+            /// Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+            /// where it does not exist (an infinite third moment) or cannot be given
+            /// to 1e-6.
+            ///
+            /// A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+            /// closed form, an ``Affine`` the skewness of the severity it scales and
+            /// shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+            /// other severity (truncated, capped by policy limits, a mixture, a
+            /// Pareto) goes by the first four moments of the loss above the lower end
+            /// of its support, the third and the fourth from a closed form or from a
+            /// quadrature of the survival function: the value is ``nan`` where that
+            /// may leave an error above 1e-6, which for the skewness is a coefficient
+            /// of variation of that loss below about 4%. The quadrature is split
+            /// where the survival function jumps or bends (at policy limits, at the
+            /// band averages of a ``SizeOfLoss``, at the ends of a mixture's
+            /// components and of a wrapped severity). A ``Custom`` severity with
+            /// such a point, and a ``Grid`` under a wrapper, are integrated across
+            /// it, which the 1e-6 does not cover.
+            ///
+            /// Returns
+            /// -------
+            /// float
+            ///
+            /// Examples
+            /// --------
+            /// >>> from prospicio.distributions import Gamma, PolicyLimits
+            /// >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+            /// 1.0
+            /// >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+            /// True
+            fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+                Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+            }
+
+            /// Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+            /// ``nan`` where it does not exist (an infinite fourth moment) or cannot
+            /// be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+            /// a coefficient of variation of the loss above the lower end of its
+            /// support below about 11%.
+            ///
+            /// Returns
+            /// -------
+            /// float
+            fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+                Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
+            }
+
             /// Distribution function ``P(X <= x)``.
             ///
             /// Parameters
@@ -1118,6 +1165,235 @@ severity_class!(PyBeta {
     }
 });
 
+/// Kumaraswamy distribution with shapes ``a`` and ``b`` on ``[0, scale]``:
+/// with ``z = (x / scale) ** a``, ``P(X <= x) = 1 - (1 - z) ** b``. A
+/// bounded severity beside the ``Beta``, such as a damage ratio times a
+/// sum insured, whose distribution function and quantile are closed, so
+/// it is sampled by inverse transform. With ``a = 1`` it is the ``Beta``
+/// with shapes 1 and ``b``; with ``b = 1``, the power distribution
+/// ``P(X <= x) = (x / scale) ** a``, the ``Beta`` with shapes ``a`` and 1.
+///
+/// Parameters
+/// ----------
+/// a : float
+/// b : float
+/// scale : float, default 1.0
+///
+/// Raises
+/// ------
+/// ValueError
+///     If a parameter is not finite and positive.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import Kumaraswamy
+/// >>> d = Kumaraswamy(2.0, 3.0, 10.0)
+/// >>> round(d.cdf(5.0), 12)
+/// 0.578125
+/// >>> round(d.quantile(0.578125), 12)
+/// 5.0
+#[pyclass(name = "Kumaraswamy", module = "prospicio.distributions", frozen)]
+pub(crate) struct PyKumaraswamy {
+    pub(crate) inner: prospicio_prob::Kumaraswamy,
+}
+
+severity_class!(PyKumaraswamy {
+    #[new]
+    #[pyo3(signature = (a, b, scale = 1.0))]
+    fn new(a: f64, b: f64, scale: f64) -> PyResult<Self> {
+        let inner = prospicio_prob::Kumaraswamy::new(a, b, scale).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// First shape ``a``, the power of ``x / scale``.
+    #[getter]
+    fn a(&self) -> f64 {
+        self.inner.a()
+    }
+
+    /// Second shape ``b``, the power of ``1 - (x / scale) ** a``.
+    #[getter]
+    fn b(&self) -> f64 {
+        self.inner.b()
+    }
+
+    /// Scale, the top of the support.
+    #[getter]
+    fn scale(&self) -> f64 {
+        self.inner.scale()
+    }
+
+    fn __getnewargs__(&self) -> (f64, f64, f64) {
+        (self.inner.a(), self.inner.b(), self.inner.scale())
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Kumaraswamy(a={:?}, b={:?}, scale={:?})",
+            self.inner.a(),
+            self.inner.b(),
+            self.inner.scale()
+        )
+    }
+});
+
+/// Hosking's four-parameter kappa distribution with location ``xi``, scale
+/// ``alpha`` and shapes ``k`` and ``h``: with ``z = (x - xi) / alpha``,
+/// ``P(X <= x) = (1 - h * (1 - k * z) ** (1 / k)) ** (1 / h)``, where
+/// ``(1 - k * z) ** (1 / k)`` is ``exp(-z)`` at ``k = 0`` and
+/// ``(1 - h * w) ** (1 / h)`` is ``exp(-w)`` at ``h = 0``. With ``h = 1`` it
+/// is the generalised Pareto distribution (the exponential at ``k = 0``),
+/// with ``h = 0`` the generalised extreme value distribution (the Gumbel at
+/// ``k = 0``) and with ``h = -1`` the generalised logistic (the logistic at
+/// ``k = 0``). ``k`` has the sign opposite to the shape of
+/// ``GeneralizedPareto``: a negative ``k`` is a heavy upper tail, with
+/// moments of order ``-1 / k`` and above infinite, and a positive ``k`` a
+/// support bounded above at ``xi + alpha / k``. Mielke's kappa distribution
+/// is the case ``h < 0``, ``k < 0`` with a lower end at zero.
+///
+/// The distribution function and the quantile are closed, so it is sampled
+/// by inverse transform. Where the lower end of the support is finite
+/// (``h > 0``, or ``k < 0``) and neither shape is above 1 it is a severity
+/// like the other classes, its limited expected values and layers by
+/// quadrature of the survival function; if that end is negative, ``lev``
+/// and ``stop_loss`` are of the loss as it is, a layer attaches at zero or
+/// above, and what needs a loss from zero up refuses it. With ``h <= 0``
+/// and ``k >= 0`` the support has no lower end, and with a shape above 1
+/// the quadrature loses its accuracy at an end of the support: the
+/// distribution then has its moments, distribution function, quantiles
+/// and draws, ``lev``, ``stop_loss``, ``tvar`` and the layer methods
+/// return ``nan``, and it is refused wherever a severity is asked for.
+///
+/// Parameters
+/// ----------
+/// xi : float
+///     Location, finite.
+/// alpha : float
+///     Scale, finite and positive.
+/// k : float
+///     First shape, finite.
+/// h : float
+///     Second shape, finite.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If a parameter is not finite, or ``alpha`` is not positive.
+///
+/// Notes
+/// -----
+/// The tests cover shapes that are zero or between 1e-300 and 50 in size,
+/// a scale between 1e-300 and 1e300 and a location up to 1e300 in size.
+/// Outside that range every method returns ``nan``.
+///
+/// ``lev``, ``stop_loss``, ``tvar`` and the layer methods also return
+/// ``nan`` where their quadrature does not give the value to the accuracy
+/// the tests show: where a limit, a retention or an attachment less
+/// ``xi``, divided by ``alpha``, leaves the floats' range (a limit of 1e10
+/// under a scale of 1e-300); for a limit at which the survival function
+/// has underflowed under a tail too heavy for the moment
+/// (``j * k < -0.9`` for the moment of order ``j``, and a ``k`` nearer
+/// zero for a layer that attaches far up the tail); and for a moment
+/// without a limit (``stop_loss``, ``tvar``, a layer with an infinite
+/// limit) whose order is close to the last that exists
+/// (``j * k < -0.952``: ``stop_loss`` and ``tvar`` for ``k`` between -1
+/// and -0.952) or whose retention lies so far up the tail that the
+/// survival function is below 1e-260 there, where the result is 0 if the
+/// value is below the smallest float and ``nan`` otherwise.
+///
+/// The mean is ``-inf`` where the lower tail is too heavy (``h < 0`` and
+/// ``k >= -1 / h``), and ``skewness`` and ``excess_kurtosis`` are ``nan``
+/// where the third or the fourth moment does not exist.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import Kappa
+/// >>> d = Kappa(2.0, 3.0, 0.0, 1.0)  # the exponential from 2 with mean 3
+/// >>> round(d.cdf(5.0), 12)
+/// 0.632120558829
+/// >>> round(d.mean(), 12)
+/// 5.0
+/// >>> d.lower_bound
+/// 2.0
+/// >>> g = Kappa(0.0, 1.0, 0.0, 0.0)  # the Gumbel distribution
+/// >>> round(g.quantile(0.5), 12)
+/// 0.366512920582
+/// >>> g.lower_bound
+/// -inf
+#[pyclass(name = "Kappa", module = "prospicio.distributions", frozen)]
+pub(crate) struct PyKappa {
+    pub(crate) inner: prospicio_prob::Kappa,
+}
+
+severity_class!(PyKappa {
+    #[new]
+    fn new(xi: f64, alpha: f64, k: f64, h: f64) -> PyResult<Self> {
+        let inner = prospicio_prob::Kappa::new(xi, alpha, k, h).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// Location ``xi``.
+    #[getter]
+    fn xi(&self) -> f64 {
+        self.inner.xi()
+    }
+
+    /// Scale ``alpha``.
+    #[getter]
+    fn alpha(&self) -> f64 {
+        self.inner.alpha()
+    }
+
+    /// First shape ``k``: negative for a heavy upper tail, positive for a
+    /// support bounded above.
+    #[getter]
+    fn k(&self) -> f64 {
+        self.inner.k()
+    }
+
+    /// Second shape ``h``: 1 for the generalised Pareto, 0 for the
+    /// generalised extreme value and -1 for the generalised logistic
+    /// distribution.
+    #[getter]
+    fn h(&self) -> f64 {
+        self.inner.h()
+    }
+
+    /// Lower end of the support: ``xi + alpha * (1 - h ** -k) / k`` for
+    /// ``h > 0`` (``xi + alpha * log(h)`` at ``k = 0``), ``xi + alpha / k``
+    /// for ``h <= 0`` with ``k < 0``, and ``-inf`` otherwise.
+    #[getter]
+    fn lower_bound(&self) -> f64 {
+        self.inner.lower_bound()
+    }
+
+    /// Upper end of the support: ``xi + alpha / k`` for ``k > 0`` and
+    /// ``inf`` otherwise.
+    #[getter]
+    fn upper_bound(&self) -> f64 {
+        self.inner.upper_bound()
+    }
+
+    fn __getnewargs__(&self) -> (f64, f64, f64, f64) {
+        (
+            self.inner.xi(),
+            self.inner.alpha(),
+            self.inner.k(),
+            self.inner.h(),
+        )
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Kappa(xi={:?}, alpha={:?}, k={:?}, h={:?})",
+            self.inner.xi(),
+            self.inner.alpha(),
+            self.inner.k(),
+            self.inner.h()
+        )
+    }
+});
+
 /// A severity conditioned on ``lower < X <= upper``, as ``aggregate``'s
 /// ``sev_lb`` and ``sev_ub``: its distribution function is
 /// ``(F(x) - F(lower)) / (F(upper) - F(lower))`` on the window. Layer
@@ -1194,19 +1470,32 @@ severity_class!(PyTruncated {
 /// A severity scaled and shifted, ``scale * X + shift``: ``aggregate``'s
 /// ``10 * lognorm 1 + 20``, keeping the severity's exact layer moments.
 ///
+/// A negative ``shift`` puts the origin of the severity below zero (a
+/// lognormal or a gamma with three parameters), so the loss can be
+/// negative. Its moments, distribution function, quantiles and draws are
+/// those of the loss as it is, and so are ``lev`` and ``stop_loss`` at any
+/// argument: ``lev(l)`` is ``l`` below the support, and
+/// ``lev(l) + stop_loss(l)`` is the mean. A layer attaches at zero or
+/// above (a negative attachment is read as zero), so the layer from zero
+/// pays the positive part of the loss. What needs a loss from zero up
+/// refuses such a severity: ``Truncated``, ``PolicyLimits``, another
+/// ``Affine`` over it, a discretisation onto a grid, an exposure curve, an
+/// increased limit factor.
+///
 /// Parameters
 /// ----------
 /// severity : severity
-///     Any severity but ``Sampled``.
+///     Any severity but ``Sampled``, and one that cannot be negative.
 /// scale : float, default 1.0
 ///     Positive.
 /// shift : float, default 0.0
-///     Non-negative, so that the result is a loss.
+///     Finite, of either sign.
 ///
 /// Raises
 /// ------
 /// ValueError
-///     If ``scale`` is not positive or ``shift`` is negative.
+///     If ``scale`` is not positive, ``shift`` is not finite or
+///     ``severity`` can be negative.
 ///
 /// Examples
 /// --------
@@ -1215,6 +1504,12 @@ severity_class!(PyTruncated {
 /// >>> y = Affine(x, scale=10.0, shift=20.0)
 /// >>> round(y.mean() - (10 * x.mean() + 20), 9), y.cdf(20.0)
 /// (0.0, 0.0)
+///
+/// A lognormal whose origin is at -100:
+///
+/// >>> z = Affine(Lognormal(5.0, 0.5), shift=-100.0)
+/// >>> z.lev(-150.0), abs(z.lev(-50.0) + z.stop_loss(-50.0) - z.mean()) < 1e-9
+/// (-150.0, True)
 #[pyclass(name = "Affine", module = "prospicio.distributions", frozen)]
 pub(crate) struct PyAffine {
     pub(crate) inner: std::sync::Arc<prospicio_prob::Affine>,
@@ -2109,7 +2404,9 @@ fn py_callback(f: Py<PyAny>) -> prospicio_prob::custom::Callback {
 /// A loss severity defined by your own distribution function: the slow
 /// path for a distribution the library does not have.
 ///
-/// Give the cdf, and the quantile function if you have one (sampling
+/// For a frozen continuous SciPy law use ``from_scipy``, which preserves
+/// its support and statistics. For your own non-negative loss, give the
+/// cdf, and the quantile function if you have one (sampling
 /// inverts the cdf by bisection otherwise, about a hundred cdf calls per
 /// draw). The mean, variance, limited expected values and layer moments
 /// are computed by Gauss–Legendre quadrature of the survival function
@@ -2148,8 +2445,12 @@ fn py_callback(f: Py<PyAny>) -> prospicio_prob::custom::Callback {
 #[pyclass(name = "Custom", module = "prospicio.distributions", frozen)]
 pub(crate) struct PyCustom {
     pub(crate) inner: prospicio_prob::Custom,
-    cdf: Py<PyAny>,
-    quantile_fn: Option<Py<PyAny>>,
+    source: CustomSource,
+}
+
+enum CustomSource {
+    Callbacks(Py<PyAny>, Option<Py<PyAny>>),
+    Scipy(Py<PyAny>),
 }
 
 severity_class!(PyCustom {
@@ -2174,8 +2475,28 @@ severity_class!(PyCustom {
         .map_err(to_py)?;
         Ok(Self {
             inner,
-            cdf,
-            quantile_fn: quantile,
+            source: CustomSource::Callbacks(cdf, quantile),
+        })
+    }
+
+    #[staticmethod]
+    fn _from_scipy(
+        frozen: &Bound<'_, PyAny>,
+        support: (f64, f64),
+        statistics: [f64; 4],
+    ) -> PyResult<Self> {
+        let inner = prospicio_prob::Custom::from_continuous(
+            frozen.getattr("dist")?.getattr("name")?.extract::<String>()?,
+            py_callback(frozen.getattr("cdf")?.unbind()),
+            py_callback(frozen.getattr("sf")?.unbind()),
+            py_callback(frozen.getattr("ppf")?.unbind()),
+            support,
+            statistics,
+            false,
+        ).map_err(to_py)?;
+        Ok(Self {
+            inner,
+            source: CustomSource::Scipy(frozen.clone().unbind()),
         })
     }
 
@@ -2191,7 +2512,14 @@ severity_class!(PyCustom {
         self.inner.has_quantile()
     }
 
-    /// The ``1 - 1e-12`` quantile, where the moment integrals stop.
+    /// The lower end of the support, zero for a user-supplied cdf.
+    #[getter]
+    fn lower_bound(&self) -> f64 {
+        self.inner.lower_bound()
+    }
+
+    /// The upper end of a SciPy law's support, or the ``1 - 1e-12``
+    /// quantile where the integrals for a user-supplied cdf stop.
     #[getter]
     fn upper(&self) -> f64 {
         self.inner.upper()
@@ -2203,12 +2531,22 @@ severity_class!(PyCustom {
         self.inner.error()
     }
 
-    fn __getnewargs__(&self, py: Python<'_>) -> (Py<PyAny>, Option<Py<PyAny>>, String) {
-        (
-            self.cdf.clone_ref(py),
-            self.quantile_fn.as_ref().map(|q| q.clone_ref(py)),
-            self.inner.name().to_string(),
-        )
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, pyo3::types::PyTuple>)> {
+        // Passing just cdf and ppf to Custom would lose the law's support
+        // and recompute truncated moments on unpickling.
+        match &self.source {
+            CustomSource::Callbacks(cdf, q) => Ok((
+                py.get_type::<Self>().into_any(),
+                (cdf, q.as_ref(), self.inner.name()).into_pyobject(py)?,
+            )),
+            CustomSource::Scipy(frozen) => Ok((
+                py.import("prospicio.distributions")?.getattr("from_scipy")?,
+                (frozen,).into_pyobject(py)?,
+            )),
+        }
     }
 
     fn __repr__(&self) -> String {

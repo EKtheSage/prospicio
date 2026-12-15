@@ -1140,7 +1140,10 @@ pub struct TailMoments {
 ///
 /// # Errors
 ///
-/// When `dist` is not a severity or gives no probability above `t`.
+/// When `dist` is not a severity or gives no probability above `t`, and
+/// for a negative `t` under a severity that can be negative: a layer
+/// attaches at zero or above, so the second moment above such a threshold
+/// is not the layer's.
 pub fn tail_moments(dist: &Dist, t: f64) -> Result<TailMoments> {
     let sev = dist.as_severity().ok_or_else(|| {
         Error::Data(format!(
@@ -1148,6 +1151,9 @@ pub fn tail_moments(dist: &Dist, t: f64) -> Result<TailMoments> {
             dist.family()
         ))
     })?;
+    if t < 0.0 {
+        crate::Distribution::require_non_negative(dist, "dist")?;
+    }
     let s = sev.survival(t);
     if s.is_nan() || s <= 0.0 {
         return Err(Error::Data(format!(

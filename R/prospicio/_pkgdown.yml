@@ -58,6 +58,8 @@ reference:
       - inverse_gaussian_distribution
       - burr_distribution
       - beta_distribution
+      - kumaraswamy_distribution
+      - kappa_distribution
       - truncated_distribution
       - affine_distribution
       - size_of_loss
@@ -78,6 +80,7 @@ reference:
       - fit_curves
       - ks_bootstrap
       - grouped_fit
+      - target_fit
       - product_limit
       - local_pareto_to_piecewise
       - pareto_severity
@@ -90,15 +93,18 @@ reference:
       - binomial_count
       - claim_count
       - claim_count_dist
+      - count_to_json
       - pmf
   - title: Distribution functions
     contents:
       - cdf
       - variance
       - std_dev
+      - skewness
       - draws
       - severity
       - risk_measures
+      - var_excess
       - window_tvar
       - statistics
       - bootstrap_se
@@ -116,6 +122,8 @@ reference:
       - total
       - draw_matrix
       - provenance
+      - provenance_to_json
+      - write_ipc
       - multivariate_normal
       - predictive_from_gaussian
   - title: Aggregate loss
@@ -125,12 +133,14 @@ reference:
       - audit_grid
       - simulate_events
       - simulate_events_weighted
+      - attritional_losses
       - hawkes
       - hawkes_fit
       - event_set_from_long
       - read_ylt
       - day_hour_times
       - event_loss_table
+      - elt_to_json
       - elt_severity_grid
       - merge_event_sets
       - permute_events
@@ -158,6 +168,7 @@ reference:
       - with_uniform_times
       - with_seasonal_times
       - with_labels
+      - with_occurrence_ids
       - event_set
       - events
       - event_counts
@@ -185,6 +196,7 @@ reference:
       - reinstatement_premium
       - reinsurance_tower
       - inuring_tower
+      - inuring_graph
       - tower_to_json
       - tower_ceded
       - apply_tower
@@ -193,11 +205,14 @@ reference:
       - with_interlocking
       - with_scope
       - per_risk_inuring
+      - per_risk_inuring_events
       - with_franchise
       - ceded_events
       - deal_ratios
       - with_deal_scale
       - tower_on_grid
+      - tower_joint_on_grid
+      - joint_mean_above
       - tower_on_annual_grid
       - tower_price
       - occurrence_layer_statistics
@@ -261,6 +276,7 @@ reference:
       - risk_loaded_price
       - reinsurance_frontier
       - cat_bond
+      - cat_bond_to_json
       - price_with_reinstatements
       - capital_portfolio
       - natural_price
@@ -275,15 +291,22 @@ reference:
       - tower_quote
       - layer_quote
       - payment_pattern
+      - payment_pattern_to_json
       - payment_pattern_monthly
+      - cashflow_patterns_to_json
       - price_over_payout
       - npv
+      - npv_with
+      - npv_deflated
       - cashflow_terms
+      - cashflow_terms_to_json
       - cashflow_requirement
       - cashflow_adjustment
       - cashflow_valuation
       - condition_on_paid
       - deal_ave
+      - paid_patterns_by_class
+      - premium_patterns_by_class
       - deal_run
       - book_marginal_price
       - book_adequacy
@@ -421,6 +444,7 @@ reference:
       - predict_dispersion
       - predict_distribution
       - model_metrics
+      - weighted_rmse
       - conformal_split
       - isotonic_fit
       - model_charts
@@ -439,6 +463,9 @@ reference:
   - title: Dependence
     contents:
       - copula
+      - copula_to_json
+      - expand_correlation
+      - nearest_correlation
       - copula_sample
       - copula_cdf
       - copula_cdf_estimate
@@ -461,16 +488,21 @@ reference:
   - title: Reserving
     contents:
       - triangle
+      - reserving_versions
       - read_triangle
       - schedule_p_triangle
+      - validate_triangle
       - subset.triangle
       - aggregate.triangle
       - triangle_views
       - to_incremental
       - latest_diagonal
       - link_ratios
+      - kept_links
       - grain
       - max_age
+      - as_at
+      - with_linear_column
       - chain_ladder_fit
       - mack_fit
       - odp_glm_fit
@@ -507,6 +539,7 @@ reference:
       - expected_loss_fit
       - cape_cod_fit
       - completed
+      - diagonal_outcome
       - latest_valuation
       - with_exposure
       - to_chain_ladder
@@ -534,6 +567,7 @@ reference:
       - compartmental_priors
       - compartmental_prior_predictive
       - one_year_fit
+      - multi_year_fit
       - bayes_one_year_fit
       - bayes_bf_one_year
       - bayes_bf_normalised_one_year

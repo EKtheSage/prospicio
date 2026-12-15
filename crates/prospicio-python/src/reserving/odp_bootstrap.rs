@@ -82,7 +82,7 @@ use super::*;
 ///     ``one_year``, a bootstrap without a pattern takes ``method``'s
 ///     (``bootstrap_ldf``); one with a pattern needs ``method`` to select the
 ///     same factors, and the tail its pattern implies to be ``method``'s.
-/// n_periods, drop_high, drop_low : optional
+/// n_periods, drop_high, drop_low, exclude : optional
 ///     As ``ChainLadder``, for the volume-weighted chain ladder the
 ///     bootstrap fits (it has no average setting). The fitted values are
 ///     back-cast with the factors under the exclusions; an incremental cell
@@ -158,6 +158,7 @@ impl PyOdpBootstrap {
         ldf_origin = None,
         ldf_underwriting = None,
         cell_levels = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -177,6 +178,7 @@ impl PyOdpBootstrap {
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
         cell_levels: Option<Vec<f64>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         if n_sims == 0 {
@@ -196,9 +198,17 @@ impl PyOdpBootstrap {
                 n_periods,
                 drop_high,
                 drop_low,
+                exclude: link_exclusions(exclude)?,
                 cell_levels: cell_levels_arg(cell_levels)?,
             },
         })
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.exclude)
     }
 
     /// Number of simulations.
@@ -321,6 +331,9 @@ impl PyOdpBootstrap {
     /// triangle : Triangle
     ///     Cumulative, with any number of segments.
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     /// cells : bool, default False
     ///     Whether to keep each simulation's future incremental values in
     ///     the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -345,25 +358,24 @@ impl PyOdpBootstrap {
     ///     refitted on some simulation's pseudo factors (the message counts
     ///     them and gives one); with ``cells=True``, if no segment has a
     ///     future cell (a fully developed triangle with no ``tail``).
-    #[pyo3(signature = (triangle, column, *, cells = false))]
+    #[pyo3(signature = (triangle, column, *, cells = false, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         cells: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyOdpBootstrapFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let boot = &self.resolved(tri.origin_grain())?;
-        let inner = py
-            .detach(|| {
-                if cells {
-                    boot.fit_segments_with_cells(tri, column)
-                } else {
-                    boot.fit_segments(tri, column)
-                }
-            })
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| boot.fit_segments_by_age_observed(tri, column, &settings, cells, Some(obs)),
+                err,
+            )
+        })?;
         Ok(PyOdpBootstrapFit { inner })
     }
 
@@ -427,6 +439,10 @@ impl PyOdpBootstrap {
     ///     same tail for both; when ``method`` has a ``tail``, to which it
     ///     rescales the pattern's level, the pattern implies no tail for
     ///     the bootstrap either.
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month, as in ``fit``. At a listed
+    ///     age both the bootstrap and the booking method use this choice.
+    ///     Each refit updates the window and ranks the links again.
     ///
     /// Returns
     /// -------
@@ -464,7 +480,8 @@ impl PyOdpBootstrap {
     /// 0.0
     /// >>> fit.cdr.variance() < boot.fit(tri, "paid").reserves.variance()
     /// True
-    #[pyo3(signature = (triangle, column, method, exposure = None, bootstrap_ldf = true))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (triangle, column, method, exposure = None, bootstrap_ldf = true, *, by_age = None))]
     fn one_year(
         &self,
         py: Python<'_>,
@@ -473,18 +490,79 @@ impl PyOdpBootstrap {
         method: &Bound<'_, PyAny>,
         exposure: Option<String>,
         bootstrap_ldf: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyOneYearFit> {
+        let settings = age_estimators(by_age)?;
         let origin = triangle.inner.origin_grain();
         let method = one_year_method(method, exposure, origin)?;
         let mut boot = self.resolved(origin)?;
         boot.one_year_pattern = one_year_pattern(boot.pattern.is_some(), bootstrap_ldf)?;
         let tri = &triangle.inner;
-        let inner = py
-            .detach(|| boot.one_year_segments(tri, column, &method))
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| {
+                    boot.one_year_segments_by_age_observed(
+                        tri,
+                        column,
+                        &method,
+                        &settings,
+                        Some(obs),
+                    )
+                },
+                err,
+            )
+        })?;
         Ok(PyOneYearFit {
             inner: OneYear::Odp(inner),
         })
+    }
+
+    /// Simulate annual and cumulative claims development results for a single segment.
+    ///
+    /// ``years`` counts successive twelve-month periods, starting after
+    /// the valuation date. Use the same method, exposure column and
+    /// development pattern settings as in ``one_year``. Exposure stays
+    /// fixed. After each year the method is refitted to all cells to date.
+    /// The first year matches ``one_year``, draw for draw. The optional
+    /// ``by_age`` settings apply to the simulation and every annual refit.
+    ///
+    /// Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+    /// have dimensions ``["year", "origin"]``.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (triangle, column, method, years, exposure = None, bootstrap_ldf = true, *, by_age = None))]
+    fn multi_year(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        method: &Bound<'_, PyAny>,
+        years: usize,
+        exposure: Option<String>,
+        bootstrap_ldf: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyMultiYearFit> {
+        let settings = age_estimators(by_age)?;
+        let origin = triangle.inner.origin_grain();
+        let method = one_year_method(method, exposure, origin)?;
+        let mut boot = self.resolved(origin)?;
+        boot.one_year_pattern = one_year_pattern(boot.pattern.is_some(), bootstrap_ldf)?;
+        let tri = &triangle.inner;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| {
+                    boot.multi_year_by_age_observed(
+                        tri,
+                        column,
+                        &method,
+                        years,
+                        &settings,
+                        Some(obs),
+                    )
+                },
+                err,
+            )
+        })?;
+        Ok(PyMultiYearFit { inner })
     }
 
     fn __repr__(&self) -> String {
@@ -501,7 +579,7 @@ impl PyOdpBootstrap {
             .tail_std_err
             .map_or(String::new(), |v| format!(", tail_std_err={v:?}"));
         format!(
-            "OdpBootstrap(n_sims={}, seed={}, process={:?}, tail={}{std_err}{}{}{})",
+            "OdpBootstrap(n_sims={}, seed={}, process={:?}, tail={}{std_err}{}{}{}{})",
             self.inner.n_sims,
             self.inner.seed,
             self.process(),
@@ -512,6 +590,7 @@ impl PyOdpBootstrap {
                 self.inner.drop_high,
                 self.inner.drop_low,
             ),
+            exclude_arg_repr(&self.inner.exclude),
             pattern_arg_repr(self.inner.pattern.as_ref()),
         )
     }

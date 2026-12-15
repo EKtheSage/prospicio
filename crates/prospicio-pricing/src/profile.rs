@@ -33,7 +33,6 @@ use prospicio_aggregate::EventSet;
 use prospicio_core::{Error, Result, StreamRng};
 use prospicio_math::integrate::gauss_legendre;
 use prospicio_math::roots::{Stop, try_bisect};
-use prospicio_prob::provenance::current_samplers;
 use prospicio_prob::{Counting, Poisson};
 use std::convert::Infallible;
 
@@ -408,7 +407,8 @@ impl RiskProfile {
     /// with mean [`expected_claims`](Self::expected_claims)), then for each
     /// loss a band, its sum insured (only for a band with bounds) and a
     /// destruction rate, all by inverse transform. The set records this
-    /// build's samplers ([`EventSet::samplers`]) for results' provenance.
+    /// build's samplers, stream scheme and crate versions
+    /// ([`EventSet::drawn_by_this_build`]) for results' provenance.
     pub fn simulate(&self, n_sims: usize, seed: u64) -> Result<EventSet> {
         if n_sims == 0 {
             return Err(invalid("n_sims", 0.0, "must be positive"));
@@ -452,7 +452,7 @@ impl RiskProfile {
             years.push(year);
         }
         EventSet::from_years(years, seed)?
-            .with_samplers(Some(current_samplers()))
+            .drawn_by_this_build()
             .with_sums_insured(sums_insured)
     }
 }
@@ -496,6 +496,7 @@ fn invalid(name: &'static str, value: f64, reason: &'static str) -> Error {
 mod tests {
     use super::*;
     use prospicio_aggregate::{Layer, Tower};
+    use prospicio_prob::provenance::{SIM_INDEX_SCHEME, current_samplers};
     use prospicio_prob::{Distribution, KeyValue};
 
     fn profile() -> RiskProfile {
@@ -757,11 +758,12 @@ mod tests {
     fn checks_and_replays() {
         let p = profile();
         assert_eq!(p.simulate(50, 3).unwrap(), p.simulate(50, 3).unwrap());
-        // Drawn here, so the samplers are recorded, unlike years from elsewhere.
-        assert_eq!(
-            p.simulate(50, 3).unwrap().samplers(),
-            Some(&current_samplers()[..])
-        );
+        // Drawn here, so the samplers, the stream scheme and the crate
+        // versions are recorded, unlike years from elsewhere.
+        let drawn = p.simulate(50, 3).unwrap();
+        assert_eq!(drawn.samplers(), Some(&current_samplers()[..]));
+        assert_eq!(drawn.stream_scheme(), Some(SIM_INDEX_SCHEME));
+        assert_eq!(drawn.versions().unwrap()[1].0, "prospicio-aggregate");
         assert!(p.simulate(0, 3).is_err());
         assert!(RiskProfile::new(vec![]).is_err());
         let c = Mbbefd::swiss_re(2.0).unwrap();

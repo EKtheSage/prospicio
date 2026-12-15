@@ -86,7 +86,7 @@ pub(crate) fn one_year_method(
 ///     How Mack's model averages the link ratios (its ``alpha``).
 /// sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
 ///     How a sigma behind a single link ratio is filled in.
-/// n_periods, drop_high, drop_low : optional
+/// n_periods, drop_high, drop_low, exclude : optional
 ///     As ``ChainLadder``. The bootstrap keeps the link ratios that are
 ///     kept at the observed triangle (the drops are not ranked again in
 ///     each simulation): only they have residuals and enter the pseudo
@@ -228,6 +228,7 @@ impl PyMackBootstrap {
         ldf_origin = None,
         ldf_underwriting = None,
         cell_levels = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -251,6 +252,7 @@ impl PyMackBootstrap {
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
         cell_levels: Option<Vec<f64>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         if n_sims == 0 {
@@ -262,14 +264,17 @@ impl PyMackBootstrap {
                 n_sims,
                 seed,
                 process: mack_process(process)?,
-                development: development(
-                    average,
-                    sigma_interpolation,
-                    selected_pattern(ldf, ldf_kind, ldf_weight)?,
-                    n_periods,
-                    drop_high,
-                    drop_low,
-                )?,
+                development: Development {
+                    exclude: link_exclusions(exclude)?,
+                    ..development(
+                        average,
+                        sigma_interpolation,
+                        selected_pattern(ldf, ldf_kind, ldf_weight)?,
+                        n_periods,
+                        drop_high,
+                        drop_low,
+                    )?
+                },
                 centre_residuals,
                 tail: tail_arg(tail)?,
                 tail_sigma,
@@ -285,6 +290,13 @@ impl PyMackBootstrap {
     #[getter]
     fn n_sims(&self) -> usize {
         self.inner.n_sims
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.development.exclude)
     }
 
     /// The percentile levels each projected cell is summarised at; empty
@@ -438,6 +450,9 @@ impl PyMackBootstrap {
     ///     grain, every origin observed from the first age to its latest
     ///     with no negative value.
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     /// cells : bool, default False
     ///     Whether to keep each simulation's future incremental values in
     ///     the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -476,25 +491,24 @@ impl PyMackBootstrap {
     /// [('2020',), ('2021',), ('2022',), ('2023',)]
     /// >>> abs(fit.reserves.mean() / fit.chain_ladder.total_reserve - 1) < 0.05
     /// True
-    #[pyo3(signature = (triangle, column, *, cells = false))]
+    #[pyo3(signature = (triangle, column, *, cells = false, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
         cells: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyMackBootstrapFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let boot = &self.resolved(tri.origin_grain())?;
-        let inner = py
-            .detach(|| {
-                if cells {
-                    boot.fit_segments_with_cells(tri, column)
-                } else {
-                    boot.fit_segments(tri, column)
-                }
-            })
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| boot.fit_segments_by_age_observed(tri, column, &settings, cells, Some(obs)),
+                err,
+            )
+        })?;
         Ok(PyMackBootstrapFit { inner })
     }
 
@@ -526,6 +540,10 @@ impl PyMackBootstrap {
     ///     bootstrap takes ``method``'s selected pattern and reads it as
     ///     ``method`` does (no implied tail when ``method`` has a ``tail``);
     ///     ``False`` simulates from the triangle's own factors.
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month, as in ``fit``. At a listed
+    ///     age both the bootstrap and the booking method use this choice.
+    ///     Each refit updates the window and ranks the links again.
     ///
     /// Returns
     /// -------
@@ -540,7 +558,8 @@ impl PyMackBootstrap {
     ///     As ``OdpBootstrap.one_year`` and ``Mack.fit``, if a cumulative
     ///     value is negative, and if the bootstrap has a ``tail`` that is
     ///     not ``method``'s.
-    #[pyo3(signature = (triangle, column, method, exposure = None, bootstrap_ldf = true))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (triangle, column, method, exposure = None, bootstrap_ldf = true, *, by_age = None))]
     fn one_year(
         &self,
         py: Python<'_>,
@@ -549,19 +568,81 @@ impl PyMackBootstrap {
         method: &Bound<'_, PyAny>,
         exposure: Option<String>,
         bootstrap_ldf: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyOneYearFit> {
+        let settings = age_estimators(by_age)?;
         let origin = triangle.inner.origin_grain();
         let method = one_year_method(method, exposure, origin)?;
         let mut boot = self.resolved(origin)?;
         boot.one_year_pattern =
             one_year_pattern(boot.development.pattern.is_some(), bootstrap_ldf)?;
         let tri = &triangle.inner;
-        let inner = py
-            .detach(|| boot.one_year_segments(tri, column, &method))
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| {
+                    boot.one_year_segments_by_age_observed(
+                        tri,
+                        column,
+                        &method,
+                        &settings,
+                        Some(obs),
+                    )
+                },
+                err,
+            )
+        })?;
         Ok(PyOneYearFit {
             inner: OneYear::Mack(inner),
         })
+    }
+
+    /// Simulate annual and cumulative claims development results for a single segment.
+    ///
+    /// ``years`` counts successive twelve-month periods, starting after
+    /// the valuation date. Use the same method, exposure column and
+    /// development pattern settings as in ``one_year``. Exposure stays
+    /// fixed. After each year the method is refitted to all cells to date.
+    /// The first year matches ``one_year``, draw for draw. The optional
+    /// ``by_age`` settings apply to the simulation and every annual refit.
+    ///
+    /// Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+    /// have dimensions ``["year", "origin"]``.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature = (triangle, column, method, years, exposure = None, bootstrap_ldf = true, *, by_age = None))]
+    fn multi_year(
+        &self,
+        py: Python<'_>,
+        triangle: PyRef<'_, PyTriangle>,
+        column: &str,
+        method: &Bound<'_, PyAny>,
+        years: usize,
+        exposure: Option<String>,
+        bootstrap_ldf: bool,
+        by_age: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyMultiYearFit> {
+        let settings = age_estimators(by_age)?;
+        let origin = triangle.inner.origin_grain();
+        let method = one_year_method(method, exposure, origin)?;
+        let mut boot = self.resolved(origin)?;
+        boot.one_year_pattern =
+            one_year_pattern(boot.development.pattern.is_some(), bootstrap_ldf)?;
+        let tri = &triangle.inner;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| {
+                    boot.multi_year_by_age_observed(
+                        tri,
+                        column,
+                        &method,
+                        years,
+                        &settings,
+                        Some(obs),
+                    )
+                },
+                err,
+            )
+        })?;
+        Ok(PyMultiYearFit { inner })
     }
 
     fn __repr__(&self) -> String {

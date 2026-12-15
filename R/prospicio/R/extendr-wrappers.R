@@ -11,17 +11,29 @@ NULL
 
 actual_vs_expected_rust <- function(periods, y, mu, weights, family_name, theta, power, dispersion) rust_native_result(.Call(wrap__actual_vs_expected_rust, periods, y, mu, weights, family_name, theta, power, dispersion))
 
+aggregate_elt_from_json <- function(text, unit) rust_native_result(.Call(wrap__aggregate_elt_from_json, text, unit))
+
 aggregate_elt_grid <- function(rate, mean, sd_independent, sd_correlated, exposure, step, points, bucketing, annual) rust_native_result(.Call(wrap__aggregate_elt_grid, rate, mean, sd_independent, sd_correlated, exposure, step, points, bucketing, annual))
 
 aggregate_elt_severity_moments <- function(rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_elt_severity_moments, rate, mean, sd_independent, sd_correlated, exposure))
 
 aggregate_elt_simulate <- function(rate, mean, sd_independent, sd_correlated, exposure, n_years, seed) rust_native_result(.Call(wrap__aggregate_elt_simulate, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed))
 
+aggregate_elt_to_json <- function(rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_elt_to_json, rate, mean, sd_independent, sd_correlated, exposure))
+
 aggregate_elt_units <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_elt_units, event, unit, rate, mean, sd_independent, sd_correlated, exposure))
 
 aggregate_elt_values <- function(rate, mean, sd_independent, sd_correlated, exposure, x, p) rust_native_result(.Call(wrap__aggregate_elt_values, rate, mean, sd_independent, sd_correlated, exposure, x, p))
 
 aggregate_layer_statistics_rust <- function(annual, share, limit, attachment) rust_native_result(.Call(wrap__aggregate_layer_statistics_rust, annual, share, limit, attachment))
+
+aggregate_unit_elt_simulate <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed) rust_native_result(.Call(wrap__aggregate_unit_elt_simulate, event, unit, rate, mean, sd_independent, sd_correlated, exposure, n_years, seed))
+
+aggregate_unit_elt_to_json <- function(event, unit, rate, mean, sd_independent, sd_correlated, exposure) rust_native_result(.Call(wrap__aggregate_unit_elt_to_json, event, unit, rate, mean, sd_independent, sd_correlated, exposure))
+
+aggregate_ylt_from_json <- function(text) rust_native_result(.Call(wrap__aggregate_ylt_from_json, text))
+
+aggregate_ylt_to_json <- function(years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative, occurrence_ids) rust_native_result(.Call(wrap__aggregate_ylt_to_json, years, losses, slots, times, label_dims, label_values, n_years, source_hash, losses_negative, occurrence_ids))
 
 ale_categorical_distance_rust <- function(codes, level, k) .Call(wrap__ale_categorical_distance_rust, codes, level, k)
 
@@ -45,7 +57,9 @@ approximation_parameters_rust <- function(moments, kind) rust_native_result(.Cal
 
 attention_cann_fit_design <- function(x, names, y, offset, weights, family_name, link_name, power, shape, epochs, batch_size, learning_rate, seed, validation_share, patience) rust_native_result(.Call(wrap__attention_cann_fit_design, x, names, y, offset, weights, family_name, link_name, power, shape, epochs, batch_size, learning_rate, seed, validation_share, patience))
 
-audit_grid_rust <- function(frequency, severity, step, log2, settings) rust_native_result(.Call(wrap__audit_grid_rust, frequency, severity, step, log2, settings))
+attritional_losses_rust <- function(names, premiums, loss_ratios, n_sims, seed, copula) rust_native_result(.Call(wrap__attritional_losses_rust, names, premiums, loss_ratios, n_sims, seed, copula))
+
+audit_grid_rust <- function(frequency, severity, step, log2, settings, zero_index) rust_native_result(.Call(wrap__audit_grid_rust, frequency, severity, step, log2, settings, zero_index))
 
 audit_portfolio_grid_rust <- function(frequencies, severities, step, log2, settings) rust_native_result(.Call(wrap__audit_portfolio_grid_rust, frequencies, severities, step, log2, settings))
 
@@ -73,7 +87,7 @@ booster_base_score_rust <- function(link_name, y, w, offset) rust_native_result(
 
 bootstrap_rows_rust <- function(n, seed, stream) rust_native_result(.Call(wrap__bootstrap_rows_rust, n, seed, stream))
 
-bootstrap_se_rust <- function(columns, k, fixed, percentiles, tvar_levels, sd_multiples, quantile, tvar, replicates, seed) rust_native_result(.Call(wrap__bootstrap_se_rust, columns, k, fixed, percentiles, tvar_levels, sd_multiples, quantile, tvar, replicates, seed))
+bootstrap_se_rust <- function(columns, k, fixed, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, replicates, seed) rust_native_result(.Call(wrap__bootstrap_se_rust, columns, k, fixed, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, replicates, seed))
 
 buhlmann_straub_rust <- function(ratios, weights, nrow, ncol, estimator, tol, max_iter) rust_native_result(.Call(wrap__buhlmann_straub_rust, ratios, weights, nrow, ncol, estimator, tol, max_iter))
 
@@ -95,9 +109,15 @@ case_outstanding_rust <- function(triangle, paid, incurred, paid_on_case, case_o
 
 cashflow_condition_on_paid <- function(u, premium, paid, share_paid, conditioning) rust_native_result(.Call(wrap__cashflow_condition_on_paid, u, premium, paid, share_paid, conditioning))
 
+cashflow_paid_patterns_by_class <- function(losses, dim, names, paid, weights, incremental) rust_native_result(.Call(wrap__cashflow_paid_patterns_by_class, losses, dim, names, paid, weights, incremental))
+
+cashflow_premium_patterns_by_class <- function(names, premiums, written_names, written, earned_names, earned, paid, incremental) rust_native_result(.Call(wrap__cashflow_premium_patterns_by_class, names, premiums, written_names, written, earned_names, earned, paid, incremental))
+
 casualty_book_rust <- function(kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag) rust_native_result(.Call(wrap__casualty_book_rust, kinds, severities, limits, values, limit, premium, elr, attachment, share, curve, tag))
 
 cat_bond_basis_rust <- function(annual, principal, need) rust_native_result(.Call(wrap__cat_bond_basis_rust, annual, principal, need))
+
+cat_bond_from_json_rust <- function(text) rust_native_result(.Call(wrap__cat_bond_from_json_rust, text))
 
 cat_bond_price_rust <- function(annual, distortion) rust_native_result(.Call(wrap__cat_bond_price_rust, annual, distortion))
 
@@ -105,13 +125,15 @@ cat_bond_returns_rust <- function(annual, term_years, coupon) rust_native_result
 
 cat_bond_rust <- function(trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years, years) rust_native_result(.Call(wrap__cat_bond_rust, trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years, years))
 
+cat_bond_to_json_rust <- function(trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years) rust_native_result(.Call(wrap__cat_bond_to_json_rust, trigger, attachment, exhaustion, basis, weights, payout_x, payout_y, principal, term_years))
+
 claim_count_parameters <- function(mean, dispersion) rust_native_result(.Call(wrap__claim_count_parameters, mean, dispersion))
 
 clash_aggregate_rust <- function(counts, frequency, a, b, points_a, points_b) rust_native_result(.Call(wrap__clash_aggregate_rust, counts, frequency, a, b, points_a, points_b))
 
 clash_rust <- function(counts) rust_native_result(.Call(wrap__clash_rust, counts))
 
-co_statistics_rust <- function(driver, items, percentiles, tvar_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, rule))
+co_statistics_rust <- function(driver, items, percentiles, tvar_levels, var_excess_levels, tvar_excess_levels, rule) rust_native_result(.Call(wrap__co_statistics_rust, driver, items, percentiles, tvar_levels, var_excess_levels, tvar_excess_levels, rule))
 
 completed_bayes_bf_normalised_rust <- function(fit, triangle, column, levels) rust_native_result(.Call(wrap__completed_bayes_bf_normalised_rust, fit, triangle, column, levels))
 
@@ -159,9 +181,9 @@ completed_odp_glm_rust <- function(fit, triangle, column, simulate, levels, n_si
 
 completed_paid_incurred_rust <- function(fit, triangle, column, response) rust_native_result(.Call(wrap__completed_paid_incurred_rust, fit, triangle, column, response))
 
-compound <- function(frequency, severity, points, method) rust_native_result(.Call(wrap__compound, frequency, severity, points, method))
+compound <- function(frequency, severity, points, method, source, zero_index) rust_native_result(.Call(wrap__compound, frequency, severity, points, method, source, zero_index))
 
-compound_auto_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star))
+compound_auto_rust <- function(frequency, severity, log2, p, p_star, signed) rust_native_result(.Call(wrap__compound_auto_rust, frequency, severity, log2, p, p_star, signed))
 
 compound_moments_rust <- function(frequency, severity) rust_native_result(.Call(wrap__compound_moments_rust, frequency, severity))
 
@@ -177,7 +199,11 @@ copula_severity_rust <- function(a, b, copula, trigger_a, trigger_b) rust_native
 
 correlation_from_pairs_rust <- function(pd, dim, first, second, values) rust_native_result(.Call(wrap__correlation_from_pairs_rust, pd, dim, first, second, values))
 
+count_from_json_rust <- function(text) rust_native_result(.Call(wrap__count_from_json_rust, text))
+
 count_log_likelihoods_rust <- function(y, mu, theta) rust_native_result(.Call(wrap__count_log_likelihoods_rust, y, mu, theta))
+
+count_to_json_rust <- function(count) rust_native_result(.Call(wrap__count_to_json_rust, count))
 
 covar_rust <- function(pd, key, p, q) rust_native_result(.Call(wrap__covar_rust, pd, key, p, q))
 
@@ -249,6 +275,8 @@ eventual_ruin_rust <- function(severity, rho, points, part, value, p) rust_nativ
 
 excess_credibility_weights_rust <- function(ages, layer_ldf, layer_cdf, ground_up_ldf, ground_up_tail, shifts, layer_tail, layer_triangle, column, counts, k, max_influence) rust_native_result(.Call(wrap__excess_credibility_weights_rust, ages, layer_ldf, layer_cdf, ground_up_ldf, ground_up_tail, shifts, layer_tail, layer_triangle, column, counts, k, max_influence))
 
+excess_kurtosis_rust <- function(dist) rust_native_result(.Call(wrap__excess_kurtosis_rust, dist))
+
 excess_layer_at_shift_rust <- function(severity, attachment, limit, shift) rust_native_result(.Call(wrap__excess_layer_at_shift_rust, severity, attachment, limit, shift))
 
 excess_layer_exposure_rust <- function(triangle, exposure, shares, name) rust_native_result(.Call(wrap__excess_layer_exposure_rust, triangle, exposure, shares, name))
@@ -256,6 +284,8 @@ excess_layer_exposure_rust <- function(triangle, exposure, shares, name) rust_na
 excess_layer_share_rust <- function(severity, attachment, limit) rust_native_result(.Call(wrap__excess_layer_share_rust, severity, attachment, limit))
 
 excess_pattern_rust <- function(triangle, column, attachment, limit, kind, ultimate, ground_up_cap, threshold, alpha_ages, alphas, ultimate_alpha, base_attachment, base_limit, counts, tail) rust_native_result(.Call(wrap__excess_pattern_rust, triangle, column, attachment, limit, kind, ultimate, ground_up_cap, threshold, alpha_ages, alphas, ultimate_alpha, base_attachment, base_limit, counts, tail))
+
+expand_correlation_rust <- function(classes, n_classes, class_of, within) rust_native_result(.Call(wrap__expand_correlation_rust, classes, n_classes, class_of, within))
 
 expectreg_fit_design <- function(x, names, y, offset, weights, tau, lambda, penalty) rust_native_result(.Call(wrap__expectreg_fit_design, x, names, y, offset, weights, tau, lambda, penalty))
 
@@ -359,6 +389,8 @@ isotonic_rust <- function(x, y, weights, increasing, y_min, y_max) rust_native_r
 
 join_rust <- function(parts, labels, dim, same_simulations) rust_native_result(.Call(wrap__join_rust, parts, labels, dim, same_simulations))
 
+joint_mean_above_rust <- function(probs, rows, cols, steps, axis, threshold) rust_native_result(.Call(wrap__joint_mean_above_rust, probs, rows, cols, steps, axis, threshold))
+
 k_fold_rust <- function(n, k, seed) rust_native_result(.Call(wrap__k_fold_rust, n, k, seed))
 
 kendall_tau_rust <- function(x, y) rust_native_result(.Call(wrap__kendall_tau_rust, x, y))
@@ -407,11 +439,13 @@ mes_rust <- function(pd, p) rust_native_result(.Call(wrap__mes_rust, pd, p))
 
 monotone_violations_rust <- function(means, direction, tol) rust_native_result(.Call(wrap__monotone_violations_rust, means, direction, tol))
 
-munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels))
+munich_bootstrap_rust <- function(triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels, terminal_sigmas) rust_native_result(.Call(wrap__munich_bootstrap_rust, triangle, paid, incurred, n_sims, seed, process, sigma_paid, sigma_incurred, cell_levels, terminal_sigmas))
 
 murphy_rust <- function(y, pred, family_name, weights, theta, power) rust_native_result(.Call(wrap__murphy_rust, y, pred, family_name, weights, theta, power))
 
 mvn_cdf_rust <- function(lower, upper, correlation, abs_tol, max_points, scrambles, seed) rust_native_result(.Call(wrap__mvn_cdf_rust, lower, upper, correlation, abs_tol, max_points, scrambles, seed))
+
+nearest_correlation_rust <- function(matrix, dim, min_eigenvalue, tolerance, max_iterations) rust_native_result(.Call(wrap__nearest_correlation_rust, matrix, dim, min_eigenvalue, tolerance, max_iterations))
 
 normalized_gini_rust <- function(y, pred, exposure) rust_native_result(.Call(wrap__normalized_gini_rust, y, pred, exposure))
 
@@ -448,6 +482,8 @@ pattern_prior_rust <- function(ages, values, sd, from_shares) rust_native_result
 pearson_dispersion_rust <- function(family_name, theta, power, y, mu, w) rust_native_result(.Call(wrap__pearson_dispersion_rust, family_name, theta, power, y, mu, w))
 
 pearson_terms_rust <- function(family_name, theta, power, y, mu, w) rust_native_result(.Call(wrap__pearson_terms_rust, family_name, theta, power, y, mu, w))
+
+per_risk_inuring_events_rust <- function(layer, events, event_limit) rust_native_result(.Call(wrap__per_risk_inuring_events_rust, layer, events, event_limit))
 
 per_risk_inuring_rust <- function(layer, years, event_limit, times, seed) rust_native_result(.Call(wrap__per_risk_inuring_rust, layer, years, event_limit, times, seed))
 
@@ -517,7 +553,15 @@ pricing_loss_elimination_ratio <- function(severity, deductible) rust_native_res
 
 pricing_moic <- function(released, funded, opening) rust_native_result(.Call(wrap__pricing_moic, released, funded, opening))
 
+pricing_monthly_patterns_from_json <- function(text) rust_native_result(.Call(wrap__pricing_monthly_patterns_from_json, text))
+
+pricing_monthly_patterns_to_json <- function(written, earned, paid) rust_native_result(.Call(wrap__pricing_monthly_patterns_to_json, written, earned, paid))
+
 pricing_npv <- function(flows, times, rate, unit) rust_native_result(.Call(wrap__pricing_npv, flows, times, rate, unit))
+
+pricing_npv_deflated <- function(flows, months, deflators) rust_native_result(.Call(wrap__pricing_npv_deflated, flows, months, deflators))
+
+pricing_npv_with <- function(flows, factors) rust_native_result(.Call(wrap__pricing_npv_with, flows, factors))
 
 pricing_pareto_extrapolation <- function(from, to, alpha, truncation_at) rust_native_result(.Call(wrap__pricing_pareto_extrapolation, from, to, alpha, truncation_at))
 
@@ -532,6 +576,10 @@ pricing_pattern_values <- function(times, shares, rate, t) rust_native_result(.C
 pricing_patterns_from_annual <- function(written, times, shares, policy_months, interpolation, accident_period, reading, written_timing) rust_native_result(.Call(wrap__pricing_patterns_from_annual, written, times, shares, policy_months, interpolation, accident_period, reading, written_timing))
 
 pricing_payment_pattern <- function(times, values, from_development) rust_native_result(.Call(wrap__pricing_payment_pattern, times, values, from_development))
+
+pricing_payment_pattern_from_json <- function(text) rust_native_result(.Call(wrap__pricing_payment_pattern_from_json, text))
+
+pricing_payment_pattern_to_json <- function(times, shares) rust_native_result(.Call(wrap__pricing_payment_pattern_to_json, times, shares))
 
 pricing_pentagon <- function(names, values) rust_native_result(.Call(wrap__pricing_pentagon, names, values))
 
@@ -559,6 +607,8 @@ pricing_trend_large_losses <- function(ids, accident, amount, threshold, rate, t
 
 product_limit_rust <- function(losses, reporting, censored, weights) rust_native_result(.Call(wrap__product_limit_rust, losses, reporting, censored, weights))
 
+provenance_from_json_rust <- function(text) rust_native_result(.Call(wrap__provenance_from_json_rust, text))
+
 pseudo_bma_weights_rust <- function(lpd, k, n_draws, seed) rust_native_result(.Call(wrap__pseudo_bma_weights_rust, lpd, k, n_draws, seed))
 
 pseudo_observations_rust <- function(x) rust_native_result(.Call(wrap__pseudo_observations_rust, x))
@@ -577,13 +627,19 @@ ratio_column_rust <- function(triangle, numerator, denominator, name) rust_nativ
 
 ratio_development_rust <- function(triangle, numerator, denominator, ultimate_claims, average, sigma, excl, tail, ldf, selected, additive, additive_ages, additive_values, additive_tail) rust_native_result(.Call(wrap__ratio_development_rust, triangle, numerator, denominator, ultimate_claims, average, sigma, excl, tail, ldf, selected, additive, additive_ages, additive_values, additive_tail))
 
+read_ipc_rust <- function(path) rust_native_result(.Call(wrap__read_ipc_rust, path))
+
+read_json_rust <- function(text) rust_native_result(.Call(wrap__read_json_rust, text))
+
 read_stan_csv_rust <- function(paths) rust_native_result(.Call(wrap__read_stan_csv_rust, paths))
 
 rearrange_rust <- function(x, ncol, rotate, seed, tolerance) rust_native_result(.Call(wrap__rearrange_rust, x, ncol, rotate, seed, tolerance))
 
-recommend_grid_rust <- function(frequency, severity, log2, p, p_star) rust_native_result(.Call(wrap__recommend_grid_rust, frequency, severity, log2, p, p_star))
+recommend_grid_rust <- function(frequency, severity, log2, p, p_star, signed) rust_native_result(.Call(wrap__recommend_grid_rust, frequency, severity, log2, p, p_star, signed))
 
 recommend_portfolio_grid_rust <- function(frequencies, severities, log2, p, p_star) rust_native_result(.Call(wrap__recommend_portfolio_grid_rust, frequencies, severities, log2, p, p_star))
+
+register_build_rust <- function() rust_native_result(.Call(wrap__register_build_rust))
 
 reinflate_draws_rust <- function(draws, first, values, rate, base, paths_first, n_sims, path_values) rust_native_result(.Call(wrap__reinflate_draws_rust, draws, first, values, rate, base, paths_first, n_sims, path_values))
 
@@ -594,6 +650,8 @@ reliability_rust <- function(y, pred, weights, bins) rust_native_result(.Call(wr
 reorder_groups_by_copula_rust <- function(pd, dim, copula, seed) rust_native_result(.Call(wrap__reorder_groups_by_copula_rust, pd, dim, copula, seed))
 
 reorder_groups_rust <- function(pd, dim, correlation, seed, kind) rust_native_result(.Call(wrap__reorder_groups_rust, pd, dim, correlation, seed, kind))
+
+reserving_versions_rust <- function() .Call(wrap__reserving_versions_rust)
 
 retro_balance_rust <- function(aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum) rust_native_result(.Call(wrap__retro_balance_rust, aggregate, unlimited_expected, expected_loss, expense, loss_conversion, tax_multiplier, minimum, maximum))
 
@@ -633,6 +691,8 @@ simulate_from_means_rust <- function(family_name, theta, power, means, n_rows, d
 
 size_premium_rust <- function(expected_loss, loss_ratio) rust_native_result(.Call(wrap__size_premium_rust, expected_loss, loss_ratio))
 
+skewness_rust <- function(dist) rust_native_result(.Call(wrap__skewness_rust, dist))
+
 sobol_rust <- function(n, dim, scramble, seed) rust_native_result(.Call(wrap__sobol_rust, n, dim, scramble, seed))
 
 solvency2_probability_by_ratio_rust <- function(scr_ratio) rust_native_result(.Call(wrap__solvency2_probability_by_ratio_rust, scr_ratio))
@@ -647,11 +707,13 @@ split_plan_modification_rust <- function(class_code, payroll, expected_loss_rate
 
 stacking_weights_rust <- function(lpd, k) rust_native_result(.Call(wrap__stacking_weights_rust, lpd, k))
 
-statistics_rust <- function(draws, percentiles, tvar_levels, sd_multiples, quantile, tvar) rust_native_result(.Call(wrap__statistics_rust, draws, percentiles, tvar_levels, sd_multiples, quantile, tvar))
+statistics_rust <- function(draws, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar) rust_native_result(.Call(wrap__statistics_rust, draws, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar))
 
 tabular_net_fit_design <- function(x, names, offset, weights, embed_factors, embed_dims, embed_references, head_names, head_families, head_links, head_powers, head_loss_weights, ys, head_weights, head_offsets, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience) rust_native_result(.Call(wrap__tabular_net_fit_design, x, names, offset, weights, embed_factors, embed_dims, embed_references, head_names, head_families, head_links, head_powers, head_loss_weights, ys, head_weights, head_offsets, hidden, epochs, batch_size, learning_rate, seed, validation_share, patience))
 
 target_encode_rust <- function(values, y, expected, exposure, trains, tests, k) rust_native_result(.Call(wrap__target_encode_rust, values, y, expected, exposure, trains, tests, k))
+
+target_fit_rust <- function(family, statistic, probability, target, weight, start, wrapper_kind, wrapper_first, wrapper_second) rust_native_result(.Call(wrap__target_fit_rust, family, statistic, probability, target, weight, start, wrapper_kind, wrapper_first, wrapper_second))
 
 threshold_diagnostics_rust <- function(draws, thresholds) .Call(wrap__threshold_diagnostics_rust, draws, thresholds)
 
@@ -667,6 +729,10 @@ trend_fit_rust <- function(times, values, kind) rust_native_result(.Call(wrap__t
 
 trended_present_rates_rust <- function(prior_indicated, prior_implemented, trend) .Call(wrap__trended_present_rates_rust, prior_indicated, prior_implemented, trend)
 
+triangle_report_rust <- function(key_names, keys, origin_year, origin_month, ages, valuation_year, valuation_month, development_is_valuation, names, values, origin_grain, development_grain, cumulative) rust_native_result(.Call(wrap__triangle_report_rust, key_names, keys, origin_year, origin_month, ages, valuation_year, valuation_month, development_is_valuation, names, values, origin_grain, development_grain, cumulative))
+
+triangle_validate_rust <- function(triangle, paid, incurred) rust_native_result(.Call(wrap__triangle_validate_rust, triangle, paid, incurred))
+
 tvar_threshold_rust <- function(values, probs, p) rust_native_result(.Call(wrap__tvar_threshold_rust, values, probs, p))
 
 tvar_weighted_rust <- function(values, probs, p) rust_native_result(.Call(wrap__tvar_weighted_rust, values, probs, p))
@@ -679,7 +745,7 @@ ulae_rust <- function(method, paid_ulae, paid, reported, closed, case_outstandin
 
 underwriting_exposure_rust <- function(writing, policy_months) rust_native_result(.Call(wrap__underwriting_exposure_rust, writing, policy_months))
 
-validate_grid_rust <- function(frequency, severity, step, points, eps) rust_native_result(.Call(wrap__validate_grid_rust, frequency, severity, step, points, eps))
+validate_grid_rust <- function(frequency, severity, step, points, eps, zero_index) rust_native_result(.Call(wrap__validate_grid_rust, frequency, severity, step, points, eps, zero_index))
 
 vif_rust <- function(x, names) rust_native_result(.Call(wrap__vif_rust, x, names))
 
@@ -690,6 +756,8 @@ vuong_rust <- function(a, b, k_a, k_b) rust_native_result(.Call(wrap__vuong_rust
 weighted_mse_rust <- function(actual, predicted, exposure, scale) rust_native_result(.Call(wrap__weighted_mse_rust, actual, predicted, exposure, scale))
 
 weighted_quantile_rust <- function(y, w, alpha) rust_native_result(.Call(wrap__weighted_quantile_rust, y, w, alpha))
+
+weighted_rmse_rust <- function(y, pred, weights) rust_native_result(.Call(wrap__weighted_rmse_rust, y, pred, weights))
 
 weighted_tail_rust <- function(values, weights, p, batches) rust_native_result(.Call(wrap__weighted_tail_rust, values, weights, p, batches))
 
@@ -1355,7 +1423,7 @@ Book$calendar <- function(start_year) rust_native_result(.Call(wrap__Book__calen
 
 Book$cashflows <- function(rate, lower, upper, points, bisections, newton_steps, extend) rust_native_result(.Call(wrap__Book__cashflows, self, rate, lower, upper, points, bisections, newton_steps, extend))
 
-Book$distribution <- function(item, percentiles, tvar_levels, sd_multiples, quantile, tvar, tail) rust_native_result(.Call(wrap__Book__distribution, self, item, percentiles, tvar_levels, sd_multiples, quantile, tvar, tail))
+Book$distribution <- function(item, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, tail) rust_native_result(.Call(wrap__Book__distribution, self, item, percentiles, tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar, tail))
 
 Book$items <- function() .Call(wrap__Book__items, self)
 
@@ -1380,6 +1448,10 @@ Book$summary <- function() rust_native_result(.Call(wrap__Book__summary, self))
 `[[.Book` <- `$.Book`
 
 BookDeal <- new.env(parent = emptyenv())
+
+BookDeal$cashflow_rates <- function() rust_native_result(.Call(wrap__BookDeal__cashflow_rates, self))
+
+BookDeal$from_outwards <- function(name, tower, result, gross_premium, inception) rust_native_result(.Call(wrap__BookDeal__from_outwards, name, tower, result, gross_premium, inception))
 
 BookDeal$from_tower <- function(name, tower, result, layer, inception, reinstatement_premium) rust_native_result(.Call(wrap__BookDeal__from_tower, name, tower, result, layer, inception, reinstatement_premium))
 
@@ -1529,11 +1601,17 @@ Cashflow$deal_ave <- function(actual, u, paid, n_patterns, index, levels) rust_n
 
 Cashflow$forward <- function(month, amounts, flows, has_flows, reference, u, commission, conditioning) rust_native_result(.Call(wrap__Cashflow__forward, self, month, amounts, flows, has_flows, reference, u, commission, conditioning))
 
+Cashflow$from_json <- function(text) rust_native_result(.Call(wrap__Cashflow__from_json, text))
+
 Cashflow$new <- function(premium, commutation_month, written, earned, paid, bases, loads, floor, limit, commutation_bases, commutation_loads, commutation_floor, commutation_limit, collected_rate, deduct_commission, lag, adjustment_month, adjustment_rate, adjustment_less_commission, adjustment_base, funding_kind, funding_values, funding_rule, premium_offset, reference, funding_source, release_kind, release_values, annual_yield, interest_basis, opening_fixed, opening_share, expense_rate, buffer_months, buffer_paid, buffer_expenses, equity_kind, equity_values, fee_breakpoints, fee_slopes, fee_basis) rust_native_result(.Call(wrap__Cashflow__new, premium, commutation_month, written, earned, paid, bases, loads, floor, limit, commutation_bases, commutation_loads, commutation_floor, commutation_limit, collected_rate, deduct_commission, lag, adjustment_month, adjustment_rate, adjustment_less_commission, adjustment_base, funding_kind, funding_values, funding_rule, premium_offset, reference, funding_source, release_kind, release_values, annual_yield, interest_basis, opening_fixed, opening_share, expense_rate, buffer_months, buffer_paid, buffer_expenses, equity_kind, equity_values, fee_breakpoints, fee_slopes, fee_basis))
 
 Cashflow$premium <- function() .Call(wrap__Cashflow__premium, self)
 
 Cashflow$run <- function(u, commission, requirement, paid, n_patterns, index) rust_native_result(.Call(wrap__Cashflow__run, self, u, commission, requirement, paid, n_patterns, index))
+
+Cashflow$run_deal <- function(deal) rust_native_result(.Call(wrap__Cashflow__run_deal, self, deal))
+
+Cashflow$to_json <- function() .Call(wrap__Cashflow__to_json, self)
 
 Cashflow$trace <- function(u, commission, paid) rust_native_result(.Call(wrap__Cashflow__trace, self, u, commission, paid))
 
@@ -2065,6 +2143,8 @@ CompletedTriangle$column <- function() .Call(wrap__CompletedTriangle__column, se
 
 CompletedTriangle$development <- function() .Call(wrap__CompletedTriangle__development, self)
 
+CompletedTriangle$diagonal_outcome <- function(closing) rust_native_result(.Call(wrap__CompletedTriangle__diagonal_outcome, self, closing))
+
 CompletedTriangle$has_tail_age <- function() .Call(wrap__CompletedTriangle__has_tail_age, self)
 
 CompletedTriangle$html <- function(max_rows, max_cols) .Call(wrap__CompletedTriangle__html, self, max_rows, max_cols)
@@ -2334,6 +2414,40 @@ DglmModel$to_json <- function() .Call(wrap__DglmModel__to_json, self)
 
 #' @export
 `[[.DglmModel` <- `$.DglmModel`
+
+DiagonalOutcome <- new.env(parent = emptyenv())
+
+DiagonalOutcome$actual <- function() .Call(wrap__DiagonalOutcome__actual, self)
+
+DiagonalOutcome$actual_less_expected <- function() .Call(wrap__DiagonalOutcome__actual_less_expected, self)
+
+DiagonalOutcome$cdr <- function() .Call(wrap__DiagonalOutcome__cdr, self)
+
+DiagonalOutcome$closing_age <- function() .Call(wrap__DiagonalOutcome__closing_age, self)
+
+DiagonalOutcome$closing_ultimate <- function() .Call(wrap__DiagonalOutcome__closing_ultimate, self)
+
+DiagonalOutcome$column <- function() .Call(wrap__DiagonalOutcome__column, self)
+
+DiagonalOutcome$expected <- function() .Call(wrap__DiagonalOutcome__expected, self)
+
+DiagonalOutcome$long_table <- function() .Call(wrap__DiagonalOutcome__long_table, self)
+
+DiagonalOutcome$opening_age <- function() .Call(wrap__DiagonalOutcome__opening_age, self)
+
+DiagonalOutcome$opening_latest <- function() .Call(wrap__DiagonalOutcome__opening_latest, self)
+
+DiagonalOutcome$opening_ultimate <- function() .Call(wrap__DiagonalOutcome__opening_ultimate, self)
+
+DiagonalOutcome$origins <- function() .Call(wrap__DiagonalOutcome__origins, self)
+
+DiagonalOutcome$totals <- function() .Call(wrap__DiagonalOutcome__totals, self)
+
+#' @export
+`$.DiagonalOutcome` <- function (self, name) { func <- DiagonalOutcome[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.DiagonalOutcome` <- `$.DiagonalOutcome`
 
 DiscountedReserves <- new.env(parent = emptyenv())
 
@@ -2637,15 +2751,17 @@ EventSet$events <- function(sim) rust_native_result(.Call(wrap__EventSet__events
 
 EventSet$filter <- function(label, values) rust_native_result(.Call(wrap__EventSet__filter, self, label, values))
 
-EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values))
+EventSet$from_long <- function(years, losses, n_years, seed, label_dims, label_values, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_long, years, losses, n_years, seed, label_dims, label_values, occurrence_ids))
 
 EventSet$from_years <- function(years, sums_insured, seed, times) rust_native_result(.Call(wrap__EventSet__from_years, years, sums_insured, seed, times))
 
-EventSet$from_ylt <- function(years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative) rust_native_result(.Call(wrap__EventSet__from_ylt, years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative))
+EventSet$from_ylt <- function(years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative, occurrence_ids) rust_native_result(.Call(wrap__EventSet__from_ylt, years, losses, slots, times, label_dims, label_values, n_years, n_sims, expand, seed, unique_by, expected_dims, expected_values, source_hash, losses_negative, occurrence_ids))
 
 EventSet$grouped <- function(window_hours, labels, by) rust_native_result(.Call(wrap__EventSet__grouped, self, window_hours, labels, by))
 
 EventSet$has_aggregate_part <- function() .Call(wrap__EventSet__has_aggregate_part, self)
+
+EventSet$has_occurrence_ids <- function() .Call(wrap__EventSet__has_occurrence_ids, self)
 
 EventSet$has_sums_insured <- function() .Call(wrap__EventSet__has_sums_insured, self)
 
@@ -2667,6 +2783,12 @@ EventSet$merge <- function(other) rust_native_result(.Call(wrap__EventSet__merge
 
 EventSet$n_sims <- function() .Call(wrap__EventSet__n_sims, self)
 
+EventSet$occurrence_counts <- function() .Call(wrap__EventSet__occurrence_counts, self)
+
+EventSet$occurrence_ids <- function(sim) rust_native_result(.Call(wrap__EventSet__occurrence_ids, self, sim))
+
+EventSet$occurrence_losses <- function(sim) rust_native_result(.Call(wrap__EventSet__occurrence_losses, self, sim))
+
 EventSet$permute <- function(index) rust_native_result(.Call(wrap__EventSet__permute, self, index))
 
 EventSet$seed <- function() .Call(wrap__EventSet__seed, self)
@@ -2681,15 +2803,23 @@ EventSet$term_years <- function(n_years) rust_native_result(.Call(wrap__EventSet
 
 EventSet$times <- function(sim) rust_native_result(.Call(wrap__EventSet__times, self, sim))
 
+EventSet$to_json <- function() .Call(wrap__EventSet__to_json, self)
+
 EventSet$totals <- function() rust_native_result(.Call(wrap__EventSet__totals, self))
 
 EventSet$with_aggregate_part <- function(part) rust_native_result(.Call(wrap__EventSet__with_aggregate_part, self, part))
 
 EventSet$with_labels <- function(dims, values) rust_native_result(.Call(wrap__EventSet__with_labels, self, dims, values))
 
+EventSet$with_occurrence_ids <- function(ids) rust_native_result(.Call(wrap__EventSet__with_occurrence_ids, self, ids))
+
 EventSet$with_seasonal_times <- function(weights) rust_native_result(.Call(wrap__EventSet__with_seasonal_times, self, weights))
 
 EventSet$with_uniform_times <- function() .Call(wrap__EventSet__with_uniform_times, self)
+
+EventSet$without_occurrence_ids <- function() .Call(wrap__EventSet__without_occurrence_ids, self)
+
+EventSet$write_ipc <- function(path) rust_native_result(.Call(wrap__EventSet__write_ipc, self, path))
 
 #' @export
 `$.EventSet` <- function (self, name) { func <- EventSet[[name]]; environment(func) <- environment(); func }
@@ -3109,7 +3239,7 @@ Grid <- new.env(parent = emptyenv())
 
 Grid$cdf <- function(x) .Call(wrap__Grid__cdf, self, x)
 
-Grid$discretize <- function(severity, step, points, method) rust_native_result(.Call(wrap__Grid__discretize, severity, step, points, method))
+Grid$discretize <- function(severity, step, points, method, zero_index) rust_native_result(.Call(wrap__Grid__discretize, severity, step, points, method, zero_index))
 
 Grid$layer <- function(limit, attachment) .Call(wrap__Grid__layer, self, limit, attachment)
 
@@ -3119,7 +3249,9 @@ Grid$map <- function(f) rust_native_result(.Call(wrap__Grid__map, self, f))
 
 Grid$mean <- function() .Call(wrap__Grid__mean, self)
 
-Grid$new <- function(step, probs) rust_native_result(.Call(wrap__Grid__new, step, probs))
+Grid$new <- function(step, probs, zero_index) rust_native_result(.Call(wrap__Grid__new, step, probs, zero_index))
+
+Grid$origin <- function() .Call(wrap__Grid__origin, self)
 
 Grid$probs <- function() .Call(wrap__Grid__probs, self)
 
@@ -3132,6 +3264,8 @@ Grid$step <- function() .Call(wrap__Grid__step, self)
 Grid$stop_loss <- function(retention) .Call(wrap__Grid__stop_loss, self, retention)
 
 Grid$variance <- function() .Call(wrap__Grid__variance, self)
+
+Grid$zero_index <- function() .Call(wrap__Grid__zero_index, self)
 
 #' @export
 `$.Grid` <- function (self, name) { func <- Grid[[name]]; environment(func) <- environment(); func }
@@ -3346,6 +3480,88 @@ InverseGaussianDist$variance <- function() .Call(wrap__InverseGaussianDist__vari
 
 #' @export
 `[[.InverseGaussianDist` <- `$.InverseGaussianDist`
+
+KappaDist <- new.env(parent = emptyenv())
+
+KappaDist$alpha <- function() .Call(wrap__KappaDist__alpha, self)
+
+KappaDist$cdf <- function(x) .Call(wrap__KappaDist__cdf, self, x)
+
+KappaDist$h <- function() .Call(wrap__KappaDist__h, self)
+
+KappaDist$k <- function() .Call(wrap__KappaDist__k, self)
+
+KappaDist$layer <- function(limit, attachment) .Call(wrap__KappaDist__layer, self, limit, attachment)
+
+KappaDist$layer_second_moment <- function(limit, attachment) .Call(wrap__KappaDist__layer_second_moment, self, limit, attachment)
+
+KappaDist$layer_variance <- function(limit, attachment) .Call(wrap__KappaDist__layer_variance, self, limit, attachment)
+
+KappaDist$lev <- function(limit) .Call(wrap__KappaDist__lev, self, limit)
+
+KappaDist$lower_bound <- function() .Call(wrap__KappaDist__lower_bound, self)
+
+KappaDist$mean <- function() .Call(wrap__KappaDist__mean, self)
+
+KappaDist$new <- function(xi, alpha, k, h) .Call(wrap__KappaDist__new, xi, alpha, k, h)
+
+KappaDist$quantile <- function(p) .Call(wrap__KappaDist__quantile, self, p)
+
+KappaDist$sample <- function(n, seed, stream) .Call(wrap__KappaDist__sample, self, n, seed, stream)
+
+KappaDist$stop_loss <- function(retention) .Call(wrap__KappaDist__stop_loss, self, retention)
+
+KappaDist$survival <- function(x) .Call(wrap__KappaDist__survival, self, x)
+
+KappaDist$upper_bound <- function() .Call(wrap__KappaDist__upper_bound, self)
+
+KappaDist$variance <- function() .Call(wrap__KappaDist__variance, self)
+
+KappaDist$xi <- function() .Call(wrap__KappaDist__xi, self)
+
+#' @export
+`$.KappaDist` <- function (self, name) { func <- KappaDist[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.KappaDist` <- `$.KappaDist`
+
+KumaraswamyDist <- new.env(parent = emptyenv())
+
+KumaraswamyDist$a <- function() .Call(wrap__KumaraswamyDist__a, self)
+
+KumaraswamyDist$b <- function() .Call(wrap__KumaraswamyDist__b, self)
+
+KumaraswamyDist$cdf <- function(x) .Call(wrap__KumaraswamyDist__cdf, self, x)
+
+KumaraswamyDist$layer <- function(limit, attachment) .Call(wrap__KumaraswamyDist__layer, self, limit, attachment)
+
+KumaraswamyDist$layer_second_moment <- function(limit, attachment) .Call(wrap__KumaraswamyDist__layer_second_moment, self, limit, attachment)
+
+KumaraswamyDist$layer_variance <- function(limit, attachment) .Call(wrap__KumaraswamyDist__layer_variance, self, limit, attachment)
+
+KumaraswamyDist$lev <- function(limit) .Call(wrap__KumaraswamyDist__lev, self, limit)
+
+KumaraswamyDist$mean <- function() .Call(wrap__KumaraswamyDist__mean, self)
+
+KumaraswamyDist$new <- function(a, b, scale) .Call(wrap__KumaraswamyDist__new, a, b, scale)
+
+KumaraswamyDist$quantile <- function(p) .Call(wrap__KumaraswamyDist__quantile, self, p)
+
+KumaraswamyDist$sample <- function(n, seed, stream) .Call(wrap__KumaraswamyDist__sample, self, n, seed, stream)
+
+KumaraswamyDist$scale <- function() .Call(wrap__KumaraswamyDist__scale, self)
+
+KumaraswamyDist$stop_loss <- function(retention) .Call(wrap__KumaraswamyDist__stop_loss, self, retention)
+
+KumaraswamyDist$survival <- function(x) .Call(wrap__KumaraswamyDist__survival, self, x)
+
+KumaraswamyDist$variance <- function() .Call(wrap__KumaraswamyDist__variance, self)
+
+#' @export
+`$.KumaraswamyDist` <- function (self, name) { func <- KumaraswamyDist[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.KumaraswamyDist` <- `$.KumaraswamyDist`
 
 LatestDiagonals <- new.env(parent = emptyenv())
 
@@ -3577,6 +3793,8 @@ MackBootstrapFit$ultimates <- function() rust_native_result(.Call(wrap__MackBoot
 
 MackFit <- new.env(parent = emptyenv())
 
+MackFit$alpha_by_age <- function() .Call(wrap__MackFit__alpha_by_age, self)
+
 MackFit$calendar_year_effect <- function(ci) rust_native_result(.Call(wrap__MackFit__calendar_year_effect, self, ci))
 
 MackFit$chain_ladder <- function() .Call(wrap__MackFit__chain_ladder, self)
@@ -3778,6 +3996,24 @@ MixtureDist$weights <- function() .Call(wrap__MixtureDist__weights, self)
 
 #' @export
 `[[.MixtureDist` <- `$.MixtureDist`
+
+MultiYearFit <- new.env(parent = emptyenv())
+
+MultiYearFit$cdr <- function() .Call(wrap__MultiYearFit__cdr, self)
+
+MultiYearFit$cumulative_cdr <- function() .Call(wrap__MultiYearFit__cumulative_cdr, self)
+
+MultiYearFit$opening_reserve <- function() .Call(wrap__MultiYearFit__opening_reserve, self)
+
+MultiYearFit$opening_ultimate <- function() .Call(wrap__MultiYearFit__opening_ultimate, self)
+
+MultiYearFit$origins <- function() .Call(wrap__MultiYearFit__origins, self)
+
+#' @export
+`$.MultiYearFit` <- function (self, name) { func <- MultiYearFit[[name]]; environment(func) <- environment(); func }
+
+#' @export
+`[[.MultiYearFit` <- `$.MultiYearFit`
 
 MunichBootstrapFit <- new.env(parent = emptyenv())
 
@@ -4519,19 +4755,29 @@ PredictiveDistribution$new <- function(dims, keys, draws, n_sims) rust_native_re
 
 PredictiveDistribution$provenance <- function() .Call(wrap__PredictiveDistribution__provenance, self)
 
+PredictiveDistribution$provenance_to_json <- function() .Call(wrap__PredictiveDistribution__provenance_to_json, self)
+
 PredictiveDistribution$quantile <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__quantile, self, p))
 
 PredictiveDistribution$scale_to_totals <- function(totals) rust_native_result(.Call(wrap__PredictiveDistribution__scale_to_totals, self, totals))
 
 PredictiveDistribution$select <- function(dim, keys) rust_native_result(.Call(wrap__PredictiveDistribution__select, self, dim, keys))
 
+PredictiveDistribution$to_json <- function() .Call(wrap__PredictiveDistribution__to_json, self)
+
 PredictiveDistribution$total <- function() .Call(wrap__PredictiveDistribution__total, self)
 
 PredictiveDistribution$tvar <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__tvar, self, p))
 
+PredictiveDistribution$tvar_excess <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__tvar_excess, self, p))
+
 PredictiveDistribution$var <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__var, self, p))
 
+PredictiveDistribution$var_excess <- function(p) rust_native_result(.Call(wrap__PredictiveDistribution__var_excess, self, p))
+
 PredictiveDistribution$variance <- function() .Call(wrap__PredictiveDistribution__variance, self)
+
+PredictiveDistribution$write_ipc <- function(path) rust_native_result(.Call(wrap__PredictiveDistribution__write_ipc, self, path))
 
 #' @export
 `$.PredictiveDistribution` <- function (self, name) { func <- PredictiveDistribution[[name]]; environment(func) <- environment(); func }
@@ -4617,7 +4863,13 @@ ReinsuranceTower$from_json_with_panel <- function(text) rust_native_result(.Call
 
 ReinsuranceTower$interlocking <- function() .Call(wrap__ReinsuranceTower__interlocking, self)
 
+ReinsuranceTower$inures_to <- function() .Call(wrap__ReinsuranceTower__inures_to, self)
+
 ReinsuranceTower$inuring <- function(stages) rust_native_result(.Call(wrap__ReinsuranceTower__inuring, stages))
+
+ReinsuranceTower$inuring_graph <- function(layers, from, to) rust_native_result(.Call(wrap__ReinsuranceTower__inuring_graph, layers, from, to))
+
+ReinsuranceTower$joint_on_grid <- function(frequency, severity, points) rust_native_result(.Call(wrap__ReinsuranceTower__joint_on_grid, self, frequency, severity, points))
 
 ReinsuranceTower$layer_names <- function() .Call(wrap__ReinsuranceTower__layer_names, self)
 
@@ -4763,6 +5015,8 @@ RiskCopula$description <- function() .Call(wrap__RiskCopula__description, self)
 
 RiskCopula$dim <- function() .Call(wrap__RiskCopula__dim, self)
 
+RiskCopula$from_json <- function(text) rust_native_result(.Call(wrap__RiskCopula__from_json, text))
+
 RiskCopula$gaussian <- function(correlation, dim) rust_native_result(.Call(wrap__RiskCopula__gaussian, correlation, dim))
 
 RiskCopula$log_density <- function(u, n) rust_native_result(.Call(wrap__RiskCopula__log_density, self, u, n))
@@ -4780,6 +5034,8 @@ RiskCopula$sample_qmc <- function(n, seed) rust_native_result(.Call(wrap__RiskCo
 RiskCopula$simulate <- function(marginals, n_sims, seed, dims, keys) rust_native_result(.Call(wrap__RiskCopula__simulate, self, marginals, n_sims, seed, dims, keys))
 
 RiskCopula$student_t <- function(correlation, dim, nu) rust_native_result(.Call(wrap__RiskCopula__student_t, correlation, dim, nu))
+
+RiskCopula$to_json <- function() rust_native_result(.Call(wrap__RiskCopula__to_json, self))
 
 RiskCopula$vine <- function(kind, order, pairs) rust_native_result(.Call(wrap__RiskCopula__vine, kind, order, pairs))
 
@@ -4873,7 +5129,11 @@ Sampled$quantile <- function(p) rust_native_result(.Call(wrap__Sampled__quantile
 
 Sampled$tvar <- function(p, method) rust_native_result(.Call(wrap__Sampled__tvar, self, p, method))
 
+Sampled$tvar_excess <- function(p, method) rust_native_result(.Call(wrap__Sampled__tvar_excess, self, p, method))
+
 Sampled$var <- function(p, method) rust_native_result(.Call(wrap__Sampled__var, self, p, method))
+
+Sampled$var_excess <- function(p, method) rust_native_result(.Call(wrap__Sampled__var_excess, self, p, method))
 
 Sampled$variance <- function() .Call(wrap__Sampled__variance, self)
 
@@ -5151,6 +5411,8 @@ TowerModel$severity <- function() .Call(wrap__TowerModel__severity, self)
 
 Triangle <- new.env(parent = emptyenv())
 
+Triangle$as_at <- function(year, month) rust_native_result(.Call(wrap__Triangle__as_at, self, year, month))
+
 Triangle$bayes_bf <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, cells, cell_levels))
 
 Triangle$bayes_bf_normalised <- function(column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__bayes_bf_normalised, self, column, exposure, apriori, cv, development_sd, process, chains, tune, draws, n_sims, seed, target_accept, max_depth, common_cv, pattern_ages, pattern_mean, pattern_sd, cells, cell_levels))
@@ -5227,6 +5489,8 @@ Triangle$index_names <- function() .Call(wrap__Triangle__index_names, self)
 
 Triangle$is_cumulative <- function() .Call(wrap__Triangle__is_cumulative, self)
 
+Triangle$kept_links <- function(column, average, sigma_interpolation, excl, ldf) rust_native_result(.Call(wrap__Triangle__kept_links, self, column, average, sigma_interpolation, excl, ldf))
+
 Triangle$keys <- function() .Call(wrap__Triangle__keys, self)
 
 Triangle$latest_diagonal <- function() .Call(wrap__Triangle__latest_diagonal, self)
@@ -5237,7 +5501,7 @@ Triangle$mack <- function(column, average, sigma_interpolation, excl, tail, tail
 
 Triangle$mack_bootstrap <- function(column, n_sims, seed, process, average, sigma_interpolation, excl, centre_residuals, tail, tail_sigma, tail_std_err, dependence, spearman, ldf, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__mack_bootstrap, self, column, n_sims, seed, process, average, sigma_interpolation, excl, centre_residuals, tail, tail_sigma, tail_std_err, dependence, spearman, ldf, cells, cell_levels))
 
-Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf) rust_native_result(.Call(wrap__Triangle__mack_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf))
+Triangle$mack_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf, years) rust_native_result(.Call(wrap__Triangle__mack_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_sigma, tail_std_err, n_sims, seed, process, mack_average, mack_sigma_interpolation, mack_excl, centre_residuals, dependence, spearman, ldf, bootstrap_ldf, years))
 
 Triangle$max_age <- function(age) rust_native_result(.Call(wrap__Triangle__max_age, self, age))
 
@@ -5249,11 +5513,11 @@ Triangle$meyers_one_year_segments <- function(column, premium, model, priors, ru
 
 Triangle$meyers_segments <- function(column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__meyers_segments, self, column, premium, model, logelr_mean, logelr_sd, origin_sd, development_sd, gamma_sd, rho_shape, chains, tune, draws, n_sims, seed, target_accept, max_depth, dependence, spearman, cells, cell_levels))
 
-Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred))
+Triangle$munich_chain_ladder <- function(paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred, terminal_sigmas) rust_native_result(.Call(wrap__Triangle__munich_chain_ladder, self, paid, incurred, sigma_paid, sigma_incurred, tail_paid, tail_incurred, terminal_sigmas))
 
 Triangle$odp_bootstrap <- function(column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels) rust_native_result(.Call(wrap__Triangle__odp_bootstrap, self, column, n_sims, seed, process, tail, tail_std_err, dependence, spearman, ldf, excl, cells, cell_levels))
 
-Triangle$odp_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf) rust_native_result(.Call(wrap__Triangle__odp_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf))
+Triangle$odp_one_year <- function(column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf, years) rust_native_result(.Call(wrap__Triangle__odp_one_year, self, column, method, exposure, apriori, n_iters, trend, decay, average, sigma_interpolation, excl, tail, bootstrap_tail, tail_std_err, n_sims, seed, process, dependence, spearman, ldf, bootstrap_ldf, years))
 
 Triangle$origin_grain <- function() .Call(wrap__Triangle__origin_grain, self)
 
@@ -5286,6 +5550,8 @@ Triangle$valuation <- function() .Call(wrap__Triangle__valuation, self)
 Triangle$values <- function() .Call(wrap__Triangle__values, self)
 
 Triangle$view <- function(keys, values, column) rust_native_result(.Call(wrap__Triangle__view, self, keys, values, column))
+
+Triangle$with_linear_column <- function(name, columns, weights) rust_native_result(.Call(wrap__Triangle__with_linear_column, self, name, columns, weights))
 
 #' @export
 `$.Triangle` <- function (self, name) { func <- Triangle[[name]]; environment(func) <- environment(); func }

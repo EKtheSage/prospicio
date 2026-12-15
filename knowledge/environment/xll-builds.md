@@ -5,7 +5,12 @@ description: How the 64-bit XLL cross-builds from Linux with MinGW, what it impo
 tags: [environment, excel, xll, windows, wine]
 status: stable
 generated: { by: claude-code/cloud-session, at: 2026-11-05T12:00:00Z }
+verified: { by: process:ci, at: 2026-12-12T20:15:00Z }
+stale_after: 2027-06-12T00:00:00Z
 sources:
+  - id: omitted
+    resource: ../crates/prospicio-xll/tests/cat_omitted_arguments.rs
+    title: Direct calls with omitted worksheet arguments
   - id: design
     resource: ../docs/design/xll.md
     title: xll.md, the XLL design note
@@ -96,5 +101,11 @@ sources:
   smoke test does not prove the arities agree; `tests/catalogue.rs`
   checks `xll.rs` against `FUNCTIONS`, not the harness. Real Excel always
   passes every registered argument.[^harness]
+* The Rust catalogue fills in omitted arguments with `Grid::missing()`
+  before calling a worksheet function. A direct call to the same Rust
+  function bypasses that step. The year loss statistics, exceedance
+  curves and tower helpers accept shorter slices and return the same
+  grids as the catalogue. This includes the argument counts before the
+  optional occurrence column.[^omitted]
 * XLOPER12 is 32 bytes on 64-bit Windows: a 24-byte value union (its
   largest member is `flow`) and the 4-byte `xltype`, padded.

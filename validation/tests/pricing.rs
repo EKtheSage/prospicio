@@ -183,7 +183,6 @@ fn simulated_layers_are_priced_and_allocated() {
         let se = (model.layer_variance(l, a) / n as f64).sqrt();
         assert!((price.expected_loss - mean).abs() < 4.0 * se, "{l} xs {a}");
     }
-    // Allocated prices add up to the programme's price.
     let premium: f64 = p.allocated.iter().map(|c| c.premium).sum();
     assert!((premium - p.total.premium).abs() < 1e-9 * p.total.premium);
     // Every allocated layer earns the cost of capital on its capital.

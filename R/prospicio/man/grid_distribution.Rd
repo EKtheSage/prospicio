@@ -4,7 +4,7 @@
 \alias{grid_distribution}
 \title{Distribution on an evenly spaced grid}
 \usage{
-grid_distribution(step, probs, normalize = FALSE, ptr = NULL)
+grid_distribution(step, probs, normalize = FALSE, ptr = NULL, zero_index = 0)
 }
 \arguments{
 \item{step}{Grid step; finite and positive.}
@@ -15,18 +15,21 @@ grid_distribution(step, probs, normalize = FALSE, ptr = NULL)
 rounded probabilities; the sum must be positive.}
 
 \item{ptr}{Internal: an existing object to wrap.}
+
+\item{zero_index}{Number of points below zero. The first amount is
+\code{-zero_index * step}. By default the grid starts at zero.}
 }
 \value{
 A \code{grid_distribution} object, which inherits from \link{distribution}. Its \code{report}
 property is \code{NULL} for a grid built from probabilities, or a list with
-\code{method}, \code{step}, \code{points}, \code{tail_mass}, \code{source_mean}, \code{grid_mean} and
-\code{mean_error}.
+\code{method}, \code{step}, \code{points}, \code{tail_mass}, \code{source_mean}, \code{grid_mean},
+\code{mean_error} and \code{lower_tail_mass}.
 }
 \description{
 Named \code{grid_distribution} so it does not mask \code{graphics::grid()}.
 }
 \details{
-Probabilities \code{probs} at \verb{0, step, 2 * step, ...}: the discretized
+Probabilities \code{probs} at \verb{origin, origin + step, ...} describe the discretized
 representation that Panjer and FFT aggregation work on. Usually made with
 \code{\link[=discretize]{discretize()}}, which also records how much error the grid introduced in
 \code{g@report}.

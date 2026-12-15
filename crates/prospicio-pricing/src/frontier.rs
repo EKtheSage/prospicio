@@ -302,7 +302,10 @@ pub fn frontier_events(
             LayerKind::Aggregate => Layer::stop_loss("frontier", l, r)?,
         };
         Ok(match kind {
-            LayerKind::PerOccurrence => (0..n).map(|i| layer.ceded(events.events(i))).collect(),
+            // Each occurrence's total, with occurrence ids (#1383).
+            LayerKind::PerOccurrence => (0..n)
+                .map(|i| layer.ceded(&events.occurrence_losses(i)))
+                .collect(),
             LayerKind::Aggregate => gross.iter().map(|&s| layer.ceded(&[s])).collect(),
         })
     })

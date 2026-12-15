@@ -206,7 +206,34 @@ impl ClaimCount {
     }
 }
 
+/// A claim count as a JSON document (`CountDist::to_json`), which fails
+/// for a chain of nested counts deeper than `count_from_json_rust` reads.
+#[extendr]
+fn count_to_json_rust(count: Robj) -> Result<String> {
+    count_dist(&count)?.to_json().map_err(to_r)
+}
+
+/// A claim count from a JSON document (`CountDist::from_json`):
+/// `list(kind, ptr)`, the pointer a `Poisson`, `NegativeBinomial` or
+/// `Binomial` for the kinds `"poisson"`, `"negative_binomial"` and
+/// `"binomial"`, which have R classes of their own, and a `ClaimCount`
+/// for every other family, of kind `"claim_count"`.
+#[extendr]
+fn count_from_json_rust(text: &str) -> Result<List> {
+    let (kind, ptr): (&str, Robj) = match CountDist::from_json(text).map_err(to_r)? {
+        CountDist::Poisson(inner) => ("poisson", Poisson { inner }.into()),
+        CountDist::NegativeBinomial(inner) => {
+            ("negative_binomial", NegativeBinomial { inner }.into())
+        }
+        CountDist::Binomial(inner) => ("binomial", crate::pareto::Binomial { inner }.into()),
+        other => ("claim_count", ClaimCount { inner: other }.into()),
+    };
+    Ok(list!(kind = kind, ptr = ptr))
+}
+
 extendr_module! {
     mod counts;
+    fn count_to_json_rust;
+    fn count_from_json_rust;
     impl ClaimCount;
 }

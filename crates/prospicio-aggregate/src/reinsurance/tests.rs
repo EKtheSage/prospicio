@@ -1211,7 +1211,6 @@ fn ceded_events_follow_scopes_and_the_aggregate_part() {
     assert!((ceded.events(0)[0] - 3.0 * 15.0 / 23.0).abs() < 1e-12);
     assert!(ceded.events(1).is_empty());
     assert!(ceded.sums_insured(0).is_none());
-    // Errors: no layer, an unknown or repeated name.
     let tower = Tower::new(vec![Layer::xol("L", 10.0, 5.0).unwrap()]).unwrap();
     assert!(tower.ceded_events(&events, &[]).is_err());
     assert!(tower.ceded_events(&events, &["M"]).is_err());

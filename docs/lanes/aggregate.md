@@ -7,4 +7,3 @@
 Finished items are in [done/aggregate.md](done/aggregate.md), which agents read when they need the lane's history; it is not imported into every session (#846).
 
 ## Next
-

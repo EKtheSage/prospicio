@@ -31,6 +31,8 @@ use prospicio_prob::distortion::{Family, calibrate};
 
 use crate::returns::{Irr, IrrOptions, irr};
 
+mod json;
+
 /// What turns an event into the index the tranche reads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Trigger {
@@ -260,6 +262,18 @@ impl CatBond {
         self.tranche
     }
 
+    /// The principal, as [`principal`](Self::principal) set it (1 by
+    /// default).
+    pub fn principal_amount(&self) -> f64 {
+        self.principal
+    }
+
+    /// The term in years, as [`term_years`](Self::term_years) set it (1 by
+    /// default).
+    pub fn term_length(&self) -> usize {
+        self.term_years
+    }
+
     /// The share of principal one year loses, from its events' index
     /// values, in `[0, 1]`.
     pub fn annual_loss(&self, index: &[f64]) -> f64 {
@@ -295,7 +309,9 @@ impl CatBond {
     }
 
     /// The bond on an event set's years, for a trigger that reads one value
-    /// an event (indemnity or a modelled loss).
+    /// an event (indemnity or a modelled loss). With occurrence ids
+    /// ([`EventSet::with_occurrence_ids`], #1383) an event is an
+    /// occurrence, its losses added.
     pub fn apply_events(&self, events: &EventSet) -> Result<CatBondLosses> {
         if self.trigger.components() != 1 {
             return Err(Error::Data(
@@ -304,7 +320,7 @@ impl CatBond {
             ));
         }
         let annual = (0..events.n_sims())
-            .map(|i| self.annual_loss(events.events(i)))
+            .map(|i| self.annual_loss(&events.occurrence_losses(i)))
             .collect();
         self.losses(annual)
     }

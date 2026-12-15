@@ -419,7 +419,7 @@ has no relation to the weather: 0. Motor has 0.1 with all lines.
 `gaussian_copula()`, a standard method to put dependence on given
 distributions. Its correlation is that of the normal scores behind the draws.
 The correlation of the losses is smaller. The function runs the same Rust code
-with the same seed as the Python guide, so all numbers below are the same.
+with the same random-number settings as the Python guide, giving the same results.
 
 First, the book of today. The insurer holds assets at the 99% TVaR of its total
 and wants a 10% return on capital. `calibrate_portfolio()` finds the Wang

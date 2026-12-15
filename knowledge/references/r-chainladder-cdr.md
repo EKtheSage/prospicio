@@ -73,11 +73,11 @@ Wuthrich's closed form (decision 14, item 8):[^design14]
   the claims development result is not zero; the formula keeps it at zero.
 * On RAA with `n_periods = 3`, as recorded when decision 14 was written,
   `CDR(1)S.E.` of the total is 21,510.79 against 25,166.30 without
-  weights, and `Mack.S.E` is 23,577.30. Those figures are not in a test
-  and were not reproduced when the knowledge was written: with the weights
-  builder of `validation/scripts/reserving_averages_r.R` for `n_periods = 3`
-  on RAA (also with the latest diagonal's starting cell weighted), R returns
-  infinite standard errors and NaN claims development results.
+  weights, and `Mack.S.E` is 23,577.30. Reproduced on 2026-12-11 with R
+  ChainLadder 0.2.21 after correcting the projected cells' weights in
+  `validation/scripts/reserving_averages_r.R`. The Mack total is covered
+  by the [weighted reference](r-chainladder-mack-se.md). The one-year
+  figures remain an observation only.
 
 # The 2008 paper's Table 4
 

@@ -4085,6 +4085,10 @@ pub static FUNCTIONS: &[Function] = &[
                 name: "negative",
                 help: "TRUE if the table stores losses as negative numbers",
             },
+            Arg {
+                name: "occurrence_ids",
+                help: "Each loss's occurrence id, a column beside years: losses of one year with the same id are one occurrence (a storm across classes), a blank cell its own; whole numbers below 2^53; not with hours",
+            },
         ],
         run: cat::ylt_stats,
     },
@@ -4128,6 +4132,10 @@ pub static FUNCTIONS: &[Function] = &[
             Arg {
                 name: "negative",
                 help: "TRUE if the table stores losses as negative numbers",
+            },
+            Arg {
+                name: "occurrence_ids",
+                help: "Each loss's occurrence id, a column beside years: losses of one year with the same id are one occurrence (a storm across classes), a blank cell its own; whole numbers below 2^53; not with hours",
             },
         ],
         run: cat::ylt_oep,
@@ -4437,6 +4445,10 @@ pub static FUNCTIONS: &[Function] = &[
                 name: "quantile",
                 help: "\"inverted_cdf\" (default, R type 1), \"linear\" (R type 7) or \"kth_largest\"",
             },
+            Arg {
+                name: "occurrence_ids",
+                help: "Each loss's occurrence id, a column beside years: losses of one year with the same id are one occurrence (a storm across classes), a blank cell its own; whole numbers below 2^53; not with hours",
+            },
         ],
         run: tower_panel::tower_apply,
     },
@@ -4483,6 +4495,38 @@ pub static FUNCTIONS: &[Function] = &[
             },
         ],
         run: tower_panel::tower_sim,
+    },
+    Function {
+        symbol: "pro_cap_tower_investor",
+        name: "PRO.CAP.TOWER.INVESTOR",
+        help: "The investor's premium after outwards deposits and paid reinstatements, retained loss and commission credits by year. Supply a terms block for rates and monthly cash flows.",
+        args: &[
+            Arg {
+                name: "tower_result",
+                help: "Full year-by-year table from PRO.CAP.TOWER.APPLY or PRO.CAP.TOWER.SIM",
+            },
+            Arg {
+                name: "layers",
+                help: "The same outwards layer table or Tower JSON used to produce tower_result",
+            },
+            Arg {
+                name: "gross_premium",
+                help: "Gross premium, or PRO.CAP.CASHFLOW terms with premium set to gross and deduct_commission TRUE to collect credits",
+            },
+            Arg {
+                name: "patterns",
+                help: "With terms, cumulative written, earned and paid shares by month",
+            },
+            Arg {
+                name: "requirement",
+                help: "With terms, the collateral requirement as in PRO.CAP.CASHFLOW",
+            },
+            Arg {
+                name: "commutation_requirement",
+                help: "With terms, the requirement at commutation, the same as requirement if omitted",
+            },
+        ],
+        run: tower_panel::tower_investor,
     },
     Function {
         symbol: "pro_cap_panel_apply",

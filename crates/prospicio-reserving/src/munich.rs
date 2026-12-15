@@ -141,9 +141,24 @@ impl MunichChainLadder {
     /// a cell is not positive (the ratios and square roots need both), and
     /// as [`Mack::fit`] on either column.
     pub fn fit(&self, triangle: &Triangle, paid: &str, incurred: &str) -> Result<MunichFit> {
+        self.fit_with_terminal_sigmas(triangle, paid, incurred, None)
+    }
+
+    /// Fit with the last paid and incurred link sigmas supplied in that
+    /// order, as in R's numeric `est.sigmaP` and `est.sigmaI`. Both must
+    /// be finite and non-negative. Use only when the last link has one
+    /// observed ratio and neither column has a tail. Passing `None` uses
+    /// the configured interpolation, as in [`Self::fit`].
+    pub fn fit_with_terminal_sigmas(
+        &self,
+        triangle: &Triangle,
+        paid: &str,
+        incurred: &str,
+        terminal_sigmas: impl Into<Option<[f64; 2]>>,
+    ) -> Result<MunichFit> {
         let p = triangle.segment(paid)?;
         let i = triangle.segment(incurred)?;
-        self.fit_pair(&p, &i, paid, incurred)
+        self.fit_pair(&p, &i, paid, incurred, terminal_sigmas.into())
     }
 
     /// Fits the two columns in every segment of `triangle`, each on its
@@ -154,6 +169,19 @@ impl MunichChainLadder {
         paid: &str,
         incurred: &str,
     ) -> Result<SegmentFits<MunichFit>> {
+        self.fit_segments_with_terminal_sigmas(triangle, paid, incurred, None)
+    }
+
+    /// [`Self::fit_with_terminal_sigmas`] on each segment. The same
+    /// pair applies to every segment, each with a single last link.
+    pub fn fit_segments_with_terminal_sigmas(
+        &self,
+        triangle: &Triangle,
+        paid: &str,
+        incurred: &str,
+        terminal_sigmas: impl Into<Option<[f64; 2]>>,
+    ) -> Result<SegmentFits<MunichFit>> {
+        let sigmas = terminal_sigmas.into();
         let ps = triangle.segments(paid)?;
         let is = triangle.segments(incurred)?;
         collect_labelled(
@@ -161,25 +189,32 @@ impl MunichChainLadder {
             triangle.index(),
             ps.iter()
                 .zip(&is)
-                .map(|(p, i)| self.fit_pair(p, i, paid, incurred)),
+                .map(|(p, i)| self.fit_pair(p, i, paid, incurred, sigmas)),
         )
     }
 
-    fn fit_pair(&self, p: &Segment, i: &Segment, paid: &str, incurred: &str) -> Result<MunichFit> {
+    fn fit_pair(
+        &self,
+        p: &Segment,
+        i: &Segment,
+        paid: &str,
+        incurred: &str,
+        sigmas: Option<[f64; 2]>,
+    ) -> Result<MunichFit> {
         for dev in [&self.paid, &self.incurred] {
             check_development(dev)?;
         }
         aligned(p, i, paid, incurred)?;
-        let mack = |development: &Development, tail: Tail, s: &Segment| {
+        let mack = |development: &Development, tail: Tail, s: &Segment, sigma| {
             Mack {
                 development: development.clone(),
                 tail,
                 ..Default::default()
             }
-            .fit_segment(s, &s.ages)
+            .fit_segment_with_sigma(s, &s.ages, &[], sigma)
         };
-        let paid_fit = mack(&self.paid, self.tail_paid, p)?;
-        let incurred_fit = mack(&self.incurred, self.tail_incurred, i)?;
+        let paid_fit = mack(&self.paid, self.tail_paid, p, sigmas.map(|s| s[0]))?;
+        let incurred_fit = mack(&self.incurred, self.tail_incurred, i, sigmas.map(|s| s[1]))?;
 
         let n_dev = p.n_dev;
         let n_origins = p.n_origins;
@@ -316,7 +351,7 @@ fn check_development(dev: &Development) -> Result<()> {
         return unsupported("a selected pattern");
     }
     if dev.has_exclusions() {
-        return unsupported("n_periods, drop_high or drop_low");
+        return unsupported("n_periods, drop_high, drop_low or exclude");
     }
     Ok(())
 }

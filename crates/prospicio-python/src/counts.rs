@@ -490,6 +490,14 @@ impl PyCount {
         py.detach(|| inner.sample(&mut StreamRng::new(seed, stream), n))
     }
 
+    fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
+        let from_json = slf
+            .py()
+            .import("prospicio.distributions")?
+            .getattr("count_from_json")?;
+        Ok((from_json, (slf.get().inner.to_json().map_err(to_py)?,)))
+    }
+
     fn __repr__(&self) -> String {
         match &self.inner {
             CountDist::ZeroModified(z) => format!("Count(zero_modified, p0={:?})", z.p0()),
@@ -507,4 +515,74 @@ impl PyCount {
             other => format!("Count({other:?})"),
         }
     }
+}
+
+/// A claim count as a JSON document: the family and the parameters its
+/// constructor takes, versioned, numbers bit for bit (#1316).
+/// ``count_from_json`` reads it back to an equal count.
+///
+/// Parameters
+/// ----------
+/// count : Poisson, NegativeBinomial, Binomial or Count
+///     Any claim count, a zero-modified, mixed Poisson, compound Poisson
+///     or empirical ``Count`` included.
+///
+/// Returns
+/// -------
+/// str
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the document would nest more than 127 levels of JSON, which
+///     ``count_from_json`` could not read back: a chain of more than 127
+///     zero-modified and compound Poisson counts, the outermost and the
+///     innermost included, or of more than 126 when the innermost is a
+///     mixed Poisson or empirical count. Such a count does not pickle
+///     either.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import Count, Poisson, count_from_json, count_to_json
+/// >>> n = Count.zero_truncated(Poisson(2.0))
+/// >>> back = count_from_json(count_to_json(n))
+/// >>> back.pmf(3) == n.pmf(3)
+/// True
+#[pyfunction]
+pub(crate) fn count_to_json(count: &Bound<'_, PyAny>) -> PyResult<String> {
+    count_dist(count)?.to_json().map_err(to_py)
+}
+
+/// A claim count from a document written by ``count_to_json``, as the
+/// class a user would have built: a ``Poisson``, ``NegativeBinomial`` or
+/// ``Binomial`` for those families and a ``Count`` for every other.
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// Poisson, NegativeBinomial, Binomial or Count
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the document is malformed, of another format or a newer
+///     version, or its parameters are out of range.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import NegativeBinomial, count_from_json, count_to_json
+/// >>> n = NegativeBinomial(2.0, 3.0)
+/// >>> type(count_from_json(count_to_json(n))).__name__
+/// 'NegativeBinomial'
+#[pyfunction]
+pub(crate) fn count_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
+    Ok(match CountDist::from_json(text).map_err(to_py)? {
+        CountDist::Poisson(inner) => Py::new(py, PyPoisson { inner })?.into_any(),
+        CountDist::NegativeBinomial(inner) => Py::new(py, PyNegativeBinomial { inner })?.into_any(),
+        CountDist::Binomial(inner) => Py::new(py, crate::pareto::PyBinomial { inner })?.into_any(),
+        other => Py::new(py, PyCount { inner: other })?.into_any(),
+    })
 }

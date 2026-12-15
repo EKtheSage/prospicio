@@ -1279,7 +1279,6 @@ pub fn earned_exposure(
         let cells = by_label
             .entry(policy.label.as_str())
             .or_insert_with(|| vec![[0.0; 4]; n]);
-        // What has been booked by the valuation date.
         let transactions: Vec<Booking> = policy
             .transactions(method)
             .into_iter()

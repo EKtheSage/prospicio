@@ -38,6 +38,7 @@ use prospicio_core::{Error, Result};
 use prospicio_prob::{Discrete, Distribution, Grid};
 
 mod builders;
+pub(crate) use builders::occurrence_pairs;
 pub use builders::{
     Book, Expense, ExpenseBasis, Face, Program, ProgramLayer, derive_premium, occurrence_source,
     pnl_program, pnl_program_stated, round_premium, size_premium,

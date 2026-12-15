@@ -30,6 +30,7 @@
 
 use prospicio_aggregate::{DealColumns, Tower};
 use prospicio_core::{Error, Result};
+use prospicio_core::{RunObserver, observe::run_blocks};
 use prospicio_prob::statistics::{IndexRule, Statistics, StatisticsGrid};
 use prospicio_prob::{
     ComponentKey, Distortion, KeyValue, PredictiveDistribution, Provenance, Sampled,
@@ -80,6 +81,7 @@ pub struct DealRun {
     inception: usize,
     patterns: Option<MonthlyPatterns>,
     flows: Option<Flows>,
+    tower_provenance: Option<Provenance>,
 }
 
 fn finite(values: &[f64], name: &'static str) -> Result<()> {
@@ -122,6 +124,7 @@ impl DealRun {
             inception: 0,
             patterns: None,
             flows: None,
+            tower_provenance: None,
         })
     }
 
@@ -172,11 +175,36 @@ impl DealRun {
         if !reinstatement_premium {
             columns.reinstatement_premium.fill(0.0);
         }
-        Self::from_columns(name, columns)
+        Self::from_result(name, columns, result)
     }
 
-    /// A run from the columns [`Tower::deal_columns`] gives, its premium
-    /// the columns' premium plus their reinstatement premium.
+    /// The investor's premium, retained loss and commission credits after
+    /// buying the entire outwards tower. As in [`Self::from_tower`], the deal
+    /// keeps the result's simulation streams through saving and aggregation.
+    pub fn from_outwards(
+        name: &str,
+        tower: &Tower,
+        result: &PredictiveDistribution,
+        gross_premium: f64,
+    ) -> Result<Self> {
+        Self::from_result(name, tower.investor_columns(result, gross_premium)?, result)
+    }
+
+    fn from_result(
+        name: &str,
+        columns: DealColumns,
+        result: &PredictiveDistribution,
+    ) -> Result<Self> {
+        let mut run = Self::from_columns(name, columns)?;
+        run.tower_provenance = Some(result.provenance().clone());
+        Ok(run)
+    }
+
+    /// A run from [`Tower::deal_columns`] or [`Tower::investor_columns`].
+    /// Raw columns carry no stream metadata. Use [`Self::from_tower`] or
+    /// [`Self::from_outwards`] to retain the source of the simulated amounts.
+    /// The premium adds the columns' reinstatement premium, zero when
+    /// the investor's outwards costs have already come off.
     pub fn from_columns(name: &str, columns: DealColumns) -> Result<Self> {
         if columns.reinstatement_premium.len() != columns.premium.len() {
             return Err(Error::Data(format!(
@@ -245,15 +273,23 @@ impl DealRun {
     /// The deal's monthly patterns, for [`DealBook::calendar`]: the written
     /// and earned premium and the paid loss, cumulative at the end of each
     /// month from inception.
-    pub fn patterns(mut self, patterns: MonthlyPatterns) -> Self {
+    ///
+    /// Fails, as [`MonthlyPatterns::new`] does, if the three patterns are
+    /// empty, of different lengths, or hold a value that is not finite:
+    /// the fields are public, so a struct literal skips `new`'s checks,
+    /// and a run holding such patterns would write a document that
+    /// [`DealRun::from_json`] refuses.
+    pub fn patterns(mut self, patterns: MonthlyPatterns) -> Result<Self> {
+        patterns.check()?;
         self.patterns = Some(patterns);
-        self
+        Ok(self)
     }
 
     /// The investor's flows from [`CashflowTerms::run`], one simulation of
     /// `cashflows` for each of the deal's, and the terms' patterns.
     ///
-    /// Fails if `cashflows` has another number of simulations.
+    /// Fails if `cashflows` has another number of simulations, or if the
+    /// terms' patterns fail the check of [`patterns`](Self::patterns).
     pub fn cashflows(self, terms: &CashflowTerms, cashflows: &Cashflows) -> Result<Self> {
         self.flows(
             cashflows.months(),
@@ -261,7 +297,7 @@ impl DealRun {
             cashflows.funded().to_vec(),
             cashflows.opening().to_vec(),
         )
-        .map(|run| run.patterns(terms.patterns.clone()))
+        .and_then(|run| run.patterns(terms.patterns.clone()))
     }
 
     /// The investor's net flows in months `0..months` from inception, one
@@ -319,6 +355,34 @@ impl DealRun {
         &self.loss
     }
 
+    /// The ultimate loss ratio and the total deduction rate in each
+    /// simulation, both over that simulation's premium. These are the two
+    /// rates [`CashflowTerms::run_deal`] uses. On an investor run the
+    /// commissions received give a negative rate.
+    ///
+    /// Fails if a premium is zero or negative or a ratio is not finite.
+    pub fn cashflow_rates(&self) -> Result<(Vec<f64>, Vec<f64>)> {
+        let mut loss = Vec::with_capacity(self.n_sims());
+        let mut deductions = Vec::with_capacity(self.n_sims());
+        for (j, &p) in self.premium.iter().enumerate() {
+            if p <= 0.0 {
+                return Err(Error::Data(format!(
+                    "cash flows need a positive premium, got {p} in simulation {j}"
+                )));
+            }
+            let u = self.loss[j] / p;
+            let c = self.lines.iter().map(|line| line.values[j]).sum::<f64>() / p;
+            if !u.is_finite() || !c.is_finite() {
+                return Err(Error::Data(format!(
+                    "non-finite cash flow rate in simulation {j}"
+                )));
+            }
+            loss.push(u);
+            deductions.push(c);
+        }
+        Ok((loss, deductions))
+    }
+
     /// The inception month.
     pub fn inception_month(&self) -> usize {
         self.inception
@@ -339,7 +403,12 @@ pub enum Tail {
     /// Low values are the risk, as for a margin: the grid reads the item's
     /// negative and the values are turned back, so `"Percentile 99"` is the
     /// value the item falls below with probability 1% and `"TVaR 99"` the
-    /// mean of the lowest 1%.
+    /// mean of the lowest 1%. An excess over the mean
+    /// (`"Percentile 99 - Mean"`, `"TVaR 99 - Mean"`) is turned back with
+    /// them: it is still that cell less `"Mean"`. Under the exact TVaR the
+    /// book's `"TVaR 99 - Mean"` is the shortfall of the low tail below the
+    /// mean as a number at or below 0; a percentile's cell and a deal's
+    /// cell can have either sign.
     Lower,
 }
 
@@ -351,7 +420,14 @@ pub struct DealContribution {
     /// The deal's item at the book's ranks ([`StatisticsGrid::co_statistics`]):
     /// its own mean (not its value at the book's mean), its value in the simulation at each percentile of the
     /// book's total, and its mean over each TVaR's tail of the book. Over
-    /// the deals these add up to the book's total.
+    /// the deals these add up to the book's total. An excess over the mean
+    /// (`"Percentile <q> - Mean"`, `"TVaR <q> - Mean"`) is that reading
+    /// less the deal's own mean, so the excesses add up to the book read at
+    /// the same ranks less its mean. That is the book's own cell where the
+    /// grid's method selects the same simulations as the ranks do: the
+    /// exact TVaR at a level `p` with `(1 - p) n` whole, a percentile
+    /// where the index nearest to `p (n - 1)` is the one the quantile
+    /// method reads. Under a linear method it is not in general.
     pub contribution: Statistics,
     /// The book's statistic less the book's without this deal, for the same
     /// cells. They need not add up to the book's.
@@ -366,7 +442,8 @@ pub struct Distribution {
     /// The book's statistics of the item, every cell of the grid.
     pub total: Statistics,
     /// Each deal's contribution and marginal effect, on the cells `"Mean"`,
-    /// `"Percentile <q>"` and `"TVaR <q>"`.
+    /// `"Percentile <q>"`, `"Percentile <q> - Mean"`, `"TVaR <q>"` and
+    /// `"TVaR <q> - Mean"`.
     pub deals: Vec<DealContribution>,
 }
 
@@ -511,6 +588,25 @@ pub struct DealBook {
 }
 
 impl DealBook {
+    fn table_provenance(&self, table: &str) -> Provenance {
+        let p = Provenance::new("prospicio_pricing::book").param("table", table);
+        if self.deals.iter().all(|d| d.tower_provenance.is_none()) {
+            return p;
+        }
+        // A manual deal in a mixed book has no known stream. Keep that
+        // gap explicit so the book cannot claim that every draw replays.
+        p.sources(
+            self.deals
+                .iter()
+                .map(|d| {
+                    d.tower_provenance
+                        .clone()
+                        .unwrap_or_else(|| Provenance::new("deal_columns").param("deal", &d.name))
+                })
+                .collect(),
+        )
+    }
+
     /// A book of deals on one shared simulation.
     ///
     /// Fails if there are no deals, two share a name, they have different
@@ -699,7 +795,12 @@ impl DealBook {
                 self.total(item)?,
             ));
         }
-        pd(vec!["item", "deal"], columns, self.n_sims(), "amounts")
+        pd(
+            vec!["item", "deal"],
+            columns,
+            self.n_sims(),
+            self.table_provenance("amounts"),
+        )
     }
 
     /// The mean of every item by deal and in total, with its ratio to the
@@ -787,8 +888,17 @@ impl DealBook {
             .zip(co)
             .map(|((d, x), mut c)| {
                 // The deal's own mean, not its value at the book's mean, so
-                // that the means add up too.
-                c.values[0] = x.iter().sum::<f64>() / x.len() as f64;
+                // that the means add up too. An excess over the mean was
+                // read less the value at the book's mean: it moves by the
+                // same amount, to stay its cell less "Mean".
+                let own = x.iter().sum::<f64>() / x.len() as f64;
+                let shift = c.values[0] - own;
+                c.values[0] = own;
+                for (name, v) in c.names.iter().zip(&mut c.values) {
+                    if name.ends_with(" - Mean") {
+                        *v += shift;
+                    }
+                }
                 let without: Vec<f64> = total.iter().zip(x).map(|(t, v)| t - v).collect();
                 let rest = of(&without)?;
                 let marginal = Statistics {
@@ -1000,6 +1110,72 @@ impl DealBook {
     /// Fails if a deal has no flows ([`DealRun::cashflows`] or
     /// [`DealRun::flows`]) or the capital is not positive in a simulation.
     pub fn cashflows(&self, rate: f64, options: &IrrOptions) -> Result<BookCashflows> {
+        self.cashflows_observed(rate, options, None)
+    }
+
+    /// As [`Self::cashflows`], with a common discount factor at each
+    /// time in years from book month zero. The curve is sampled once per
+    /// book month, after placing the deals at their inception dates.
+    pub fn cashflows_with(
+        &self,
+        discount: &dyn Fn(f64) -> f64,
+        options: &IrrOptions,
+    ) -> Result<BookCashflows> {
+        let mut factors = vec![];
+        self.cashflows_priced(options, None, |rows, years, start| {
+            if start == 0 {
+                factors = years.iter().copied().map(discount).collect();
+            }
+            crate::returns::npv_rows_with(rows, &factors)
+        })
+    }
+
+    /// As [`Self::cashflows`], with a monthly deflator path per simulation.
+    /// Paths begin at book month zero. See [`crate::returns::npv_rows_deflated`].
+    pub fn cashflows_deflated(
+        &self,
+        deflators: &PredictiveDistribution,
+        options: &IrrOptions,
+    ) -> Result<BookCashflows> {
+        self.cashflows_deflated_observed(deflators, options, None)
+    }
+
+    /// [`Self::cashflows_deflated`] with the same progress reporting as
+    /// [`Self::cashflows_observed`].
+    pub fn cashflows_deflated_observed(
+        &self,
+        deflators: &PredictiveDistribution,
+        options: &IrrOptions,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<BookCashflows> {
+        let mut columns = vec![];
+        self.cashflows_priced(options, observer, |rows, years, start| {
+            if start == 0 {
+                columns = crate::returns::deflator_columns(deflators, years.len(), self.n_sims())?;
+            }
+            crate::returns::deflated_block(rows, &columns, deflators, start)
+        })
+    }
+
+    /// [`Self::cashflows`] reporting progress in blocks of up to 256 simulations.
+    /// A simulation includes every deal and the portfolio return calculations.
+    pub fn cashflows_observed(
+        &self,
+        rate: f64,
+        options: &IrrOptions,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<BookCashflows> {
+        self.cashflows_priced(options, observer, |rows, years, _| {
+            npv_rows(rows, years, rate)
+        })
+    }
+
+    fn cashflows_priced(
+        &self,
+        options: &IrrOptions,
+        observer: Option<&dyn RunObserver>,
+        mut value: impl FnMut(&[f64], &[f64], usize) -> Result<Vec<f64>>,
+    ) -> Result<BookCashflows> {
         let flows: Vec<&Flows> = self
             .deals
             .iter()
@@ -1014,37 +1190,47 @@ impl DealBook {
             .deals
             .iter()
             .zip(&flows)
-            .map(|(d, f)| d.inception + f.months)
-            .max()
-            .expect("a book has a deal");
-        let mut total = vec![0.0; n * months];
-        let mut mean_by_deal = Vec::with_capacity(self.deals.len());
-        let mut irr_by_deal = Vec::with_capacity(self.deals.len());
-        for (d, f) in self.deals.iter().zip(&flows) {
-            let mut mean = vec![0.0; months];
-            for j in 0..n {
-                let row = &f.flows[j * f.months..(j + 1) * f.months];
-                for (t, &x) in row.iter().enumerate() {
-                    total[j * months + d.inception + t] += x;
-                    mean[d.inception + t] += x / n as f64;
+            .map(|(d, f)| d.inception.checked_add(f.months))
+            .try_fold(0usize, |width, end| Some(width.max(end?)))
+            .ok_or_else(|| Error::Data("book cash-flow horizon overflows".into()))?;
+        let cells = n
+            .checked_mul(months)
+            .filter(|&len| len <= isize::MAX as usize / size_of::<f64>())
+            .ok_or_else(|| Error::Data("book cash-flow matrix is too large".into()))?;
+        let mut total = vec![0.0; cells];
+        let mut mean_by_deal = vec![vec![0.0; months]; flows.len()];
+        let mut irr_by_deal: Vec<_> = flows.iter().map(|_| Vec::with_capacity(n)).collect();
+        let years_for =
+            |width| TimeUnit::Months.years(&(0..width).map(|t| t as f64).collect::<Vec<_>>());
+        let own: Vec<_> = flows.iter().map(|f| years_for(f.months)).collect();
+        let years = years_for(months);
+        let mut irr = Vec::with_capacity(n);
+        let mut npv = Vec::with_capacity(n);
+        let mut moic_values = Vec::with_capacity(n);
+        run_blocks(n, 256, observer, |range| {
+            for (k, (d, f)) in self.deals.iter().zip(&flows).enumerate() {
+                let mean = &mut mean_by_deal[k];
+                for j in range.clone() {
+                    let row = &f.flows[j * f.months..(j + 1) * f.months];
+                    for (t, &x) in row.iter().enumerate() {
+                        total[j * months + d.inception + t] += x;
+                        mean[d.inception + t] += x / n as f64;
+                    }
                 }
+                let rows = &f.flows[range.start * f.months..range.end * f.months];
+                irr_by_deal[k].extend(irr_rows(rows, &own[k], options)?);
             }
-            mean_by_deal.push(mean);
-            let own: Vec<f64> = (0..f.months).map(|t| t as f64).collect();
-            irr_by_deal.push(irr_rows(&f.flows, &TimeUnit::Months.years(&own), options)?);
-        }
-        let offsets: Vec<f64> = (0..months).map(|t| t as f64).collect();
-        let years = TimeUnit::Months.years(&offsets);
-        let irr = irr_rows(&total, &years, options)?;
-        let npv = npv_rows(&total, &years, rate)?;
-        let moic = (0..n)
-            .map(|j| {
+            let rows = &total[range.start * months..range.end * months];
+            irr.extend(irr_rows(rows, &years, options)?);
+            npv.extend(value(rows, &years, range.start)?);
+            for j in range {
                 let net: f64 = total[j * months..(j + 1) * months].iter().sum();
                 let funded: f64 = flows.iter().map(|f| f.funded[j]).sum();
                 let opening: f64 = flows.iter().map(|f| f.opening[j]).sum();
-                moic(net, funded, opening)
-            })
-            .collect::<Result<_>>()?;
+                moic_values.push(moic(net, funded, opening)?);
+            }
+            Ok(())
+        })?;
         Ok(BookCashflows {
             months,
             deals: self.deals.iter().map(|d| d.name.clone()).collect(),
@@ -1052,7 +1238,7 @@ impl DealBook {
             mean_by_deal,
             irr,
             npv,
-            moic,
+            moic: moic_values,
             irr_by_deal,
         })
     }
@@ -1150,7 +1336,12 @@ impl DealBook {
                 }
             }
         }
-        pd(vec!["item", "deal", "year"], columns, n, "calendar")
+        pd(
+            vec!["item", "deal", "year"],
+            columns,
+            n,
+            self.table_provenance("calendar"),
+        )
     }
 }
 
@@ -1160,7 +1351,10 @@ fn flip_statistics(s: Statistics, sign: f64) -> Statistics {
     }
     // The grid read the item's negative: every value turns back but the
     // spreads, the negative's minimum is the item's maximum, and its
-    // mean + k SD the item's mean - k SD.
+    // mean + k SD the item's mean - k SD. An excess over the mean
+    // ("Percentile q - Mean", "TVaR q - Mean") turns back as the two cells
+    // it is the difference of do, and keeps its name: it is the negative of
+    // the excess read on the item's negative.
     let names = s
         .names
         .iter()
@@ -1190,7 +1384,7 @@ fn pd(
     dims: Vec<&str>,
     columns: Vec<(ComponentKey, Vec<f64>)>,
     n: usize,
-    what: &str,
+    provenance: Provenance,
 ) -> Result<PredictiveDistribution> {
     let mut draws = Vec::with_capacity(columns.len() * n);
     for j in 0..n {
@@ -1200,9 +1394,12 @@ fn pd(
         dims.into_iter().map(String::from).collect(),
         columns.into_iter().map(|(k, _)| k).collect(),
         draws,
-        Provenance::new("prospicio_pricing::book").param("table", what),
+        provenance,
     )
 }
+
+#[cfg(test)]
+mod excess_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1620,7 +1817,8 @@ mod tests {
         let with = run("a", 1.0);
         let without = DealRun::new("b", vec![100.0; 6], vec![50.0; 6])
             .unwrap()
-            .patterns(terms().patterns.clone());
+            .patterns(terms().patterns.clone())
+            .unwrap();
         let book = DealBook::new(vec![with, without]).unwrap();
         let cal = book.calendar(2026).unwrap();
         let has = |item: &str| {

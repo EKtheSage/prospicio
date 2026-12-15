@@ -1,0 +1,18 @@
+library(prospicio)
+source(file.path(local({ f <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(f)) dirname(sub("^--file=", "", f[1])) else file.path("R", "prospicio", "tests") }), "helper.R"))
+
+written <- list(slow = c(0, 1), fast = c(1, 0))
+earned <- rbind(fast = c(0.5, 0.5), slow = c(0, 0.5))
+paid <- c(0.1, 0.9)
+p <- premium_patterns_by_class(c(fast = 3, slow = 1), written, earned, paid, incremental = TRUE)
+stopifnot(identical(p, list(written = c(0.75, 1), earned = c(0.375, 0.875), paid = paid)))
+one <- premium_patterns_by_class(c(a = 0.9), list(a = c(0.1, 1)), list(a = c(0, 0.6)), paid)
+stopifnot(identical(one, list(written = c(0.1, 1), earned = c(0, 0.6), paid = paid)))
+expect_error_like(premium_patterns_by_class(c(1, 2), written, earned, paid), "named")
+expect_error_like(premium_patterns_by_class(c(fast = 0, slow = 0), written, earned, paid), "positive")
+expect_error_like(premium_patterns_by_class(c(fast = 3, other = 1), written, earned, paid), "written")
+expect_error_like(premium_patterns_by_class(c(fast = 3, slow = 1), written, earned, paid, NA), "incremental")
+
+losses <- predictive_distribution(rbind(c(3, 1), c(0, 0)), data.frame(class = c("slow", "fast")))
+got <- paid_patterns_by_class(losses, written, c(1, 3), incremental = TRUE)
+stopifnot(all(got == rbind(c(0.25, 1), c(0.75, 1))))

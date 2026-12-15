@@ -3,18 +3,21 @@
 //! (#978), which the bindings' pickling uses.
 //!
 //! A run holds its name, premium, loss, deductions, inception month, and
-//! its monthly patterns and investor flows when it has them; a book holds
-//! its runs in order. Numbers round-trip bit for bit. Reading rebuilds
+//! its monthly patterns and investor flows when it has them. A tower run
+//! also carries an optional versioned `tower_provenance` document. Older
+//! documents leave the source unknown. A book holds its runs in order.
+//! Numbers round-trip bit for bit. Reading rebuilds
 //! through the same validated builders ([`DealRun::new`],
-//! [`MonthlyPatterns::new`],
+//! [`MonthlyPatterns::new`](crate::cashflow::MonthlyPatterns::new),
 //! [`DealRun::deduction`], [`DealRun::flows`], [`DealBook::new`]), so a
 //! document that would not build is refused.
 
 use prospicio_core::{Error, Result};
+use prospicio_prob::Provenance;
 use serde_json::{Map, Value, json};
 
 use super::{DealBook, DealRun};
-use crate::cashflow::MonthlyPatterns;
+use crate::cashflow::{patterns_from, patterns_value};
 
 const RUN_FORMAT: &str = "risk_rs.deal_run";
 const BOOK_FORMAT: &str = "risk_rs.deal_book";
@@ -78,7 +81,7 @@ fn parse(text: &str, format: &str) -> Result<Value> {
 }
 
 fn run_value(run: &DealRun) -> Value {
-    json!({
+    let mut doc = json!({
         "name": run.name,
         "premium": run.premium,
         "loss": run.loss,
@@ -88,18 +91,19 @@ fn run_value(run: &DealRun) -> Value {
             "values": l.values,
         })).collect::<Vec<_>>(),
         "inception": run.inception,
-        "patterns": run.patterns.as_ref().map(|p| json!({
-            "written": p.written,
-            "earned": p.earned,
-            "paid": p.paid,
-        })),
+        "patterns": run.patterns.as_ref().map(patterns_value),
         "flows": run.flows.as_ref().map(|f| json!({
             "months": f.months,
             "flows": f.flows,
             "funded": f.funded,
             "opening": f.opening,
         })),
-    })
+    });
+    if let Some(source) = &run.tower_provenance {
+        doc["tower_provenance"] =
+            serde_json::from_str(&source.to_json()).expect("the tower provenance is valid JSON");
+    }
+    doc
 }
 
 fn run_from(v: &Value) -> Result<DealRun> {
@@ -109,6 +113,9 @@ fn run_from(v: &Value) -> Result<DealRun> {
         floats(o, "premium")?,
         floats(o, "loss")?,
     )?;
+    if let Some(source) = o.get("tower_provenance") {
+        run.tower_provenance = Some(Provenance::from_json(&source.to_string())?);
+    }
     for d in field(o, "deductions")?
         .as_array()
         .ok_or_else(|| bad("deductions"))?
@@ -134,14 +141,7 @@ fn run_from(v: &Value) -> Result<DealRun> {
     }
     match field(o, "patterns")? {
         Value::Null => {}
-        p => {
-            let p = object(p, "patterns")?;
-            run = run.patterns(MonthlyPatterns::new(
-                floats(p, "written")?,
-                floats(p, "earned")?,
-                floats(p, "paid")?,
-            )?);
-        }
+        p => run = run.patterns(patterns_from(p)?)?,
     }
     Ok(run)
 }
@@ -218,6 +218,7 @@ impl DealBook {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cashflow::MonthlyPatterns;
 
     fn full_run() -> DealRun {
         DealRun::new("cat", vec![100.0, 100.1], vec![40.0, 0.1 + 0.2])
@@ -239,6 +240,7 @@ mod tests {
                 earned: vec![0.5, 1.0],
                 paid: vec![0.1, 0.4],
             })
+            .unwrap()
     }
 
     #[test]

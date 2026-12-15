@@ -23,14 +23,99 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "9ccfab0c32237811b0c49567cf60ca8b75a240aee6b88fcb8cac0ae0a1112ae5"
 
 [[file]]
+path = "artifacts/attention_cann_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "1806fbb374a81c3aa81baa7be8873792cb3a8030f3c785efa6d3748d9067041f"
+
+[[file]]
+path = "artifacts/bayes_glm_fit_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "6e147856c0007da6175d233ebdd9dc4997ce3809e67fca5e68cdd16c34028138"
+
+[[file]]
+path = "artifacts/bayes_glm_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "2731ad763d905b3e50154b1e32b74b91b6bc99eef79616e830fc6a5e9274bd53"
+
+[[file]]
+path = "artifacts/bayes_glmm_fit_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "588d6c21c5856037536b4389db3d150a15511c00f30ced02468c483a6d1ec01e"
+
+[[file]]
+path = "artifacts/bayes_glmm_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "fae27038334935ad2abbf68f6e73ff2606a9d7187c31ad8a9c6919bbd0c09957"
+
+[[file]]
 path = "artifacts/cann_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "072a48a948929f67730646f918f5bac83ad17248e4ef7b1718b6fb37c673a296"
 
 [[file]]
+path = "artifacts/cann_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "c21356542bcfe9f633237f7737c217e5faf156d98e883f4c825704140969ce2b"
+
+[[file]]
+path = "artifacts/cashflow_terms_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "429ce2ad9feec2765ab9afc60dd64092ca45c8f92082d76e36b682b40a6ae489"
+
+[[file]]
+path = "artifacts/cat_bond_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ce1cc0e76143115dccc49126f1f588b2b04ed15947e1ed298e29ac4b3cdea022"
+
+[[file]]
+path = "artifacts/copula_v1_gaussian.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "e1417ace3f3bf19f9b2cde0ae88dcb3a0d669933bb3f31454e3d91263527f351"
+
+[[file]]
+path = "artifacts/copula_v1_nested_archimedean.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "818b7428037dbd59e29350070558d02fc773608e1936686da2b033363ffd1466"
+
+[[file]]
+path = "artifacts/copula_v1_r_vine.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "45b450a320ec193db64d9b35bcb6737fbd403f35e24971019127d5e6cf29698b"
+
+[[file]]
+path = "artifacts/copula_v1_student_t.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "a62cc1ea7b3b45d8c346f74cee5e8abbfdb9fa7663a220c078f7d39acf16e82d"
+
+[[file]]
+path = "artifacts/copula_v1_vine.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "041a1038da18fd769cfee6da7b10a467bb55db652df84d6802e57de0f3b8bef6"
+
+[[file]]
+path = "artifacts/count_distribution_v1_mixed_poisson.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "1db786b4b170650163720beff52e2a14b9e73f90d86e12c7e793e2456424636d"
+
+[[file]]
+path = "artifacts/count_distribution_v1_zero_modified_compound.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "74d1ad2376136e24ac16f45a584272f4290d992a6fdcb87e83a10fb70ad83e62"
+
+[[file]]
 path = "artifacts/distribution_v1_gamma.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "2823b5b5f1fa54528400408d5fcc3e09ee1751dbce759ac3c502ccb847bbe736"
+
+[[file]]
+path = "artifacts/distribution_v1_kappa.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "675a2dddf87b2709726d4457e2e273f9c80cd620e380339d681de256d7da3273"
+
+[[file]]
+path = "artifacts/distribution_v1_kumaraswamy.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "c4142d9055ab18e1c0da824f58154e8a410c1ccd29906b7f62ae2b23c7f1ba26"
 
 [[file]]
 path = "artifacts/distribution_v1_mixture.json"
@@ -48,6 +133,26 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "4a7fbd46801589dd7e632f2f56b513a561d8e8956b555f444b3aee1b77aaa1dc"
 
 [[file]]
+path = "artifacts/event_loss_table_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "8011d6e254afaad94730711bba5422f102a213d7c5c8f276c5be29346c8430f4"
+
+[[file]]
+path = "artifacts/event_set_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "6f2b3fbcf0273f4861628bef11cdbd4b28cd262f53ca20ec16e89a9d8a593cb8"
+
+[[file]]
+path = "artifacts/event_set_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ac37ede6d27b95c5dc80ebcc27cf907551ecabf7c4c88ad20f407297f3a11c61"
+
+[[file]]
+path = "artifacts/event_set_v3.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "b04c1c45ec56e71368c8fbc021a3d517d2da3ce49b7260f76d623636a1c32ea2"
+
+[[file]]
 path = "artifacts/gam_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "5082533f6828f0e6eb06da7beaeabf9485b3d9bf8e69921cb5ab1cababafcdb9"
@@ -63,9 +168,39 @@ generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts
 sha256 = "6df7aeaf6dc04af7d5a90b32e5e396affd9ddbf9330954b3328fcf9b68a087e7"
 
 [[file]]
+path = "artifacts/monthly_patterns_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "88d685092bd747d890f951f92cd8b831dce6a83ffd32e810f47331aa2bc771cd"
+
+[[file]]
+path = "artifacts/payment_pattern_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "837db0ec691e9a9a789151a1f75d0f7fcca79f36a153894f8f0a05585d71b07f"
+
+[[file]]
+path = "artifacts/posterior_draws_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "8527d88675fbbde236a5f2656a15a0db85a91f6f45b5c80d02a8a0fe7a766995"
+
+[[file]]
+path = "artifacts/posterior_draws_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "ca6b5799b490b4467e11d0041cecfe5d235fe11dae8e152c8cdeba17796af0c8"
+
+[[file]]
+path = "artifacts/provenance_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "e4edcb8ce8f112f30ce0a2b6a48c1cee97d637e2b19bc710a65eb3d498baeccb"
+
+[[file]]
 path = "artifacts/tabular_net_fit_v1.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "6ee36729e297cda0ff8805fe33e6f7d0c75039cbb5d749195170d8f6087538cd"
+
+[[file]]
+path = "artifacts/tabular_net_fit_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "2b4df624a94f18d883eca4c3069385e5642113c5317adb67d029ed8ce70452d4"
 
 [[file]]
 path = "artifacts/tower_v1.json"
@@ -76,6 +211,21 @@ sha256 = "94fde277c98ba59344c0c30ee373f86e8afb36610f21e474ac48e5930ed4cfaa"
 path = "artifacts/tower_v10.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "8d499ad4f5499e20c6e1106a206eb0c4caa58fb463286a1f7a72a31dc77c5c80"
+
+[[file]]
+path = "artifacts/tower_v14_flat_commission.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "cc3174cd2db60787431dc36b3eb74613f52d5bc41682504947cc1aab66da60da"
+
+[[file]]
+path = "artifacts/tower_v14_pro_rata.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "d6f7cdddeaf0acd13569bca0b35991c772e1a589148d24c44ab1c4ae7f624438"
+
+[[file]]
+path = "artifacts/tower_v15.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "275f5267167d0edf0b18d64007d6d1afecc07b21bffb0e5a750ad341e91fcbd3"
 
 [[file]]
 path = "artifacts/tower_v2.json"
@@ -116,6 +266,21 @@ sha256 = "ef4c4d001894a17f17c9df2179eea19c03c01c2dea7a4d02f768d522c0694540"
 path = "artifacts/tower_v9.json"
 generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
 sha256 = "0e1a8e43f9eed286b0efb7838117dfa6a9dce32b3a94f7e38f8183e515c21914"
+
+[[file]]
+path = "artifacts/unit_event_loss_tables_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "9c229a449380bec1785bb0ba513f61edd07fe2a3f38a3a2c137d126ffabe8131"
+
+[[file]]
+path = "artifacts/year_loss_table_v1.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "1c1b0fb7403baef7e0acdfd0eb5a7e9609d5beeeb65dcbdac35761d56f89dd73"
+
+[[file]]
+path = "artifacts/year_loss_table_v2.json"
+generators = ["validation/tests/artifacts.rs (artifacts::write_missing_artifacts)"]
+sha256 = "21703c184e7b6b1ddf18f4eec37d8b2877fb7f14eb5dc9fc3c76b48cd53370d4"
 
 [[file]]
 path = "bayes_glm_grid.csv"
@@ -411,6 +576,18 @@ generators = ["isotonic_sklearn.py"]
 sha256 = "ee6fc0166239e084c144408bd99dbf32a04327427c2a865bd42d52caf0a54ec5"
 
 [[file]]
+path = "kappa_mpmath.csv"
+generators = ["mpmath_kappa.py"]
+environment = "Generated by validation/scripts/mpmath_kappa.py with mpmath 1.4.1, at 80 to 1580 digits: Hosking's kappa distribution at the ends of the covered range of parameters, each row with the tolerance its rounding allows."
+sha256 = "ba39778b256c8b4331f01b2f2ed48f66b7ac0fefde2498746c22496e09b611c4"
+
+[[file]]
+path = "kappa_reference.csv"
+generators = ["kappa_reference.R"]
+environment = "Generated by validation/scripts/kappa_reference.R with R 4.5.3 (lmom 3.3 and lmomco 2.5.8 printed beside the values as a check). Hosking's four-parameter kappa distribution: nine parameter sets, and shapes of 1e-10 in size."
+sha256 = "9001d3a8e453df045dfea08efefb513fdbba3350d0e1b5bff2be6a17e4f33dc8"
+
+[[file]]
 path = "kolmogorov_scipy.csv"
 generators = ["scipy_kolmogorov.py"]
 sha256 = "45f331d896caac8a92d5fd0712e1005a14a301a3a4b5430f40c0df9f8cf295e0"
@@ -670,7 +847,7 @@ sha256 = "d2e00e6868d3714452c338cfc62abeaf885390c66b5ac73298955268548f276a"
 path = "reserving_averages_r.csv"
 generators = ["reserving_averages_r.R"]
 environment = "Generated by validation/scripts/reserving_averages_r.R with R 4.5.3, ChainLadder 0.2.21. Mack's model under link-ratio exclusions, as MackChainLadder(weights = W). Mack risks are standard errors (not variances) at ultimate. raa average=volume;n_periods=4;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. raa average=simple;n_periods=4;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. raa average=regression;n_periods=4;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. genins average=volume;n_periods=4;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. genins average=simple;n_periods=4;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. genins average=regression;n_periods=3: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. genins average=regression;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. genins average=regression;n_periods=5;drop_high=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead. genins average=regression;n_periods=4;drop_high=1;drop_low=1: R warning: 'loglinear' model to estimate sigma_n doesn't appear appropriate. p-value > 5. est.sigma will be overwritten to 'Mack'. Mack's estimation method will be used instead."
-sha256 = "94b9ed58ec19485df874a5e99f6126900392614fd3c45f5d97be447c1388af1b"
+sha256 = "add3525c3eaf191c0f88b47b05bdeeb6e8b0f96a914a56a3b8a1a70d20bf36c8"
 
 [[file]]
 path = "reserving_bayes_bf_stan.csv"
@@ -823,6 +1000,12 @@ environment = "Generated by validation/scripts/reserving_latest_diagonal_python.
 sha256 = "0ef4187e8ca104af67a81315deeabde31404fa2648b292ff74e23db0c3a0d472"
 
 [[file]]
+path = "reserving_link_exclusions_r.csv"
+generators = ["reserving_link_exclusions_r.R"]
+environment = "Generated by validation/scripts/reserving_link_exclusions_r.R with R 4.5.3, ChainLadder 0.2.21. Mack's model with link ratios left out by name, as MackChainLadder(weights = W). Origins in the method are offsets from the first origin year. Mack risks are standard errors."
+sha256 = "3020b17f37f343a8c5ea76f022da1dd40d66e5e8a2861da0818d965545a37cba"
+
+[[file]]
 path = "reserving_meyers_cay_stan.csv"
 generators = ["reserving_meyers_cay_stan.py"]
 environment = "Generated by validation/scripts/reserving_meyers_cay_stan.py with CmdStan 2.39.0, cmdstanpy 1.3.0, pandas 3.0.6, numpy 2.5.4 and arviz 0.23.4 (elpd_loo). Model validation/scripts/stan/meyers_cay.stan (sha256 e8a3f47c73186b6366586d8b3b9f4482a0c95c4121da176cc87952e38e729fa1), a transcription of Meyers' CAY.R (meyers-appendix.zip, CAS). Data validation/data/clrd_comauto_353.csv, column incurred, calendar years up to 1997 (55 cells). Seed 20261013; 4 chains of 2000 warm-up and 25000 kept draws; metric dense_e; adapt_delta 0.99; max_treedepth 12. dataset is the column. With s the reference posterior sd: means and reserve quantiles abs_tol a multiple of s, sds rel_tol, elpd_loo abs_tol, each at least 4 times the Monte Carlo error of Meyers' defaults (4 x 2,000 draws, 10,000 simulations) over seeds 0 to 199; total sds 75% for their heavy tail; no reserve sd row for the youngest origin (its 5/50/95% rows instead); arg 1988-1996 is the sum of those origins' reserves, a/b the correlation of two origins' reserves. meyers_2019_cay rows: Meyers' printed numbers, at least 4 times the combined error of our defaults and his run."
@@ -845,6 +1028,18 @@ path = "reserving_munich_bootstrap_python.csv"
 generators = ["reserving_munich_bootstrap_python.py"]
 environment = "Generated by validation/scripts/reserving_munich_bootstrap_python.py with numpy 2.3.4. Liu and Verrall's (2010) bootstrap of the Munich chain ladder, a numpy port from the paper."
 sha256 = "7a5655e2a1f95649864bf506abf64f29826c7ccde590025a3edce50acb713bf4"
+
+[[file]]
+path = "reserving_munich_lloyds_bounds.csv"
+generators = ["reserving_munich_lloyds_bounds.py"]
+environment = "Generated by validation/scripts/reserving_munich_lloyds_bounds.py with numpy 2.3.4. Lloyd's conditional means and variance bounds from 40 batches of 10000 Munich refits."
+sha256 = "f95218826e46c81a0eeae3fe7e116e3bbbb964beb61d9692047f9ecaddaf67cc"
+
+[[file]]
+path = "reserving_munich_lloyds_fixed_bounds.csv"
+generators = ["reserving_munich_lloyds_bounds.py"]
+environment = "Generated by validation/scripts/reserving_munich_lloyds_bounds.py with numpy 2.3.4. Lloyd's conditional means and variance bounds from 40 batches of 10000 Munich refits. Both final link sigmas are 0.1 in every refit. Ratio dispersions are re-estimated."
+sha256 = "0af8fd0e60d885d82855e9a824cfd4736d93f1d43f4d2ba1c6b845bf694c48ac"
 
 [[file]]
 path = "reserving_munich_python.csv"
@@ -904,6 +1099,21 @@ sha256 = "16bcec88fc6af0ca6f80069a072f524d6eb58d8a4fe385708088fb2529874ee3"
 path = "ruin_aggregate.csv"
 generators = ["aggregate_ruin.py"]
 sha256 = "541bfef0b044e274c1c4418e0b124aa301eb0ad3dfe75e417fd84852736d5141"
+
+[[file]]
+path = "rust_event_set_v1.arrow"
+generators = ["validation/tests/aggregate_ipc.rs (aggregate_ipc::write_missing_ipc_files)"]
+sha256 = "c0d3c08016b39f592c1afd63ecac30e0fee8aaa6917b3399f1e66de59cfb077e"
+
+[[file]]
+path = "rust_predictive_distribution_v1.arrow"
+generators = ["validation/tests/aggregate_ipc.rs (aggregate_ipc::write_missing_ipc_files)"]
+sha256 = "008409039e24cc99f5b0dc4241a0dc2e40d0e53b6b3788f8c194f9b6ec95dfdb"
+
+[[file]]
+path = "scipy_severity_aggregate.csv"
+generators = ["aggregate_scipy_severity.py"]
+sha256 = "95e83d0e6277ce6ee8ec386e0ba8297700e563ce381980b79ca3891b5bd7b5e9"
 
 [[file]]
 path = "severity_fits_scipy.csv"

@@ -11,12 +11,13 @@
 use extendr_api::prelude::*;
 use extendr_api::{Error, Result};
 use prospicio_reserving::{
-    AnnualReading, Apriori, Average, BenchmarkCurve, BenchmarkCurveFit as BenchmarkCurveInner,
-    Benktander, BornhuetterFerguson, CapeCod, CapeCodFit as CapeCodInner, ChainLadder,
-    ChainLadderFit as ChainLadderInner, ClaimsDevelopmentResult as ClaimsDevelopmentInner,
-    ClarkCapeCod, ClarkFit as ClarkInner, ClarkLdf, CurveShape, Development, DevelopmentColumn,
-    DiagonalAge, ExpectedLoss, ExpectedLossFit as ExpectedLossInner, FileLayout, FitTable, Grain,
-    GrowthCurve, Label, Lag, LatestDiagonals as LatestDiagonalsInner, Long, LongDiagonal, Mack,
+    AgeEstimator, AnnualReading, Apriori, Average, BenchmarkCurve,
+    BenchmarkCurveFit as BenchmarkCurveInner, Benktander, BornhuetterFerguson, CapeCod,
+    CapeCodFit as CapeCodInner, ChainLadder, ChainLadderFit as ChainLadderInner,
+    ClaimsDevelopmentResult as ClaimsDevelopmentInner, ClarkCapeCod, ClarkFit as ClarkInner,
+    ClarkLdf, CurveShape, Development, DevelopmentColumn, DiagonalAge, ExpectedLoss,
+    ExpectedLossFit as ExpectedLossInner, FileLayout, FitTable, Grain, GrowthCurve, Label, Lag,
+    LatestDiagonals as LatestDiagonalsInner, LinkExclusion, Long, LongDiagonal, Mack,
     MackBootstrap, MackBootstrapFits, MackBootstrapSegment, MackFit as MackInner, MackProcess,
     Month, MunichBootstrap, MunichBootstrapFit as MunichBootstrapInner, MunichChainLadder,
     MunichFit as MunichInner, MunichResample, OdpBootstrap, OdpBootstrapFits, OneYearFits,
@@ -59,7 +60,7 @@ use prospicio_reserving::{
 use prospicio_glm::Glm;
 use prospicio_models::{Column, Terms};
 use prospicio_reserving::{
-    Backtest, GlmCandidate, NamedModel, TriangleFrame, TriangleModel, diagonal_backtest,
+    Backtest, GlmCandidate, NamedModel, TriangleFrame, TriangleModel, diagonal_backtest_observed,
 };
 
 use crate::distributions::{PredictiveDistribution, key_from_list};
@@ -116,8 +117,16 @@ pub(crate) use priors::*;
 pub(crate) use tails::*;
 pub(crate) use triangle::*;
 
+#[extendr]
+fn reserving_versions_rust() -> List {
+    let (names, versions): (Vec<_>, Vec<_>) =
+        prospicio_reserving::versions().iter().copied().unzip();
+    list!(names = names, versions = versions)
+}
+
 extendr_module! {
     mod reserving;
+    fn reserving_versions_rust;
     use basis;
     use bayes_bf;
     use bayes_odp;

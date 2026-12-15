@@ -2959,7 +2959,6 @@ impl LogisticCredibility {
                 .collect();
             out.push(("uniform".to_string(), x));
         }
-        // Fixed parameters take their values in every start.
         for (_, x) in out.iter_mut() {
             for (xj, fixed) in x.iter_mut().zip(&obj.fixed_values) {
                 if let Some(v) = fixed {

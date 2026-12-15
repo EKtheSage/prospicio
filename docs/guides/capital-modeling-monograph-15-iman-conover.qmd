@@ -151,8 +151,8 @@ GL          2000.0   0.672       2042.0      0.644     2092.4    0.660
 Property    7000.0   0.465       7017.0      0.454     7117.8    0.467
 ```
 
-The FFT columns are the model. Both samples differ from it by a few percent,
-which is sampling error, not a model difference.
+The FFT columns are the model. Both samples differ from it by a few percent due
+to sampling error.
 
 ## 3. The target and the achieved correlation
 

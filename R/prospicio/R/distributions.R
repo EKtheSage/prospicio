@@ -381,7 +381,7 @@ S7::method(print, negative_binomial_count) <- function(x, ...) {
 #'
 #' Named `grid_distribution` so it does not mask `graphics::grid()`.
 #'
-#' Probabilities `probs` at `0, step, 2 * step, ...`: the discretized
+#' Probabilities `probs` at `origin, origin + step, ...` describe the discretized
 #' representation that Panjer and FFT aggregation work on. Usually made with
 #' [discretize()], which also records how much error the grid introduced in
 #' `g@report`.
@@ -391,12 +391,14 @@ S7::method(print, negative_binomial_count) <- function(x, ...) {
 #'
 #' @param step Grid step; finite and positive.
 #' @param probs Non-negative probabilities summing to 1 within 1e-9.
+#' @param zero_index Number of points below zero. The first amount is
+#'   `-zero_index * step`. By default the grid starts at zero.
 #' @param normalize Divide `probs` by their sum first, for hand-built or
 #'   rounded probabilities; the sum must be positive.
 #' @returns A `grid_distribution` object, which inherits from [distribution]. Its `report`
 #'   property is `NULL` for a grid built from probabilities, or a list with
-#'   `method`, `step`, `points`, `tail_mass`, `source_mean`, `grid_mean` and
-#'   `mean_error`.
+#'   `method`, `step`, `points`, `tail_mass`, `source_mean`, `grid_mean`,
+#'   `mean_error` and `lower_tail_mass`.
 #' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples
@@ -410,10 +412,12 @@ grid_distribution <- S7::new_class(
   properties = list(
     ptr = S7::new_S3_class("Grid"),
     step = S7::new_property(S7::class_double, getter = function(self) self@ptr$step()),
+    zero_index = S7::new_property(S7::class_double, getter = function(self) self@ptr$zero_index()),
+    origin = S7::new_property(S7::class_double, getter = function(self) self@ptr$origin()),
     probs = S7::new_property(S7::class_double, getter = function(self) self@ptr$probs()),
     report = S7::new_property(S7::class_any, getter = function(self) self@ptr$report())
   ),
-  constructor = function(step, probs, normalize = FALSE, ptr = NULL) {
+  constructor = function(step, probs, normalize = FALSE, ptr = NULL, zero_index = 0) {
     if (is.null(ptr)) {
       probs <- as.double(probs)
       if (isTRUE(normalize)) {
@@ -422,7 +426,7 @@ grid_distribution <- S7::new_class(
         }
         probs <- probs / sum(probs)
       }
-      ptr <- rust_result(Grid$new(as.double(step), probs))
+      ptr <- rust_result(Grid$new(as.double(step), probs, as.double(zero_index)))
     }
     S7::new_object(S7::S7_object(), ptr = ptr)
   }
@@ -440,15 +444,19 @@ grid_distribution <- S7::new_class(
 #' @param step Grid step.
 #' @param points Number of grid points.
 #' @param method One of `"local_moment"`, `"rounding"`, `"lower"`.
+#' @param zero_index Number of grid points below zero. On a signed window, values outside
+#'   either end move to the nearest endpoint. The report gives `lower_tail_mass` below
+#'   the window and `tail_mass` above it.
 #' @returns A [grid_distribution] whose `report` property describes the error introduced.
 #' @export
 #' @examples
 #' g <- discretize(lognormal(7, 0.5), step = 100, points = 200)
 #' g@report$tail_mass
 #' mean(g)
-discretize <- function(dist, step, points, method = c("local_moment", "rounding", "lower")) {
+discretize <- function(dist, step, points, method = c("local_moment", "rounding", "lower"),
+                       zero_index = 0) {
   method <- match.arg(method)
-  ptr <- rust_result(Grid$discretize(dist@ptr, as.double(step), as.double(points), method))
+  ptr <- rust_result(Grid$discretize(dist@ptr, as.double(step), as.double(points), method, as.double(zero_index)))
   grid_distribution(ptr = ptr)
 }
 
@@ -460,8 +468,8 @@ discretize <- function(dist, step, points, method = c("local_moment", "rounding"
 #' exact when every value lands on a point.
 #'
 #' @param x A [grid_distribution].
-#' @param f A function of one loss returning a finite, non-negative number;
-#'   called once per point with mass.
+#' @param f A function called once per point with mass. Its result must be finite.
+#'   A signed input grid allows negative results.
 #' @returns A list with `grid` (a [grid_distribution]) and `on_points`
 #'   (whether every value landed on a grid point).
 #' @export
@@ -553,6 +561,36 @@ VaR <- S7::new_generic("VaR", "dist", function(dist, p, ...) S7::S7_dispatch())
 #' @export
 TVaR <- S7::new_generic("TVaR", "dist", function(dist, p, ...) S7::S7_dispatch())
 
+#' Excess of a quantile or of a TVaR over the mean
+#'
+#' `var_excess(dist, p)` is `VaR(dist, p) - mean(dist)`, the capital measure
+#' "the 99.5th percentile less the expected loss", and `tvar_excess(dist, p)`
+#' is `TVaR(dist, p) - mean(dist)`. `var_excess()` is negative where the
+#' quantile is below the mean. For a [predictive_distribution] both describe
+#' the total over all components. [statistics()] reports the same measures
+#' as the cells `"Percentile <q> - Mean"` and `"TVaR <q> - Mean"`.
+#'
+#' @param dist A [sampled] or a [predictive_distribution].
+#' @param p Probabilities in `[0, 1]`.
+#' @param ... For a [sampled], `method`: `"inverted_cdf"`, `"linear"` or
+#'   `"kth_largest"` for `var_excess()`, `"exact"`, `"linear"` or
+#'   `"whole_years"` for `tvar_excess()`, as [VaR()] and [TVaR()]. Otherwise
+#'   unused.
+#' @returns Numeric vector the length of `p`.
+#' @seealso [VaR()], [TVaR()], [statistics()].
+#' @export
+#' @examples
+#' s <- sampled(c(1, 2, 3, 10))
+#' var_excess(s, 0.75) == VaR(s, 0.75) - mean(s)
+#' var_excess(s, c(0.5, 0.75, 1))
+#' tvar_excess(s, 0.5)
+#' var_excess(s, 0.5, method = "linear")
+var_excess <- S7::new_generic("var_excess", "dist", function(dist, p, ...) S7::S7_dispatch())
+
+#' @rdname var_excess
+#' @export
+tvar_excess <- S7::new_generic("tvar_excess", "dist", function(dist, p, ...) S7::S7_dispatch())
+
 #' Window TVaR, the mean between two probability levels
 #'
 #' The mean of a distribution between its levels `p_low` and `p_high`, a band
@@ -613,6 +651,56 @@ layer_third_moment <- function(dist, limit, attachment = 0) {
   rust_result(layer_third_moment_rust(dist@ptr, as.double(limit), as.double(attachment)))
 }
 
+#' Skewness and excess kurtosis of a distribution
+#'
+#' `skewness(dist)` is `E[(X - mean)^3] / sd^3` and `excess_kurtosis(dist)`
+#' is `E[(X - mean)^4] / sd^4 - 3`, for any severity and for a sampled
+#' distribution.
+#'
+#' A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+#' closed form, with a bound on its rounding error. An
+#' [affine_distribution()] has the skewness and the excess kurtosis of the
+#' severity it scales and shifts. A grid, a size-of-loss table and a sampled
+#' distribution sum the powers of the distance to the mean over their
+#' points. Any other severity (truncated, capped by policy limits, a
+#' mixture, a Pareto) goes by the first four moments of the loss above the
+#' lower end of its support, the third and the fourth from the family's
+#' closed form or from a quadrature of the survival function. The
+#' quadrature is split where the survival function jumps or bends (at
+#' policy limits, at the band averages of a size-of-loss table, at the
+#' ends of a mixture's components and of a wrapped severity). A
+#' [custom_distribution()] with such a point, and a grid under a wrapper,
+#' are integrated across it, which the 1e-6 below does not cover.
+#'
+#' @param dist A distribution.
+#' @returns A single number; `NA` where the statistic does not exist (an
+#'   infinite third or fourth moment, a variance that is infinite or zero)
+#'   or cannot be given to 1e-6. The closed forms give `NA` for a Weibull, a
+#'   Burr or a loglogistic whose coefficient of variation is below about
+#'   0.1% (the skewness) or 0.8% (the excess kurtosis), and the quadrature
+#'   for a severity whose loss above the lower end of its support has a
+#'   coefficient of variation below about 4% or 11%.
+#' @seealso [variance()], [layer_third_moment()] and [target_fit()], which
+#'   fits a family to a skewness or an excess kurtosis.
+#' @export
+#' @examples
+#' # A gamma has skewness 2 / sqrt(shape) and excess kurtosis 6 / shape.
+#' skewness(gamma_distribution(4, 25))
+#' excess_kurtosis(gamma_distribution(4, 25))
+#' # Capping the losses at 150 shortens the tail.
+#' skewness(policy_limits_distribution(gamma_distribution(4, 25), 150, 1))
+skewness <- function(dist) {
+  value <- rust_result(skewness_rust(dist@ptr))
+  if (is.nan(value)) NA_real_ else value
+}
+
+#' @rdname skewness
+#' @export
+excess_kurtosis <- function(dist) {
+  value <- rust_result(excess_kurtosis_rust(dist@ptr))
+  if (is.nan(value)) NA_real_ else value
+}
+
 #' Level at which TVaR reaches VaR
 #'
 #' The level `t` with `TVaR(t) = VaR(p)`, the lower VaR, as `aggregate`'s
@@ -643,7 +731,7 @@ S7::method(tvar_threshold, grid_distribution) <- function(x, p, ...) {
   rust_result(tvar_threshold_rust(grid_points(x), x@probs, as.double(p)), S7::S7_generic_call())
 }
 
-grid_points <- function(g) (seq_along(g@probs) - 1) * g@step
+grid_points <- function(g, p = g@probs) (seq_along(p) - 1 - g@zero_index) * g@step
 
 #' Distribution of equally weighted draws
 #'
@@ -685,6 +773,12 @@ S7::method(VaR, sampled) <- function(dist, p, method = "inverted_cdf", ...) {
 }
 S7::method(TVaR, sampled) <- function(dist, p, method = "exact", ...) {
   rust_result(dist@ptr$tvar(as.double(p), as.character(method)), S7::S7_generic_call())
+}
+S7::method(var_excess, sampled) <- function(dist, p, method = "inverted_cdf", ...) {
+  rust_result(dist@ptr$var_excess(as.double(p), as.character(method)), S7::S7_generic_call())
+}
+S7::method(tvar_excess, sampled) <- function(dist, p, method = "exact", ...) {
+  rust_result(dist@ptr$tvar_excess(as.double(p), as.character(method)), S7::S7_generic_call())
 }
 S7::method(window_tvar, sampled) <- function(dist, p_low, p_high, method = "exact", ...) {
   rust_result(dist@ptr$window_tvar(as.double(p_low), as.double(p_high), as.character(method)),
@@ -745,7 +839,8 @@ predictive_distribution <- S7::new_class(
 #' One component of a predictive distribution
 #'
 #' @param key A named list (or vector) with one value per dimension. An origin
-#'   period is named by its label (`"2021"`, `2021`, `"2021Q3"`).
+#'   period is named by its label (`"2021"`, `2021`, `"2021Q3"`). For an integer
+#'   dimension shown as decimal strings, use the strings from `@keys`.
 #' @param ... Unused; for methods.
 #' @returns A [sampled] object, or `NULL` when no component has this key.
 #' @param dist A predictive distribution: a [predictive_distribution] or a fit that holds one.
@@ -778,25 +873,177 @@ draw_matrix <- S7::new_generic("draw_matrix", "dist", function(dist, ...) S7::S7
 
 #' Where a result came from
 #'
+#' The record tells two results apart: the same model, parameters, random
+#' number seed, stream scheme, samplers, versions and input hash. It does
+#' not hold enough to run the model again (parameters are text, the inputs
+#' a hash).
+#'
+#' `parameters`, `samplers` and `versions` are data frames of `(name,
+#' value)` pairs with two character columns, `name` and `value`, one row per
+#' pair in the record's order, so two parameters of the same name are both
+#' kept: read one with `p$parameters$value[p$parameters$name == "copula"]`.
+#' `seed` is the random number seed as a character string (`"42"`), exact
+#' for every 64-bit value, or `NULL` for a result without one.
+#'
 #' `stream_scheme` names how simulations map to random-number streams;
-#' `samplers` is a named list of sampler ids by family (for example
-#' `list(gamma = "marsaglia-tsang/2026-10")`): the sampler table of the
+#' `samplers` lists sampler ids by family (for example `gamma` and
+#' `"marsaglia-tsang/2026-10"`, or a model's draw order such as
+#' `hawkes_event_set` and `"substreams/2026-12"`): the sampler table of the
 #' build that made the draws, so every sampler they may have used. A family
 #' not listed uses its first sampler (inverse transform for a distribution,
-#' the documented method for a copula's frailty). A result replays only
-#' with the same seed, stream scheme and samplers. `samplers` is `NULL`
-#' when not recorded: a result without draws, one computed from draws made
+#' the documented method for a copula's frailty), and a model not listed
+#' its first draw order. A result replays only with the same
+#' seed, stream scheme and samplers. `samplers` is `NULL` when not
+#' recorded: a result without draws, one computed from draws made
 #' elsewhere, or one made by a build from before samplers were recorded
 #' (2026-10-08).
 #'
+#' `versions` holds release numbers; `build` names the build of the library
+#' that made the record when the release number does not: `"git:"` and the
+#' 40 hex digits of the commit it was built from (uncommitted changes are
+#' not marked), or `NULL` for a release build, a build without git, or a
+#' record from before the field. Two records that differ only in `build`
+#' describe the same result, but their lists differ.
+#'
 #' @inheritParams marginal
 #' @returns A list with `model`, `parameters`, `seed`, `stream_scheme`,
-#'   `samplers`, `versions` and `input_hash`.
+#'   `samplers`, `versions`, `input_hash` and `build`. Results from merged
+#'   events or joined distributions also carry `sources`, the input
+#'   records in combination order.
+#' @seealso [provenance_to_json()] to save the record apart from the draws.
 #' @export
 #' @examples
 #' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
-#' provenance(pd)$model
+#' p <- provenance(pd)
+#' p$model
+#' p$versions$name
 provenance <- S7::new_generic("provenance", "dist", function(dist, ...) S7::S7_dispatch())
+
+#' Save and reopen simulated years or a predictive distribution
+#'
+#' `write_ipc()` saves an Arrow IPC file. `read_ipc()` recognises the
+#' object by its schema and restores its original provenance. Neither
+#' function needs the R package `arrow`. `to_json()` and `from_json()`
+#' exchange the same data as a JSON string. Rust and Python can read
+#' either format.
+#'
+#' A predictive distribution keeps its typed keys and joint draws.
+#' An integer key column containing values at or beyond 2^53 in absolute
+#' value appears as decimal strings in `@keys`. Use those strings in
+#' [marginal()] or [select_components()] to address each value exactly.
+#' An event set keeps empty years, individual losses, sums insured, times,
+#' labels, occurrence ids and annual aggregate amounts when present.
+#' Both formats preserve all 64 bits of the random number seed. The
+#' `event_set` property `@seed` is numeric below 2^53 and a decimal
+#' string for larger values, including 2^53.
+#'
+#' @param x An [event_set] or [predictive_distribution].
+#' @param path Path to an Arrow IPC file. Writing replaces an existing file.
+#' @param text A single JSON string as returned by `to_json()`.
+#' @returns `write_ipc()` returns the path invisibly. `to_json()` returns
+#'   one string. The readers return the saved [event_set] or
+#'   [predictive_distribution].
+#' @export
+#' @examples
+#' years <- events_from_years(list(c(5, 2), numeric(), 9), seed = 3)
+#' path <- tempfile(fileext = ".arrow")
+#' write_ipc(years, path)
+#' event_counts(read_ipc(path))
+#' unlink(path)
+#' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
+#' identical(provenance(from_json(to_json(pd))), provenance(pd))
+write_ipc <- function(x, path) {
+  ptr <- saved_run_ptr(x)
+  rust_result(ptr$write_ipc(ipc_path(path)))
+  invisible(path)
+}
+
+#' @rdname write_ipc
+#' @export
+read_ipc <- function(path) {
+  ptr <- rust_result(read_ipc_rust(ipc_path(path)))
+  if (inherits(ptr, "EventSet")) event_set(ptr) else predictive_distribution(ptr = ptr)
+}
+
+#' @rdname write_ipc
+#' @export
+to_json <- function(x) {
+  saved_run_ptr(x)$to_json()
+}
+
+#' @rdname write_ipc
+#' @export
+from_json <- function(text) {
+  if (!is.character(text) || length(text) != 1L || is.na(text)) {
+    stop("text must be one JSON string", call. = FALSE)
+  }
+  ptr <- rust_result(read_json_rust(text))
+  if (inherits(ptr, "EventSet")) event_set(ptr) else predictive_distribution(ptr = ptr)
+}
+
+saved_run_ptr <- function(x) {
+  if (!S7::S7_inherits(x, predictive_distribution) && !S7::S7_inherits(x, event_set)) {
+    stop("x must be an event_set or predictive_distribution", call. = FALSE)
+  }
+  x@ptr
+}
+
+ipc_path <- function(path) {
+  if (!is.character(path) || length(path) != 1L || is.na(path) || !nzchar(path)) {
+    stop("path must be one file name", call. = FALSE)
+  }
+  path.expand(path)
+}
+
+#' Save and load a provenance record as JSON
+#'
+#' `provenance_to_json()` writes the [provenance()] of a predictive
+#' distribution as a JSON document of its own (`risk_rs.provenance`,
+#' version 1), to keep apart from the draws: the record the distribution's
+#' own document nests, with the random number seed as a decimal string.
+#' `provenance_from_json()` reads it back as the list [provenance()]
+#' returns. A missing or `null` optional key reads as [provenance()] gives
+#' it: `NULL` for `seed`, `samplers` and `build`, `NA` for `stream_scheme`
+#' and `input_hash`.
+#'
+#' @param dist A [predictive_distribution].
+#' @param text A document written by `provenance_to_json()`.
+#' @returns `provenance_to_json()`: a single string. `provenance_from_json()`:
+#'   the list [provenance()] returns.
+#' @export
+#' @examples
+#' pd <- predictive_distribution(matrix(1:6, ncol = 2), data.frame(year = c(2023, 2024)))
+#' text <- provenance_to_json(pd)
+#' identical(provenance_from_json(text), provenance(pd))
+provenance_to_json <- function(dist) {
+  if (!S7::S7_inherits(dist, predictive_distribution)) {
+    stop("dist must be a predictive_distribution", call. = FALSE)
+  }
+  dist@ptr$provenance_to_json()
+}
+
+#' @rdname provenance_to_json
+#' @export
+provenance_from_json <- function(text) {
+  provenance_record(rust_result(provenance_from_json_rust(as.character(text))))
+}
+
+# The record from Rust, its pair lists as data frames of `name` and `value`.
+provenance_record <- function(raw) {
+  pairs <- function(x) {
+    if (is.null(x)) {
+      return(NULL)
+    }
+    data.frame(name = as.character(x$name), value = as.character(x$value),
+               stringsAsFactors = FALSE)
+  }
+  result <- list(model = raw$model, parameters = pairs(raw$parameters), seed = raw$seed,
+                 stream_scheme = raw$stream_scheme, samplers = pairs(raw$samplers),
+                 versions = pairs(raw$versions), input_hash = raw$input_hash,
+                 build = raw$build)
+  if (length(raw$sources)) result$sources <- lapply(raw$sources, provenance_record)
+  result
+}
 
 S7::method(marginal, predictive_distribution) <- function(dist, key, ...) {
   ptr <- rust_result(dist@ptr$marginal(as.list(key)), S7::S7_generic_call())
@@ -806,7 +1053,9 @@ S7::method(total, predictive_distribution) <- function(dist, ...) sampled(ptr = 
 S7::method(draw_matrix, predictive_distribution) <- function(dist, ...) {
   matrix(dist@ptr$draw_matrix(), nrow = dist@ptr$n_sims())
 }
-S7::method(provenance, predictive_distribution) <- function(dist, ...) dist@ptr$provenance()
+S7::method(provenance, predictive_distribution) <- function(dist, ...) {
+  provenance_record(dist@ptr$provenance())
+}
 S7::method(aggregate, predictive_distribution) <- function(x, keep = character(), ...) {
   call <- sys.call()
   call[[1]] <- quote(aggregate)
@@ -824,6 +1073,12 @@ S7::method(VaR, predictive_distribution) <- function(dist, p, ...) {
 }
 S7::method(TVaR, predictive_distribution) <- function(dist, p, ...) {
   rust_result(dist@ptr$tvar(as.double(p)), S7::S7_generic_call())
+}
+S7::method(var_excess, predictive_distribution) <- function(dist, p, ...) {
+  rust_result(dist@ptr$var_excess(as.double(p)), S7::S7_generic_call())
+}
+S7::method(tvar_excess, predictive_distribution) <- function(dist, p, ...) {
+  rust_result(dist@ptr$tvar_excess(as.double(p)), S7::S7_generic_call())
 }
 S7::method(print, predictive_distribution) <- function(x, ...) {
   cat(sprintf("<predictive_distribution> dims = %s, %d simulations x %d components\n",

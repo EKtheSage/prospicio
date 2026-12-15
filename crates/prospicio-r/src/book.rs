@@ -24,7 +24,7 @@ fn month(x: f64, name: &str) -> Result<usize> {
 /// documents the arguments.
 #[extendr]
 pub(crate) struct BookDeal {
-    inner: DealRun,
+    pub(crate) inner: DealRun,
 }
 
 #[extendr]
@@ -75,6 +75,29 @@ impl BookDeal {
         })
     }
 
+    fn from_outwards(
+        name: &str,
+        tower: Robj,
+        result: Robj,
+        gross_premium: f64,
+        inception: f64,
+    ) -> Result<Self> {
+        let tower = <&ReinsuranceTower>::try_from(&tower)
+            .map_err(|_| Error::Other("tower must be a reinsurance_tower".into()))?;
+        let pd = <&PredictiveDistribution>::try_from(&result)
+            .map_err(|_| Error::Other("result must be a predictive_distribution".into()))?;
+        let run =
+            DealRun::from_outwards(name, &tower.inner, &pd.inner, gross_premium).map_err(to_r)?;
+        Ok(BookDeal {
+            inner: run.inception(month(inception, "inception")?),
+        })
+    }
+
+    fn cashflow_rates(&self) -> Result<List> {
+        let (loss_ratio, commission) = self.inner.cashflow_rates().map_err(to_r)?;
+        Ok(list!(loss_ratio = loss_ratio, commission = commission))
+    }
+
     fn with_inception(&self, inception: f64) -> Result<Self> {
         Ok(BookDeal {
             inner: self.inner.clone().inception(month(inception, "inception")?),
@@ -84,7 +107,7 @@ impl BookDeal {
     fn with_patterns(&self, written: Vec<f64>, earned: Vec<f64>, paid: Vec<f64>) -> Result<Self> {
         let p = MonthlyPatterns::new(written, earned, paid).map_err(to_r)?;
         Ok(BookDeal {
-            inner: self.inner.clone().patterns(p),
+            inner: self.inner.clone().patterns(p).map_err(to_r)?,
         })
     }
 
@@ -106,7 +129,7 @@ impl BookDeal {
         if !terms.is_null() {
             let terms = <&Cashflow>::try_from(&terms)
                 .map_err(|_| Error::Other("terms must be a cashflow_terms".into()))?;
-            run = run.patterns(terms.inner.patterns.clone());
+            run = run.patterns(terms.inner.patterns.clone()).map_err(to_r)?;
         }
         Ok(BookDeal { inner: run })
     }
@@ -215,6 +238,8 @@ impl Book {
         percentiles: &[f64],
         tvar_levels: &[f64],
         sd_multiples: &[f64],
+        var_excess_levels: &[f64],
+        tvar_excess_levels: &[f64],
         quantile: &str,
         tvar: &str,
         tail: &str,
@@ -222,6 +247,8 @@ impl Book {
         let grid = StatisticsGrid::new(percentiles.to_vec())
             .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
             .and_then(|g| g.sd_multiples(sd_multiples.to_vec()))
+            .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+            .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
             .map_err(to_r)?
             .quantile_method(quantile_method(quantile)?)
             .tvar_method(tvar_method(tvar)?);
@@ -337,7 +364,11 @@ impl Book {
             newton_steps: whole(newton_steps, "newton_steps")? as usize,
             extend,
         };
-        let out = self.inner.cashflows(rate, &options).map_err(to_r)?;
+        let out = crate::progress::with_progress(|obs| {
+            self.inner
+                .cashflows_observed(rate, &options, obs)
+                .map_err(to_r)
+        })?;
         let by_deal = List::from_values(out.irr_by_deal.iter().map(|r| irr_list(r)));
         Ok(list!(
             months = out.months as i32,

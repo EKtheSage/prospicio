@@ -7,11 +7,12 @@
 affine_distribution(severity, scale = 1, shift = 0, ptr = NULL)
 }
 \arguments{
-\item{severity}{Any severity but a \link{sampled} distribution.}
+\item{severity}{Any severity but a \link{sampled} distribution, and one that
+cannot be negative.}
 
 \item{scale}{Positive.}
 
-\item{shift}{Non-negative, so that the result is a loss.}
+\item{shift}{Finite, of either sign.}
 
 \item{ptr}{Internal: an existing object to wrap.}
 }
@@ -26,10 +27,25 @@ severity's. Properties: \code{d@scale}, \code{d@shift}, \code{d@family} (the inn
 severity's).
 }
 \details{
+A negative \code{shift} puts the origin of the severity below zero (a
+lognormal or a gamma with three parameters), so the loss can be negative.
+Its moments, distribution function, quantiles and draws are those of the
+loss as it is, and so are \code{lev()} and \code{stop_loss()} at any argument:
+\code{lev(d, l)} is \code{l} below the support, and \code{lev(d, l) + stop_loss(d, l)}
+is the mean. A layer attaches at zero or above (a negative attachment is
+read as zero), so the layer from zero pays the positive part of the loss.
+What needs a loss from zero up refuses such a severity: \code{\link[=truncated_distribution]{truncated_distribution()}},
+\code{\link[=policy_limits_distribution]{policy_limits_distribution()}}, another \code{affine_distribution()} over it, a
+discretisation onto a grid, an exposure curve, an increased limit factor.
+
 Supports the same operations as \link{pareto}.
 }
 \examples{
 y <- affine_distribution(lognormal(0, 1), scale = 10, shift = 20)
 mean(y)
 cdf(y, 20)
+# A lognormal whose origin is at -100.
+z <- affine_distribution(lognormal(5, 0.5), shift = -100)
+lev(z, -150)
+lev(z, -50) + stop_loss(z, -50) - mean(z)
 }

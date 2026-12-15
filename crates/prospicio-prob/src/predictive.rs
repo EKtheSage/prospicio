@@ -1,5 +1,6 @@
 //! The joint predictive distribution every model returns.
 
+use prospicio_core::RunObserver;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::OnceLock;
@@ -213,6 +214,28 @@ impl PredictiveDistribution {
     where
         F: Fn(&mut StreamRng, &mut [f64]) + Sync,
     {
+        Self::simulate_observed(
+            parallel, dims, components, n_sims, seed, provenance, None, simulate,
+        )
+    }
+
+    /// [`Self::simulate_with`] reporting completed simulations on the calling
+    /// thread before the first draw and after each block of up to 256 rows.
+    /// Each row still uses its absolute simulation index as the stream id.
+    #[allow(clippy::too_many_arguments)]
+    pub fn simulate_observed<F>(
+        parallel: bool,
+        dims: Vec<String>,
+        components: Vec<ComponentKey>,
+        n_sims: usize,
+        seed: u64,
+        provenance: Provenance,
+        observer: Option<&dyn RunObserver>,
+        simulate: F,
+    ) -> Result<Self>
+    where
+        F: Fn(&mut StreamRng, &mut [f64]) + Sync,
+    {
         validate_keys(&dims, &components)?;
         if n_sims == 0 {
             return Err(Error::InvalidParameter {
@@ -221,17 +244,20 @@ impl PredictiveDistribution {
                 reason: "must be positive",
             });
         }
-        let mut draws = vec![0.0; n_sims * components.len()];
-        let run =
-            |(i, row): (usize, &mut [f64])| simulate(&mut StreamRng::new(seed, i as u64), row);
-        if parallel {
-            draws
-                .par_chunks_mut(components.len())
-                .enumerate()
-                .for_each(run);
-        } else {
-            draws.chunks_mut(components.len()).enumerate().for_each(run);
-        }
+        let width = components.len();
+        let mut draws = vec![0.0; n_sims * width];
+        prospicio_core::observe::run_blocks(n_sims, 256, observer, |range| {
+            let rows = &mut draws[range.start * width..range.end * width];
+            let run = |(i, row): (usize, &mut [f64])| {
+                simulate(&mut StreamRng::new(seed, (range.start + i) as u64), row);
+            };
+            if parallel {
+                rows.par_chunks_mut(width).enumerate().for_each(run);
+            } else {
+                rows.chunks_mut(width).enumerate().for_each(run);
+            }
+            Ok(())
+        })?;
         Self::from_draws(
             dims,
             components,
@@ -789,7 +815,15 @@ impl PredictiveDistribution {
                 .unwrap_or(models.len() - 1);
             draws.extend_from_slice(&models[k].draws[i * m..(i + 1) * m]);
         }
-        let mut provenance = Provenance::new("blend").seed(seed, SIM_INDEX_SCHEME);
+        let inputs = models
+            .iter()
+            .zip(weights)
+            .filter(|(_, w)| **w > 0.)
+            .map(|(model, _)| model.provenance.clone())
+            .collect();
+        let mut provenance = Provenance::new("blend")
+            .seed(seed, SIM_INDEX_SCHEME)
+            .sources(inputs);
         provenance.samplers = common_samplers(models);
         for (model, w) in models.iter().zip(weights) {
             provenance = provenance.param(model.provenance.model.clone(), w / total);
@@ -867,7 +901,15 @@ impl PredictiveDistribution {
                 draws.push(models[k].draws[i * c + j]);
             }
         }
-        let mut provenance = Provenance::new("blend_by_component").seed(seed, SIM_INDEX_SCHEME);
+        let inputs = models
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| weights.iter().any(|w| w[*i] > 0.))
+            .map(|(_, model)| model.provenance.clone())
+            .collect();
+        let mut provenance = Provenance::new("blend_by_component")
+            .seed(seed, SIM_INDEX_SCHEME)
+            .sources(inputs);
         provenance.samplers = common_samplers(models);
         for model in models {
             provenance = provenance.param("model", model.provenance.model.clone());
@@ -1357,10 +1399,16 @@ mod tests {
         );
         assert_eq!(
             one.provenance().samplers,
-            Some(vec![(
-                "gamma".to_string(),
-                crate::provenance::GAMMA_SAMPLER.to_string()
-            )])
+            Some(vec![
+                (
+                    "gamma".to_string(),
+                    crate::provenance::GAMMA_SAMPLER.to_string()
+                ),
+                (
+                    "hawkes_event_set".to_string(),
+                    crate::provenance::HAWKES_EVENT_SET_SAMPLER.to_string()
+                ),
+            ])
         );
         assert!(
             one.provenance()

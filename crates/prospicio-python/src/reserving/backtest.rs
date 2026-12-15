@@ -253,8 +253,9 @@ fn backtest_table<'py>(
 /// threshold is **still scored**: a study over many triangles wants every
 /// split and a list of the doubtful ones, not an abort at the first. The
 /// failed thresholds are in ``Backtest.warnings`` and
-/// ``Backtest.diagnostics()``; a model that cannot be fitted at all raises
-/// ``ValueError``.
+/// ``Backtest.diagnostics()``. A failed fit leaves NaN scores on that
+/// diagonal and a message in ``Backtest.warnings``. If all fits fail,
+/// the backtest raises ``ValueError``.
 ///
 /// Meyers' own statistic, the percentile of the outcome in the predictive
 /// distribution of the ultimate, comes from a fit on the whole upper
@@ -304,8 +305,8 @@ fn backtest_table<'py>(
 ///     given without ``premium``; if a ``CompartmentalCandidate`` was built
 ///     on another triangle or paid column than ``triangle`` and ``column``;
 ///     if the triangle has several segments or
-///     lacks the column; if a diagonal cannot be held out; or if a model
-///     cannot be fitted.
+///     lacks the column; if a diagonal cannot be held out; or if every
+///     fit fails.
 /// TypeError
 ///     If a model is not a ``BayesOdp``, a ``Meyers``, a
 ///     ``GlmCandidate`` or a ``CompartmentalCandidate``.
@@ -365,16 +366,27 @@ pub(crate) fn diagonal_backtest(
             )));
         }
     }
-    let (inner, diagonals) = py
-        .detach(|| {
-            let cells = TriangleFrame::new(tri, column, premium.as_deref())?;
-            let refs: Vec<&dyn TriangleModel> =
-                named.iter().map(|m| m as &dyn TriangleModel).collect();
-            let bt = run_backtest(&cells, &refs, n_diagonals, n_sims, seed, interval)?;
-            let diagonals = diagonal_labels(&cells, &bt);
-            Ok((bt, diagonals))
-        })
-        .map_err(err)?;
+    let (inner, diagonals) = py.detach(|| {
+        crate::progress::check(
+            |obs| {
+                let cells = TriangleFrame::new(tri, column, premium.as_deref())?;
+                let refs: Vec<&dyn TriangleModel> =
+                    named.iter().map(|m| m as &dyn TriangleModel).collect();
+                let bt = run_backtest(
+                    &cells,
+                    &refs,
+                    n_diagonals,
+                    n_sims,
+                    seed,
+                    interval,
+                    Some(obs),
+                )?;
+                let diagonals = diagonal_labels(&cells, &bt);
+                Ok((bt, diagonals))
+            },
+            err,
+        )
+    })?;
     Ok(PyBacktest { inner, diagonals })
 }
 
@@ -571,7 +583,7 @@ impl PyBacktest {
         backtest_table(py, out)
     }
 
-    /// Every failed diagnostic threshold as ``(model, diagonal,
+    /// Every failed fit or diagnostic threshold as ``(model, diagonal,
     /// message)``, in model then diagonal order; empty when every fit
     /// passed.
     #[getter]

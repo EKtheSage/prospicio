@@ -27,6 +27,7 @@ use crate::EventSet;
 use crate::monte_carlo::flat_years;
 
 mod grid;
+mod json;
 
 pub use grid::{EltBucketing, EltGridReport};
 
@@ -68,6 +69,10 @@ impl EventLoss {
 pub struct EventLossTable {
     rates: Vec<f64>,
     means: Vec<f64>,
+    /// The independent and correlated standard deviations as given, which
+    /// the table's document holds.
+    sd_independent: Vec<f64>,
+    sd_correlated: Vec<f64>,
     sds: Vec<f64>,
     exposures: Vec<f64>,
     losses: Vec<EventLoss>,
@@ -175,6 +180,8 @@ impl EventLossTable {
         Ok(Self {
             rates: rates.to_vec(),
             means: means.to_vec(),
+            sd_independent: sd_independent.to_vec(),
+            sd_correlated: sd_correlated.to_vec(),
             sds,
             exposures: exposures.to_vec(),
             losses,
@@ -231,6 +238,26 @@ impl EventLossTable {
     /// The expected annual loss, `Σ rate × mean`.
     pub fn expected_annual_loss(&self) -> f64 {
         self.rates.iter().zip(&self.means).map(|(r, m)| r * m).sum()
+    }
+
+    /// The rows' annual rates, as given.
+    pub fn rates(&self) -> &[f64] {
+        &self.rates
+    }
+
+    /// The rows' mean losses, as given.
+    pub fn means(&self) -> &[f64] {
+        &self.means
+    }
+
+    /// The rows' independent standard deviations, as given.
+    pub fn sd_independent(&self) -> &[f64] {
+        &self.sd_independent
+    }
+
+    /// The rows' correlated standard deviations, as given.
+    pub fn sd_correlated(&self) -> &[f64] {
+        &self.sd_correlated
     }
 
     /// Each event's total standard deviation, `σ_independent + σ_correlated`.
@@ -322,7 +349,7 @@ impl EventLossTable {
             }
             Ok(events)
         })?;
-        let set = EventSet::from_flat(years.offsets, years.losses, seed)?;
+        let set = EventSet::from_flat(years.offsets, years.losses, seed)?.drawn_by_this_build();
         Ok((set, years.per_year))
     }
 }
@@ -501,6 +528,85 @@ impl UnitEventLossTables {
         EventLossTable::new(&c[0], &c[1], &c[2], &c[3], &c[4])
     }
 
+    /// Simulates `n_years` years of occurrences from the
+    /// [rolled](Self::rolled) table, drawing exactly what
+    /// `rolled()?.simulate(n_years, seed)` draws, and splits each
+    /// occurrence's loss among its event's units pro rata to their means
+    /// (units with a mean of 0 take nothing): one loss per unit, labelled
+    /// `("unit", <tag>)`, all of one draw sharing an occurrence id, the
+    /// draw's index in its year (#1383). A cat layer on the result reads
+    /// each occurrence whole and splits its recovery back to the units, so
+    /// results by unit add up to the rolled table's. The rows returned are
+    /// the drawn events' indices in [`events`](Self::events), as
+    /// [`EventLossTable::simulate`] returns them.
+    ///
+    /// A unit's part is the rolled event's loss scaled by its mean share,
+    /// not a draw from its own table: that keeps the occurrence's total
+    /// the rolled draw to rounding (the parts are `x * (m / total)`, so
+    /// their sum can differ from `x` in the last bits;
+    /// `docs/design/cat-inputs.md`, #777 decision (d)).
+    ///
+    /// ```
+    /// use prospicio_aggregate::cat::UnitEventLossTables;
+    ///
+    /// let t = UnitEventLossTables::new(
+    ///     &["1", "1"],
+    ///     &["A", "B"],
+    ///     &[2.0, 2.0],
+    ///     &[300.0, 100.0],
+    ///     &[0.0, 0.0],
+    ///     &[0.0, 0.0],
+    ///     &[1000.0, 1000.0],
+    /// )
+    /// .unwrap();
+    /// let (events, _) = t.simulate(100, 3).unwrap();
+    /// let year = (0..100).find(|&y| !events.events(y).is_empty()).unwrap();
+    /// assert_eq!(events.events(year)[..2], [300.0, 100.0]);
+    /// assert_eq!(events.occurrence_losses(year)[0], 400.0);
+    /// ```
+    pub fn simulate(&self, n_years: usize, seed: u64) -> Result<(EventSet, Vec<Vec<usize>>)> {
+        let (rolled, rows) = self.rolled()?.simulate(n_years, seed)?;
+        let n = self.events.len();
+        // Each event's units with a positive mean, and its first unit.
+        let mut parts: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        let mut first = vec![usize::MAX; n];
+        for &(e, u, _, m, ..) in &self.rows {
+            if first[e] == usize::MAX {
+                first[e] = u;
+            }
+            if m > 0.0 {
+                parts[e].push((u, m));
+            }
+        }
+        let total: Vec<f64> = parts.iter().map(|p| p.iter().map(|q| q.1).sum()).collect();
+        let mut years = Vec::with_capacity(n_years);
+        let (mut labels, mut ids) = (Vec::new(), Vec::new());
+        for (i, drawn) in rows.iter().enumerate() {
+            let mut year = Vec::with_capacity(drawn.len());
+            for (j, (&x, &e)) in rolled.events(i).iter().zip(drawn).enumerate() {
+                if total[e] > 0.0 {
+                    for &(u, m) in &parts[e] {
+                        year.push(x * (m / total[e]));
+                        labels.push(self.units[u].clone());
+                        ids.push(Some(j as u64));
+                    }
+                } else {
+                    // No unit expects a loss: the draw stays whole on the
+                    // event's first unit.
+                    year.push(x);
+                    labels.push(self.units[first[e]].clone());
+                    ids.push(Some(j as u64));
+                }
+            }
+            years.push(year);
+        }
+        let events = EventSet::from_years(years, seed)?
+            .drawn_by_this_build()
+            .with_labels(vec![("unit".into(), labels)])?
+            .with_occurrence_ids(ids)?;
+        Ok((events, rows))
+    }
+
     /// The rolled table's columns, one row per event in order of
     /// [`events`](Self::events): rate, mean, independent and correlated
     /// standard deviations, exposure.
@@ -522,6 +628,26 @@ impl UnitEventLossTables {
         }
         let sdi: Vec<f64> = sdi2.iter().map(|v| v.sqrt()).collect();
         [rate, mean, sdi, sdc, exposure]
+    }
+
+    /// The long table, one row per event and unit in the order given: each
+    /// row's event identifier and unit tag, and its rate (its event's, as
+    /// on the event's first row), mean, independent and correlated standard
+    /// deviations and exposure. [`new`](Self::new) of these gives an equal
+    /// value.
+    pub fn long_columns(&self) -> (Vec<String>, Vec<String>, [Vec<f64>; 5]) {
+        let col = |f: fn(&UnitRow) -> f64| self.rows.iter().map(f).collect::<Vec<_>>();
+        (
+            self.rows.iter().map(|r| self.events[r.0].clone()).collect(),
+            self.rows.iter().map(|r| self.units[r.1].clone()).collect(),
+            [
+                col(|r| r.2),
+                col(|r| r.3),
+                col(|r| r.4),
+                col(|r| r.5),
+                col(|r| r.6),
+            ],
+        )
     }
 
     /// One unit's columns, as [`rolled_columns`](Self::rolled_columns), with

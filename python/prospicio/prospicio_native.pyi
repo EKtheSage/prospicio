@@ -10,19 +10,32 @@ class Affine:
     A severity scaled and shifted, ``scale * X + shift``: ``aggregate``'s
     ``10 * lognorm 1 + 20``, keeping the severity's exact layer moments.
     
+    A negative ``shift`` puts the origin of the severity below zero (a
+    lognormal or a gamma with three parameters), so the loss can be
+    negative. Its moments, distribution function, quantiles and draws are
+    those of the loss as it is, and so are ``lev`` and ``stop_loss`` at any
+    argument: ``lev(l)`` is ``l`` below the support, and
+    ``lev(l) + stop_loss(l)`` is the mean. A layer attaches at zero or
+    above (a negative attachment is read as zero), so the layer from zero
+    pays the positive part of the loss. What needs a loss from zero up
+    refuses such a severity: ``Truncated``, ``PolicyLimits``, another
+    ``Affine`` over it, a discretisation onto a grid, an exposure curve, an
+    increased limit factor.
+    
     Parameters
     ----------
     severity : severity
-        Any severity but ``Sampled``.
+        Any severity but ``Sampled``, and one that cannot be negative.
     scale : float, default 1.0
         Positive.
     shift : float, default 0.0
-        Non-negative, so that the result is a loss.
+        Finite, of either sign.
     
     Raises
     ------
     ValueError
-        If ``scale`` is not positive or ``shift`` is negative.
+        If ``scale`` is not positive, ``shift`` is not finite or
+        ``severity`` can be negative.
     
     Examples
     --------
@@ -31,6 +44,12 @@ class Affine:
     >>> y = Affine(x, scale=10.0, shift=20.0)
     >>> round(y.mean() - (10 * x.mean() + 20), 9), y.cdf(20.0)
     (0.0, 0.0)
+    
+    A lognormal whose origin is at -100:
+    
+    >>> z = Affine(Lognormal(5.0, 0.5), shift=-100.0)
+    >>> z.lev(-150.0), abs(z.lev(-50.0) + z.stop_loss(-50.0) - z.mean()) < 1e-9
+    (-150.0, True)
     """
     def __new__(cls, /, severity: Any, scale: float = 1.0, shift: float = 0.0) -> Affine: ...
     def __repr__(self, /) -> str: ...
@@ -41,6 +60,18 @@ class Affine:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -170,6 +201,39 @@ class Affine:
     def shift(self, /) -> float:
         """
         The shift.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -898,6 +962,23 @@ class ArchimedeanCopula:
         """
         Copula parameter.
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+        >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
 
 @final
 class AsIf:
@@ -1223,7 +1304,7 @@ class Backtest:
     @property
     def warnings(self, /) -> list[tuple[str, str, str]]:
         """
-        Every failed diagnostic threshold as ``(model, diagonal,
+        Every failed fit or diagnostic threshold as ``(model, diagonal,
         message)``, in model then diagonal order; empty when every fit
         passed.
         """
@@ -4844,6 +4925,18 @@ class Beta:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -4958,6 +5051,39 @@ class Beta:
     def scale(self, /) -> float:
         """
         Scale, the top of the support.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -5916,6 +6042,18 @@ class Burr:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @property
     def gamma(self, /) -> float:
         """
@@ -6035,6 +6173,39 @@ class Burr:
     def scale(self, /) -> float:
         """
         Scale ``theta``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -7129,6 +7300,25 @@ class CashflowTerms:
         """
         The month count ``T``: the deal commutes at the end of month ``T - 1``.
         """
+    @staticmethod
+    def from_json(text: str) -> CashflowTerms:
+        """
+        Reads a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        CashflowTerms
+        
+        Raises
+        ------
+        ValueError
+            For malformed JSON, another format, a ``format_version`` other
+            than 1, an unknown option, or terms the constructor refuses.
+        """
     @property
     def premium(self, /) -> float:
         """
@@ -7170,6 +7360,14 @@ class CashflowTerms:
         >>> cf.flows[1] == terms.run([0.8]).flows[0]
         True
         """
+    def run_deal(self, /, deal: DealRun) -> Cashflows:
+        """
+        Run a ``DealRun`` with each simulation's own premium in place of
+        the terms' premium, including for collateral. ``deal.cashflow_rates()``
+        supplies the loss ratio and total deduction rate. As in ``run``, set
+        ``deduct_commission=True`` to apply it to collections. This credits
+        commissions received by ``DealRun.from_outwards``.
+        """
     def run_with_requirement(self, /, u: Sequence[float], requirement: Sequence[Sequence[float]], commission: Sequence[float] |None = None) -> Cashflows:
         """
         ``run`` with each simulation's requirement given month by month,
@@ -7186,6 +7384,25 @@ class CashflowTerms:
         Returns
         -------
         Cashflows
+        """
+    def to_json(self, /) -> str:
+        """
+        The terms as a versioned JSON document (format
+        ``risk_rs.cashflow_terms``): every rule, the requirements and the fee
+        included, numbers bit for bit. ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.pricing import CashflowTerms, CollateralRequirement
+        >>> terms = CashflowTerms(100.0, 3, [1.0] * 3, [1 / 3, 2 / 3, 1.0], [1 / 3, 2 / 3, 1.0],
+        ...                       CollateralRequirement({"outstanding": 1.0}), annual_yield=0.04)
+        >>> back = CashflowTerms.from_json(terms.to_json())
+        >>> back.to_json() == terms.to_json(), back.run([1.2]).flows == terms.run([1.2]).flows
+        (True, True)
         """
     def trace(self, /, u: float, commission: float = 0.0, *, paid_pattern: Sequence[float] |None = None) -> dict:
         """
@@ -7297,6 +7514,17 @@ class Cashflows:
     def npv(self, /, rate: float) -> list[float]:
         """
         Each simulation's net present value at an annual rate.
+        """
+    def npv_deflated(self, /, deflators: Any) -> list[float]:
+        """
+        Value each simulation on the matching monthly path. Accepts
+        monthly ESG scenarios, a keyed distribution or a monthly matrix
+        beginning with month zero, as in ``pricing.npv_deflated``.
+        """
+    def npv_with(self, /, discount: Any) -> list[float]:
+        """
+        Value each simulation on a shared curve. ``discount(t)`` returns
+        the discount factor for a time in years, starting at zero.
         """
     @property
     def opening(self, /) -> list[float]:
@@ -7549,6 +7777,26 @@ class CatBond:
         -------
         CatBondLosses
         """
+    @staticmethod
+    def from_json(text: str) -> CatBond:
+        """
+        Reads a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        CatBond
+        
+        Raises
+        ------
+        ValueError
+            For malformed JSON, another format, a ``format_version`` other
+            than 1, an unknown trigger or basis, or a bond the constructor
+            refuses.
+        """
     def index(self, /, values: Sequence[float]) -> float:
         """
         The index of an event with ``values``, one a component.
@@ -7560,6 +7808,35 @@ class CatBond:
         Returns
         -------
         float
+        """
+    @property
+    def principal(self, /) -> float:
+        """
+        The principal.
+        """
+    @property
+    def term_years(self, /) -> int:
+        """
+        The term in years.
+        """
+    def to_json(self, /) -> str:
+        """
+        The bond as a versioned JSON document (format ``risk_rs.cat_bond``):
+        its trigger, tranche, principal and term, numbers bit for bit.
+        ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import CatBond
+        >>> bond = CatBond("parametric", 0.1, 0.9, weights=[1.0, 0.5],
+        ...                payout=[(30.0, 0.0), (60.0, 1.0)], principal=50.0, term_years=2)
+        >>> back = CatBond.from_json(bond.to_json())
+        >>> back.to_json() == bond.to_json(), back.index([45.0, 60.0])
+        (True, 1.0)
         """
 
 @final
@@ -7742,6 +8019,18 @@ class ChainLadder:
         none.
     drop_low : int, default 0
         As ``drop_high``, for the lowest link ratios.
+    exclude : list of tuple, optional
+        Link ratios to leave out by name, before ``n_periods`` and the drops
+        (which rank only the rest): ``("link", origin, age)`` for one
+        origin's link from ``age`` months to the next age, ``("origin",
+        origin)`` for every link of an origin, ``("valuation", date)`` for
+        every link whose starting cell is valued at that month
+        (chainladder-python's ``drop_valuation``). An origin is an integer
+        year or any date in its period; a valuation must be a date.
+        ``Mack`` and the bootstraps take the same list, so the standard
+        errors follow it. An exclusion that names no observed link ratio is
+        an error, and so is an age left with none, unless ``ldf`` fully
+        selects that age. See ``kept_links``.
     tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
         Development past the oldest age: a number is a constant factor from
         the oldest age to ultimate. No tail (a factor of 1) by default.
@@ -7877,7 +8166,7 @@ class ChainLadder:
     >>> round(fit.pattern_tail, 4), round(fit.ultimate[2], 2)
     (1.0526, 240.0)
     """
-    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None) -> ChainLadder: ...
+    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, exclude: Any |None = None) -> ChainLadder: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
@@ -7894,7 +8183,13 @@ class ChainLadder:
         """
         Lowest link ratios left out at each age.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> ChainLadderFit:
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
+        """
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> ChainLadderFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -7904,6 +8199,11 @@ class ChainLadder:
         triangle : Triangle
             Cumulative or incremental, with any number of segments.
         column : str
+        by_age : dict, optional
+            Starting months mapped to estimators, e.g. ``{12: {"average": "simple",
+            "n_periods": 5}}``. Each entry defaults to volume weighting over
+            all periods with ``drop_high`` and ``drop_low`` both zero.
+            Unlisted ages keep the model settings.
         
         Returns
         -------
@@ -7973,6 +8273,36 @@ class ChainLadder:
         >>> d = LatestDiagonal.from_triangle(tri, "paid")
         >>> ChainLadder().fit_diagonal(d, development=own).ultimate
         [150.0, 300.0]
+        """
+    def kept_links(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> list[list[bool]]:
+        """
+        Which link ratios of one measure column the factors average, by
+        origin then link (link ``k`` runs from age ``k`` to the next):
+        ``True`` where the link ratio is observed and kept by ``exclude``,
+        ``n_periods`` and the drops, ``False`` where it is left out or not
+        observed. An exhibit strikes out the observed ones that are
+        ``False`` (``Triangle.link_ratios`` has the same layout). Needs a
+        single-segment triangle. Selected factors are converted to the
+        triangle's origin grain as in ``fit``. A fully selected age may
+        have no surviving links.
+        
+        Parameters
+        ----------
+        triangle : Triangle
+        column : str
+        
+        Returns
+        -------
+        list of list of bool
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import ChainLadder, Triangle
+        >>> tri = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+        >>> ChainLadder().kept_links(tri, "paid")
+        [[True], [False]]
+        
+        ``by_age`` accepts the same estimators as ``fit``.
         """
     @property
     def ldf(self, /) -> dict |None:
@@ -11502,6 +11832,33 @@ class CompletedTriangle:
         Development ages in months, youngest first: the fit's ages and,
         with ``has_tail_age``, one more for the tail.
         """
+    def diagonal_outcome(self, /, closing: CompletedTriangle) -> DiagonalOutcome:
+        """
+        The outcome of the diagonals observed between this completed
+        triangle (the opening fit's) and ``closing``, the completed triangle
+        of a fit of the same measure on the triangle valued later
+        (``docs/design/reserving-v02.md``, decision 41): per origin the
+        expected and actual increments, actual less expected, the opening
+        and closing ultimates and the claims development result.
+        
+        Parameters
+        ----------
+        closing : CompletedTriangle
+            The closing fit's completed triangle. Origins are matched by
+            period and cells by age.
+        
+        Returns
+        -------
+        DiagonalOutcome
+        
+        Raises
+        ------
+        ValueError
+            The two columns differ, an opening origin is missing from the
+            closing triangle or observed there at an earlier age or at none,
+            the closing triangle is not valued after the opening one, or a closing age
+            falls between two ages of the opening triangle.
+        """
     @property
     def has_tail_age(self, /) -> bool:
         """
@@ -11692,6 +12049,11 @@ class CompoundReport:
         """
         Mean of the aggregate grid.
         """
+    @property
+    def lower_tail_mass(self, /) -> float:
+        """
+        Probability below the first output point, moved to that point.
+        """
     def mean_error(self, /) -> float:
         """
         ``grid_mean - expected_mean``.
@@ -11714,6 +12076,13 @@ class CompoundReport:
     def tail_mass(self, /) -> float:
         """
         Aggregate probability above the last point, lumped onto it.
+        """
+    @property
+    def validation(self, /) -> Validation:
+        """
+        Moment errors, flags and verdict on the grids used for this result.
+        An automatic FFT or an explicit ``source`` checks the original law.
+        A grid alone checks compounding against that discrete law.
         """
 
 @final
@@ -11738,6 +12107,7 @@ class Count:
     >>> round(pig.variance(), 9)
     35.0
     """
+    def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     @staticmethod
     def bernoulli(p: float) -> Count:
@@ -12052,7 +12422,9 @@ class Custom:
     A loss severity defined by your own distribution function: the slow
     path for a distribution the library does not have.
     
-    Give the cdf, and the quantile function if you have one (sampling
+    For a frozen continuous SciPy law use ``from_scipy``, which preserves
+    its support and statistics. For your own non-negative loss, give the
+    cdf, and the quantile function if you have one (sampling
     inverts the cdf by bisection otherwise, about a hundred cdf calls per
     draw). The mean, variance, limited expected values and layer moments
     are computed by Gauss–Legendre quadrature of the survival function
@@ -12089,9 +12461,11 @@ class Custom:
     >>> round(d.lev(50), 6) == round(100 * (1 - math.exp(-0.5)), 6)
     True
     """
-    def __getnewargs__(self, /) -> tuple[Any, Any |None, str]: ...
     def __new__(cls, /, cdf: Any, quantile: Any |None = None, name: str = "custom") -> Custom: ...
+    def __reduce__(self, /) -> tuple[Any, tuple]: ...
     def __repr__(self, /) -> str: ...
+    @staticmethod
+    def _from_scipy(frozen: Any, support: tuple[float, float], statistics: Sequence[float]) -> Custom: ...
     def cdf(self, /, x: float) -> float:
         """
         Distribution function ``P(X <= x)``.
@@ -12099,6 +12473,18 @@ class Custom:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -12183,6 +12569,11 @@ class Custom:
         -------
         float
         """
+    @property
+    def lower_bound(self, /) -> float:
+        """
+        The lower end of the support, zero for a user-supplied cdf.
+        """
     def mean(self, /) -> float:
         """
         Mean of the distribution (``inf`` if it does not exist).
@@ -12228,6 +12619,39 @@ class Custom:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -12278,7 +12702,8 @@ class Custom:
     @property
     def upper(self, /) -> float:
         """
-        The ``1 - 1e-12`` quantile, where the moment integrals stop.
+        The upper end of a SciPy law's support, or the ``1 - 1e-12``
+        quantile where the integrals for a user-supplied cdf stop.
         """
     def var(self, /, p: float) -> float:
         """
@@ -12429,7 +12854,7 @@ class DealBook:
         patterns, and the investors' flows when every deal has them; book
         month ``m`` falls in ``start_year + m // 12``.
         """
-    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False) -> BookCashflows:
+    def cashflows(self, /, rate: float = 0.0, *, lower: float |None = None, upper: float |None = None, points: int = 400, bisections: int = 8, newton_steps: int = 3, extend: bool = False, discount: Any |None = None, deflators: Any |None = None) -> BookCashflows:
         """
         The investors' flows on the book's calendar, each deal's moved to
         its inception and summed in each simulation, with the book's IRR,
@@ -12440,8 +12865,12 @@ class DealBook:
         ``root_above`` true in ``irr``, and ``extend=True`` (or a larger
         ``upper``) finds it, so leaving those simulations out does not bias
         the IRR statistics downwards.
+        
+        For a curve, pass ``discount(t)`` with ``t`` in years. For a monthly
+        path per simulation, pass ``deflators`` as in ``pricing.npv_deflated``.
+        Both start at book month zero. Use only one discounting method.
         """
-    def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
+    def distribution(self, /, item: str, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact", tail: str = "upper") -> dict:
         """
         The book's statistics of ``item`` and, for each deal, its
         contribution at the book's ranks and its marginal effect (the book
@@ -12449,7 +12878,17 @@ class DealBook:
         ``"contribution"`` and ``"marginal"`` (each deal's cells by name).
         ``tail="lower"`` reads low values as the risk, as for a margin.
         ``percentiles`` and the keywords set the grid as ``statistics``
-        does.
+        does. With ``var_excess_levels`` or ``tvar_excess_levels``, a deal's
+        ``"Percentile <q> - Mean"`` or ``"TVaR <q> - Mean"`` is its reading
+        at the book's rank less its own mean, so the deals add up to the
+        book read at the same ranks less its mean. That is the book's own
+        cell where the grid's method selects the same simulations (the
+        exact TVaR at a level ``p`` with ``(1 - p) n`` whole, a percentile
+        where the index nearest to ``p (n - 1)`` is the one the quantile
+        method reads), and in general not under ``"linear"``. Under
+        ``tail="lower"`` a cell is still the lower-tail reading less the
+        mean: at or below 0 for the book's exact TVaR, of either sign for a
+        percentile's cell or a deal's.
         
         >>> from prospicio.pricing import DealBook, DealRun
         >>> a = DealRun("a", [10.0] * 4, [1.0, 2.0, 3.0, 9.0])
@@ -12457,6 +12896,12 @@ class DealBook:
         >>> d = DealBook([a, b]).distribution("loss", [], tvar_levels=[50.0])
         >>> d["total"]["TVaR 50"], d["contribution"]["a"]["TVaR 50"]
         (8.5, 6.0)
+        >>> d = DealBook([a, b]).distribution("loss", [], tvar_levels=[],
+        ...                                   tvar_excess_levels=[50.0])
+        >>> d["total"]["Mean"], d["total"]["TVaR 50 - Mean"]
+        (6.25, 2.25)
+        >>> d["contribution"]["a"]["TVaR 50 - Mean"], d["contribution"]["b"]["TVaR 50 - Mean"]
+        (2.25, 0.0)
         """
     @staticmethod
     def from_json(text: str) -> DealBook:
@@ -12552,6 +12997,12 @@ class DealRun:
     def __new__(cls, /, name: str, premium: Sequence[float], loss: Sequence[float], *, deductions: dict |None = None, inception: int = 0) -> DealRun: ...
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
+    def cashflow_rates(self, /) -> tuple[list[float], list[float]]:
+        """
+        Each simulation's loss ratio and total deduction rate as two lists,
+        both over its own premium. ``CashflowTerms.run_deal`` uses both.
+        Raises ``ValueError`` for a non-positive premium or a non-finite rate.
+        """
     @staticmethod
     def from_json(text: str) -> DealRun:
         """
@@ -12560,11 +13011,36 @@ class DealRun:
         run the constructor would refuse.
         """
     @staticmethod
+    def from_outwards(name: str, tower: Tower, result: PredictiveDistribution, gross_premium: float, *, inception: int = 0) -> DealRun:
+        """
+        The investor's run after buying the whole outwards ``tower``. Give
+        its complete one-year ``result`` and the premium before reinsurance.
+        The book retains the simulation streams of the tower result.
+        Each simulation keeps the gross premium less the placed deposits
+        (or swing premiums) and paid reinstatements, and the retained loss.
+        Ceding and profit commissions and no-claims bonuses received are
+        negative deductions. Brokerage and other reinsurer expenses stay out.
+        In the second year below a loss of 30 costs 1 to reinstate half the limit.
+        >>> from prospicio.pricing import DealRun, CashflowTerms, CollateralRequirement
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> qs = Layer.quota_share("QS", 0.5).with_deposit_premium(100).with_ceding_commission(0.2)
+        >>> cat = Layer("cat", 10, 10, premium=2, reinstatement_rates=[1.0])
+        >>> tower = Tower.inuring([[qs], [cat]])
+        >>> run = DealRun.from_outwards("fund", tower, tower.apply_annual([0, 30, 60]), 100)
+        >>> run.premium, run.loss
+        ([48.0, 47.0, 46.0], [0.0, 10.0, 20.0])
+        >>> terms = CashflowTerms(100, 1, [1.0], [1.0], [1.0], CollateralRequirement({"outstanding": 1}),
+        ...                       deduct_commission=True)
+        >>> [round(row[0], 9) for row in terms.run_deal(run).flows]
+        [58.0, 47.0, 36.0]
+        """
+    @staticmethod
     def from_tower(name: str, tower: Tower, result: PredictiveDistribution, layer: str, *, inception: int = 0, reinstatement_premium: bool = True) -> DealRun:
         """
         A layer's or deal's run from a result of ``tower``: its premium,
         ceded loss, commissions, brokerage and deductions, the amounts
-        behind ``Tower.deal_ratios``, under the name ``name``.
+        behind ``Tower.deal_ratios``, under the name ``name``. The deal keeps the
+        simulation streams of the result for book amounts and calendar years.
         
         Each year's premium is the deposit (or swing-rated) premium plus the
         year's reinstatement premium from the tower, pro rata as to amount
@@ -13656,6 +14132,143 @@ class DevelopmentPatterns:
         """
 
 @final
+class DiagonalOutcome:
+    """
+    What a reserving roll-forward reports per origin when new diagonals
+    come in, from the opening fit's completed triangle and the closing
+    (refitted) one: the increment the opening fit expected, the increment
+    that came, actual less expected, the opening and closing ultimates and
+    the claims development result (``docs/design/reserving-v02.md``,
+    decision 41). Made by ``CompletedTriangle.diagonal_outcome(closing)``.
+    
+    Signs: ``actual_less_expected = actual - expected``, positive when more
+    came than expected (adverse); ``cdr = opening_ultimate -
+    closing_ultimate``, negative when the ultimate rose (adverse). The rows
+    are the opening triangle's origins; an origin the closing triangle adds
+    is left out. Past the opening triangle's oldest age the opening
+    ultimate is expected (0 without a tail, the whole tail with one). An
+    origin the closing triangle observes at no later age has no actual:
+    ``actual`` and ``actual_less_expected`` are ``nan`` there and the totals
+    of actual and expected leave it out.
+    
+    Examples
+    --------
+    >>> from prospicio.reserving import ChainLadder, Triangle
+    >>> before = Triangle.from_long([2020, 2020, 2021], [12, 24, 12], {"paid": [100.0, 150.0, 200.0]})
+    >>> after = Triangle.from_long(
+    ...     [2020, 2020, 2021, 2021, 2022], [12, 24, 12, 24, 12],
+    ...     {"paid": [100.0, 150.0, 200.0, 280.0, 300.0]})
+    >>> opening = ChainLadder().fit(before, "paid").completed(before, "paid")
+    >>> closing = ChainLadder().fit(after, "paid").completed(after, "paid")
+    >>> out = opening.diagonal_outcome(closing)
+    >>> out.expected[1], out.actual[1], out.actual_less_expected[1], out.cdr[1]
+    (100.0, 80.0, -20.0, 20.0)
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def actual(self, /) -> list[float]:
+        """
+        The closing latest value less the opening one; ``nan`` with no
+        actual.
+        """
+    @property
+    def actual_less_expected(self, /) -> list[float]:
+        """
+        ``actual - expected``; ``nan`` with no actual.
+        """
+    @property
+    def cdr(self, /) -> list[float]:
+        """
+        The claims development result per origin, ``opening_ultimate -
+        closing_ultimate``.
+        """
+    @property
+    def closing_age(self, /) -> list[int]:
+        """
+        The age in months the increment runs to: the origin's latest age in
+        the closing triangle, or with no actual the age it reaches at the
+        closing valuation.
+        """
+    @property
+    def closing_ultimate(self, /) -> list[float]:
+        """
+        The closing fit's ultimate per origin.
+        """
+    @property
+    def column(self, /) -> str:
+        """
+        The measure column.
+        """
+    @property
+    def expected(self, /) -> list[float]:
+        """
+        The increment the opening fit expected from ``opening_age`` to
+        ``closing_age``.
+        """
+    @property
+    def opening_age(self, /) -> list[int]:
+        """
+        Each origin's latest age in months at the opening valuation, 0 for
+        an origin with no observed cell.
+        """
+    @property
+    def opening_latest(self, /) -> list[float]:
+        """
+        Each origin's latest value at the opening valuation.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        The opening fit's ultimate per origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        The opening triangle's origin periods, oldest first.
+        """
+    def to_frame(self, /) -> Any:
+        """
+        One row per origin: ``origin``, ``opening_age``, ``closing_age``,
+        ``opening_latest``, ``expected``, ``actual``,
+        ``actual_less_expected``, ``opening_ultimate``, ``closing_ultimate``
+        and ``cdr``. Needs pandas.
+        
+        Returns
+        -------
+        pandas.DataFrame
+        """
+    @property
+    def total_actual(self, /) -> float:
+        """
+        The sum of ``actual`` over the origins with an actual.
+        """
+    @property
+    def total_actual_less_expected(self, /) -> float:
+        """
+        ``total_actual - total_expected``.
+        """
+    @property
+    def total_cdr(self, /) -> float:
+        """
+        The sum of the claims development results.
+        """
+    @property
+    def total_closing_ultimate(self, /) -> float:
+        """
+        The sum of the closing ultimates.
+        """
+    @property
+    def total_expected(self, /) -> float:
+        """
+        The sum of ``expected`` over the origins with an actual.
+        """
+    @property
+    def total_opening_ultimate(self, /) -> float:
+        """
+        The sum of the opening ultimates.
+        """
+
+@final
 class DiscountCurve:
     """
     Annual effective spot rates by maturity in years, annually compounded:
@@ -14059,6 +14672,11 @@ class DiscretizationReport:
     def grid_mean(self, /) -> float:
         """
         Mean of the grid.
+        """
+    @property
+    def lower_tail_mass(self, /) -> float:
+        """
+        Probability below the first point, collected there.
         """
     def mean_error(self, /) -> float:
         """
@@ -15739,6 +16357,26 @@ class EventLossTable:
         """
         The expected annual loss, the sum of rate times mean.
         """
+    @staticmethod
+    def from_json(text: str) -> EventLossTable:
+        """
+        An event loss table from a document written by ``to_json``, rebuilt
+        through the constructor.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        EventLossTable
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, is of another version, or
+            holds a table the constructor refuses (with its message).
+        """
     def occurrence_pml(self, /, p: float) -> float:
         """
         The occurrence PML at annual probability ``p``: the loss whose
@@ -15830,6 +16468,24 @@ class EventLossTable:
         Returns
         -------
         tuple of (EventSet, list of list of int)
+        """
+    def to_json(self, /) -> str:
+        """
+        The table as a JSON document, ``risk_rs.event_loss_table`` version
+        1: the five columns the constructor takes, numbers bit for bit.
+        ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import EventLossTable
+        >>> elt = EventLossTable([0.01, 0.05], [800.0, 200.0], [200.0, 0.0], [100.0, 0.0], [2000.0, 500.0])
+        >>> back = EventLossTable.from_json(elt.to_json())
+        >>> back.to_json() == elt.to_json(), back.expected_annual_loss == elt.expected_annual_loss
+        (True, True)
         """
 
 @final
@@ -16052,7 +16708,7 @@ class EventSet:
             If the text is not such a document, or is from a newer version.
         """
     @staticmethod
-    def from_long(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], n_years: int, seed: int = 0, labels: dict |None = None) -> EventSet:
+    def from_long(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], n_years: int, seed: int = 0, labels: dict |None = None, occurrence_ids: Sequence[int |None] |None = None) -> EventSet:
         """
         Years of losses in long form, as a year loss table lists them: one
         row per loss with its year, an index from 0 to ``n_years - 1``.
@@ -16070,6 +16726,9 @@ class EventSet:
         labels : dict of str to list of str, optional
             Each row's labels, a list per label dimension (``{"peril":
             [...], "class": [...]}``), as ``with_labels`` takes them.
+        occurrence_ids : list of int or None, optional
+            Each row's occurrence id, ``None`` for a row that is an
+            occurrence of its own, as ``with_occurrence_ids`` takes them.
         
         Returns
         -------
@@ -16084,6 +16743,8 @@ class EventSet:
         >>> e = EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, labels={"peril": ["wind", "quake", "wind"]})
         >>> e.labels(0)
         {'peril': ['quake']}
+        >>> EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, occurrence_ids=[3, None, 3]).occurrence_losses(2)
+        [12.0]
         """
     @staticmethod
     def from_years(years: Sequence[Incomplete |Sequence[float]], sums_insured: Sequence[Incomplete |Sequence[float]] |None = None, seed: int = 0, times: Sequence[Incomplete |Sequence[float]] |None = None) -> EventSet:
@@ -16118,7 +16779,7 @@ class EventSet:
         ([2, 0, 1], [50.0])
         """
     @staticmethod
-    def from_ylt(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, n_sims: int |None = None, expand: str = "tile", seed: int = 0, unique_by: Sequence[str] |None = None, expected: dict |None = None, source_hash: str |None = None, losses_negative: bool = False) -> EventSet:
+    def from_ylt(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, n_sims: int |None = None, expand: str = "tile", seed: int = 0, unique_by: Sequence[str] |None = None, expected: dict |None = None, source_hash: str |None = None, losses_negative: bool = False, occurrence_ids: Sequence[int |None] |None = None) -> EventSet:
         """
         Years of losses from a year loss table's columns, checked and
         expanded to a run's simulations.
@@ -16169,6 +16830,12 @@ class EventSet:
         losses_negative : bool, default False
             The losses are stored as negative numbers, money going out: each
             must be at most 0 and is read with its sign flipped.
+        occurrence_ids : list of int or None, optional
+            Each row's occurrence id (below 2**53), ``None`` for a row that is
+            an occurrence of its own: rows of one year with the same id are
+            one occurrence, a vendor's event across classes, whose total an
+            occurrence layer reads. Without them each row is its own
+            occurrence.
         
         Returns
         -------
@@ -16237,6 +16904,11 @@ class EventSet:
         Whether the losses carry labels.
         """
     @property
+    def has_occurrence_ids(self, /) -> bool:
+        """
+        Whether the losses carry occurrence ids.
+        """
+    @property
     def has_sums_insured(self, /) -> bool:
         """
         Whether the losses carry sums insured.
@@ -16296,7 +16968,8 @@ class EventSet:
         with times on neither, this set's losses come first. Sums insured are
         kept when both sets carry them. Labels are kept when either carries
         them: this set's dimensions, then the other's new ones, with ``""``
-        for a loss without a value in a dimension.
+        for a loss without a value in a dimension. Read each input's
+        original stream from ``merged.totals().provenance()["sources"]``.
         
         Parameters
         ----------
@@ -16318,6 +16991,41 @@ class EventSet:
     def n_sims(self, /) -> int:
         """
         Number of simulated years.
+        """
+    def occurrence_counts(self, /) -> list[int]:
+        """
+        The number of occurrences in each year: ``counts()`` without ids,
+        fewer where losses share an id.
+        
+        Returns
+        -------
+        list of int
+        """
+    def occurrence_ids(self, /, sim: int) -> list[int |None] |None:
+        """
+        Year ``sim``'s occurrence ids, one per loss (``None`` for a loss
+        that is its own occurrence), or ``None`` without ids.
+        
+        Parameters
+        ----------
+        sim : int
+        
+        Returns
+        -------
+        list of int or None, or None
+        """
+    def occurrence_losses(self, /, sim: int) -> list[float]:
+        """
+        Year ``sim``'s occurrence totals, in the order of each occurrence's
+        first loss; the year's losses without ids.
+        
+        Parameters
+        ----------
+        sim : int
+        
+        Returns
+        -------
+        list of float
         """
     def permute(self, /, index: Sequence[int]) -> EventSet:
         """
@@ -16348,6 +17056,27 @@ class EventSet:
         >>> e = EventSet.from_years([[], [50.0], [5.0, 60.0]])
         >>> [e.permute([2, 0, 1]).events(i) for i in range(3)]
         [[5.0, 60.0], [], [50.0]]
+        """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> EventSet:
+        """
+        Read an EventSet saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        EventSet
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
         """
     @property
     def seed(self, /) -> int:
@@ -16404,10 +17133,11 @@ class EventSet:
         """
     def to_json(self, /) -> str:
         """
-        The years as a JSON document: losses, and their sums insured,
-        times, labels and aggregate parts when present, with the seed and
-        provenance, numbers bit for bit (#978). ``from_json`` reads it back;
-        ``pickle`` uses the same document.
+        Save the simulated years and their provenance as JSON (#978).
+        The document keeps the individual losses, sums insured, times,
+        labels, occurrence ids and aggregate amounts when present.
+        ``from_json`` reads the numbers back bit for bit. ``pickle`` uses
+        the same document.
         
         Returns
         -------
@@ -16529,6 +17259,35 @@ class EventSet:
         >>> e.label_dims, e.label_combinations
         (['peril'], [['flood'], ['wind']])
         """
+    def with_occurrence_ids(self, /, ids: Sequence[int |None]) -> EventSet:
+        """
+        The same events with occurrence ids (#1383): losses of one year with
+        the same id are one occurrence, a storm across two classes say.
+        
+        Each layer of ``Tower.apply`` on the loss basis then reads the
+        occurrence's total and splits its cession back to the losses pro
+        rata to their parts, so ceded and net by label still add up to the
+        totals; a surplus reads each risk. Ids are local to a year. Without
+        a shared id every result is as without ids, bit for bit. Replaces
+        any ids the set had.
+        
+        Parameters
+        ----------
+        ids : list of int or None
+            One per loss, years in order as ``events`` lists them, each below
+            2**53; ``None`` for a loss that is an occurrence of its own.
+        
+        Returns
+        -------
+        EventSet
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import EventSet
+        >>> e = EventSet.from_years([[60.0, 40.0, 20.0]]).with_occurrence_ids([7, 7, None])
+        >>> e.occurrence_losses(0), e.occurrence_counts()
+        ([100.0, 20.0], [2])
+        """
     def with_seasonal_times(self, /, weights: Sequence[float]) -> EventSet:
         """
         The same events at times drawn from a seasonal density.
@@ -16576,6 +17335,30 @@ class EventSet:
         >>> t = e.times(0)
         >>> t == sorted(t) and e.has_times
         True
+        """
+    def without_occurrence_ids(self, /) -> EventSet:
+        """
+        The same events without occurrence ids: each loss an occurrence of
+        its own.
+        
+        Returns
+        -------
+        EventSet
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the simulated years, loss details and run record to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final
@@ -17698,6 +18481,18 @@ class Exponential:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -17812,6 +18607,39 @@ class Exponential:
     def scale(self, /) -> float:
         """
         The scale ``theta``, the mean (the rate is ``1 / theta``).
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -18535,6 +19363,18 @@ class Gamma:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def from_mean_cv(mean: float, cv: float) -> Gamma:
         """
@@ -18695,6 +19535,39 @@ class Gamma:
     def shape(self, /) -> float:
         """
         Shape ``alpha``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -18892,6 +19765,23 @@ class GaussianCopula:
         >>> sorted(int(row[0] * 1024) for row in u) == list(range(1024))
         True
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import GaussianCopula, copula_from_json
+        >>> c = GaussianCopula([[1.0, 0.5], [0.5, 1.0]])
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
 
 @final
 class GeneralizedPareto:
@@ -18933,6 +19823,18 @@ class GeneralizedPareto:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -19087,6 +19989,39 @@ class GeneralizedPareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -19878,19 +20813,19 @@ class Gpd:
 @final
 class Grid:
     """
-    A distribution on the points ``0, step, 2*step, ...``: the discretized
-    representation that FFT and Panjer aggregation work on.
+    A distribution on evenly spaced points with zero on the lattice.
     
     Parameters
     ----------
     step : float
         Grid step; must be positive.
     probs : list of float
-        Probabilities at ``0, step, ...``; non-negative, summing to 1 within
-        1e-9.
+        Non-negative probabilities starting at ``origin`` and summing to 1 within 1e-9.
     normalize : bool, default False
         Divide ``probs`` by their sum first, for hand-built or rounded
-        probabilities; the sum must be positive.
+        probabilities. The sum must be positive.
+    zero_index : int, default 0
+        Number of points below zero. The first amount is ``-zero_index * step``.
     
     Raises
     ------
@@ -19904,9 +20839,9 @@ class Grid:
     >>> report.tail_mass < 1e-8
     True
     """
-    def __getnewargs__(self, /) -> tuple[float, list[float]]: ...
+    def __getnewargs_ex__(self, /) -> tuple[tuple[float, list[float]], dict[str, int]]: ...
     def __len__(self, /) -> int: ...
-    def __new__(cls, /, step: float, probs: Sequence[float], *, normalize: bool = False) -> Grid: ...
+    def __new__(cls, /, step: float, probs: Sequence[float], *, normalize: bool = False, zero_index: int = 0) -> Grid: ...
     def __repr__(self, /) -> str: ...
     def cdf(self, /, x: float) -> float:
         """
@@ -19915,6 +20850,16 @@ class Grid:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, from the sums of
+        ``(x - mean)**k * p`` over the grid points; ``nan`` when all the mass
+        is on one point.
         
         Returns
         -------
@@ -19946,7 +20891,7 @@ class Grid:
         float
         """
     @staticmethod
-    def local_moment(severity: Any, step: float, points: int) -> tuple[Grid, DiscretizationReport]:
+    def local_moment(severity: Any, step: float, points: int, *, zero_index: int = 0) -> tuple[Grid, DiscretizationReport]:
         """
         Discretizes a severity by local moment matching on the mean.
         
@@ -19955,6 +20900,8 @@ class Grid:
         severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
         step : float
         points : int
+        zero_index : int, optional
+            Number of points below zero. The default starts at zero.
         
         Returns
         -------
@@ -19966,7 +20913,7 @@ class Grid:
             If ``step`` is not positive or ``points`` is 0.
         """
     @staticmethod
-    def lower(severity: Any, step: float, points: int) -> tuple[Grid, DiscretizationReport]:
+    def lower(severity: Any, step: float, points: int, *, zero_index: int = 0) -> tuple[Grid, DiscretizationReport]:
         """
         Discretizes a severity by moving each cell's mass to its left end: a
         stochastic lower bound.
@@ -19976,6 +20923,8 @@ class Grid:
         severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
         step : float
         points : int
+        zero_index : int, optional
+            Number of points below zero. The default starts at zero.
         
         Returns
         -------
@@ -19999,7 +20948,7 @@ class Grid:
         Parameters
         ----------
         f : callable
-            Maps a loss to a finite, non-negative value.
+            A finite value. A signed grid also allows negative results.
         
         Returns
         -------
@@ -20009,7 +20958,7 @@ class Grid:
         Raises
         ------
         ValueError
-            If ``f`` returns a negative or non-finite value.
+            For a non-finite value, or a negative one on a grid starting at zero.
         
         Examples
         --------
@@ -20028,9 +20977,14 @@ class Grid:
         float
         """
     @property
+    def origin(self, /) -> float:
+        """
+        Amount at the first grid point.
+        """
+    @property
     def probs(self, /) -> list[float]:
         """
-        Probabilities at ``0, step, 2*step, ...``.
+        Probabilities in increasing order, starting at ``origin``.
         """
     def quantile(self, /, p: float) -> float:
         """
@@ -20071,7 +21025,7 @@ class Grid:
         0.0
         """
     @staticmethod
-    def rounding(severity: Any, step: float, points: int) -> tuple[Grid, DiscretizationReport]:
+    def rounding(severity: Any, step: float, points: int, *, zero_index: int = 0) -> tuple[Grid, DiscretizationReport]:
         """
         Discretizes a severity by rounding each loss to the nearest point.
         
@@ -20080,6 +21034,8 @@ class Grid:
         severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
         step : float
         points : int
+        zero_index : int, optional
+            Number of points below zero. The default starts at zero.
         
         Returns
         -------
@@ -20089,6 +21045,15 @@ class Grid:
         ------
         ValueError
             If ``step`` is not positive or ``points`` is 0.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, from the sums of ``(x - mean)**k * p``
+        over the grid points; ``nan`` when all the mass is on one point.
+        
+        Returns
+        -------
+        float
         """
     @property
     def step(self, /) -> float:
@@ -20183,6 +21148,11 @@ class Grid:
         >>> round(g.window_tvar(0.6, 0.9), 12)
         1.333333333333
         """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of points below zero.
+        """
 
 @final
 class GridAudit:
@@ -20200,12 +21170,15 @@ class GridAudit:
     @property
     def cells(self, /) -> list[dict]:
         """
-        Every cell built, the center first, as dicts: ``d_step`` and
+        Audit rows as dictionaries, center first. The fields are ``d_step`` and
         ``d_log2`` (the moves from the center, in doublings), ``step``,
         ``log2``, ``score``, the six terms (``severity_mean`` to
         ``aggregate_skew``, ``None`` when skipped), ``tail_mass`` (the mass
         beyond the grid), ``aliasing_error``, ``defective`` (mass lost, so
         never chosen while a sound cell exists), ``selected`` and ``note``.
+        Two fields follow those original columns. ``validation`` is the
+        verdict or ``None`` on a failed build, and ``zero_index`` counts
+        the grid points below zero.
         """
     @property
     def grew(self, /) -> bool:
@@ -20237,6 +21210,11 @@ class GridAudit:
         """
         The chosen step.
         """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of points below zero in the selected window.
+        """
 
 @final
 class GridSize:
@@ -20265,6 +21243,11 @@ class GridSize:
         The moment extent, or ``None`` with an infinite variance.
         """
     @property
+    def origin(self, /) -> float:
+        """
+        First lattice point.
+        """
+    @property
     def points(self, /) -> int:
         """
         Number of points, a power of two.
@@ -20279,6 +21262,11 @@ class GridSize:
         """
         ``min(1, E[N] S_X(top))``: roughly the probability beyond the grid
         from one claim alone. Raise ``log2`` when it is not small.
+        """
+    @property
+    def zero_index(self, /) -> int:
+        """
+        Number of steps below zero.
         """
 
 @final
@@ -22638,6 +23626,18 @@ class InverseGamma:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def from_mean_cv(mean: float, cv: float) -> InverseGamma:
         """
@@ -22773,6 +23773,39 @@ class InverseGamma:
         """
         Shape ``alpha``.
         """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
     def std(self, /) -> float:
         """
         Standard deviation of the distribution.
@@ -22873,6 +23906,18 @@ class InverseGaussian:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -23007,6 +24052,39 @@ class InverseGaussian:
     def shape(self, /) -> float:
         """
         Shape ``lam``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -23167,6 +24245,21 @@ class JointGrid:
     """
     def __new__(cls, /, steps: tuple[float, float], probs: Sequence[Sequence[float]]) -> JointGrid: ...
     def __repr__(self, /) -> str: ...
+    def conditional_mean_above(self, /, axis: int, threshold: float) -> float:
+        """
+        Mean of the other coordinate given that ``axis`` (0 or 1)
+        strictly exceeds ``threshold``. Raises ValueError for an empty event
+        or a probability no larger than machine epsilon times the longer axis.
+        
+        Parameters
+        ----------
+        axis : int
+        threshold : float
+        
+        Returns
+        -------
+        float
+        """
     def correlation(self, /) -> float:
         """
         Pearson's correlation of ``A`` and ``B``; NaN if either is constant.
@@ -23292,6 +24385,678 @@ class JointGrid:
     def variance(self, /, axis: int) -> float:
         """
         The variance of line A (``axis=0``) or B (``axis=1``).
+        """
+
+@final
+class JointLosses:
+    """
+    Three pairs of annual loss amounts from a single compound calculation.
+    Each ``JointGrid`` gives its marginals, correlation and conditional means.
+    """
+    @property
+    def ceded_net(self, /) -> JointGrid:
+        """
+        Ceded and retained loss.
+        """
+    @property
+    def gross_ceded(self, /) -> JointGrid:
+        """
+        Gross and ceded loss.
+        """
+    @property
+    def gross_net(self, /) -> JointGrid:
+        """
+        Gross and retained loss. For example,
+        ``gross_net.conditional_mean_above(0, 100)`` gives mean net loss
+        over years with gross loss strictly above 100.
+        """
+    @property
+    def report(self, /) -> BivariateReport:
+        """
+        FFT diagnostics on gross and recovery before annual terms.
+        """
+
+@final
+class Kappa:
+    """
+    Hosking's four-parameter kappa distribution with location ``xi``, scale
+    ``alpha`` and shapes ``k`` and ``h``: with ``z = (x - xi) / alpha``,
+    ``P(X <= x) = (1 - h * (1 - k * z) ** (1 / k)) ** (1 / h)``, where
+    ``(1 - k * z) ** (1 / k)`` is ``exp(-z)`` at ``k = 0`` and
+    ``(1 - h * w) ** (1 / h)`` is ``exp(-w)`` at ``h = 0``. With ``h = 1`` it
+    is the generalised Pareto distribution (the exponential at ``k = 0``),
+    with ``h = 0`` the generalised extreme value distribution (the Gumbel at
+    ``k = 0``) and with ``h = -1`` the generalised logistic (the logistic at
+    ``k = 0``). ``k`` has the sign opposite to the shape of
+    ``GeneralizedPareto``: a negative ``k`` is a heavy upper tail, with
+    moments of order ``-1 / k`` and above infinite, and a positive ``k`` a
+    support bounded above at ``xi + alpha / k``. Mielke's kappa distribution
+    is the case ``h < 0``, ``k < 0`` with a lower end at zero.
+    
+    The distribution function and the quantile are closed, so it is sampled
+    by inverse transform. Where the lower end of the support is finite
+    (``h > 0``, or ``k < 0``) and neither shape is above 1 it is a severity
+    like the other classes, its limited expected values and layers by
+    quadrature of the survival function; if that end is negative, ``lev``
+    and ``stop_loss`` are of the loss as it is, a layer attaches at zero or
+    above, and what needs a loss from zero up refuses it. With ``h <= 0``
+    and ``k >= 0`` the support has no lower end, and with a shape above 1
+    the quadrature loses its accuracy at an end of the support: the
+    distribution then has its moments, distribution function, quantiles
+    and draws, ``lev``, ``stop_loss``, ``tvar`` and the layer methods
+    return ``nan``, and it is refused wherever a severity is asked for.
+    
+    Parameters
+    ----------
+    xi : float
+        Location, finite.
+    alpha : float
+        Scale, finite and positive.
+    k : float
+        First shape, finite.
+    h : float
+        Second shape, finite.
+    
+    Raises
+    ------
+    ValueError
+        If a parameter is not finite, or ``alpha`` is not positive.
+    
+    Notes
+    -----
+    The tests cover shapes that are zero or between 1e-300 and 50 in size,
+    a scale between 1e-300 and 1e300 and a location up to 1e300 in size.
+    Outside that range every method returns ``nan``.
+    
+    ``lev``, ``stop_loss``, ``tvar`` and the layer methods also return
+    ``nan`` where their quadrature does not give the value to the accuracy
+    the tests show: where a limit, a retention or an attachment less
+    ``xi``, divided by ``alpha``, leaves the floats' range (a limit of 1e10
+    under a scale of 1e-300); for a limit at which the survival function
+    has underflowed under a tail too heavy for the moment
+    (``j * k < -0.9`` for the moment of order ``j``, and a ``k`` nearer
+    zero for a layer that attaches far up the tail); and for a moment
+    without a limit (``stop_loss``, ``tvar``, a layer with an infinite
+    limit) whose order is close to the last that exists
+    (``j * k < -0.952``: ``stop_loss`` and ``tvar`` for ``k`` between -1
+    and -0.952) or whose retention lies so far up the tail that the
+    survival function is below 1e-260 there, where the result is 0 if the
+    value is below the smallest float and ``nan`` otherwise.
+    
+    The mean is ``-inf`` where the lower tail is too heavy (``h < 0`` and
+    ``k >= -1 / h``), and ``skewness`` and ``excess_kurtosis`` are ``nan``
+    where the third or the fourth moment does not exist.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import Kappa
+    >>> d = Kappa(2.0, 3.0, 0.0, 1.0)  # the exponential from 2 with mean 3
+    >>> round(d.cdf(5.0), 12)
+    0.632120558829
+    >>> round(d.mean(), 12)
+    5.0
+    >>> d.lower_bound
+    2.0
+    >>> g = Kappa(0.0, 1.0, 0.0, 0.0)  # the Gumbel distribution
+    >>> round(g.quantile(0.5), 12)
+    0.366512920582
+    >>> g.lower_bound
+    -inf
+    """
+    def __getnewargs__(self, /) -> tuple[float, float, float, float]: ...
+    def __new__(cls, /, xi: float, alpha: float, k: float, h: float) -> Kappa: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def alpha(self, /) -> float:
+        """
+        Scale ``alpha``.
+        """
+    def cdf(self, /, x: float) -> float:
+        """
+        Distribution function ``P(X <= x)``.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def h(self, /) -> float:
+        """
+        Second shape ``h``: 1 for the generalised Pareto, 0 for the
+        generalised extreme value and -1 for the generalised logistic
+        distribution.
+        """
+    @property
+    def k(self, /) -> float:
+        """
+        First shape ``k``: negative for a heavy upper tail, positive for a
+        support bounded above.
+        """
+    def layer(self, /, limit: float, attachment: float) -> float:
+        """
+        Expected loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+            ``inf`` for an unlimited layer.
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_second_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Second moment of the loss to the layer ``limit`` xs
+        ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_third_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Third moment of the loss to the layer ``limit`` xs ``attachment``,
+        ``E[min(max(X - a, 0), l)^3]``, by quadrature of the survival
+        function (relative accuracy about 1e-10); ``limit = inf`` for the
+        unlimited layer, ``attachment = 0`` for the limited third moment.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_variance(self, /, limit: float, attachment: float) -> float:
+        """
+        Variance of the loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def lev(self, /, limit: float) -> float:
+        """
+        Limited expected value ``E[min(X, limit)]``.
+        
+        Parameters
+        ----------
+        limit : float
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def lower_bound(self, /) -> float:
+        """
+        Lower end of the support: ``xi + alpha * (1 - h ** -k) / k`` for
+        ``h > 0`` (``xi + alpha * log(h)`` at ``k = 0``), ``xi + alpha / k``
+        for ``h <= 0`` with ``k < 0``, and ``-inf`` otherwise.
+        """
+    def mean(self, /) -> float:
+        """
+        Mean of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+    def quantile(self, /, p: float) -> float:
+        """
+        Quantile: the smallest ``x`` with ``P(X <= x) >= p``.
+        
+        Parameters
+        ----------
+        p : float
+            Probability in ``[0, 1]``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
+    def sample(self, /, n: int, seed: int, stream: int = 0) -> list[float]:
+        """
+        ``n`` draws from stream ``stream`` of the generator keyed by
+        ``seed``.
+        
+        Parameters
+        ----------
+        n : int
+        seed : int
+        stream : int, default 0
+        
+        Returns
+        -------
+        list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
+    def std(self, /) -> float:
+        """
+        Standard deviation of the distribution.
+        
+        Returns
+        -------
+        float
+        """
+    def stop_loss(self, /, retention: float) -> float:
+        """
+        Expected excess over a retention, ``E[max(X - retention, 0)]``.
+        
+        Parameters
+        ----------
+        retention : float
+        
+        Returns
+        -------
+        float
+        """
+    def survival(self, /, x: float) -> float:
+        """
+        Survival function ``P(X > x)``, accurate far into the tail.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def tvar(self, /, p: float) -> float:
+        """
+        Tail value at risk at ``p`` in ``[0, 1)``, the mean of the worst
+        ``1 - p``: ``VaR(p) + E[(X - VaR(p))+] / (1 - p)``; ``inf`` where the
+        mean is.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def upper_bound(self, /) -> float:
+        """
+        Upper end of the support: ``xi + alpha / k`` for ``k > 0`` and
+        ``inf`` otherwise.
+        """
+    def var(self, /, p: float) -> float:
+        """
+        Value at risk, the lower quantile at ``p``: the same as ``quantile``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    def variance(self, /) -> float:
+        """
+        Variance of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def xi(self, /) -> float:
+        """
+        Location ``xi``.
+        """
+
+@final
+class Kumaraswamy:
+    """
+    Kumaraswamy distribution with shapes ``a`` and ``b`` on ``[0, scale]``:
+    with ``z = (x / scale) ** a``, ``P(X <= x) = 1 - (1 - z) ** b``. A
+    bounded severity beside the ``Beta``, such as a damage ratio times a
+    sum insured, whose distribution function and quantile are closed, so
+    it is sampled by inverse transform. With ``a = 1`` it is the ``Beta``
+    with shapes 1 and ``b``; with ``b = 1``, the power distribution
+    ``P(X <= x) = (x / scale) ** a``, the ``Beta`` with shapes ``a`` and 1.
+    
+    Parameters
+    ----------
+    a : float
+    b : float
+    scale : float, default 1.0
+    
+    Raises
+    ------
+    ValueError
+        If a parameter is not finite and positive.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import Kumaraswamy
+    >>> d = Kumaraswamy(2.0, 3.0, 10.0)
+    >>> round(d.cdf(5.0), 12)
+    0.578125
+    >>> round(d.quantile(0.578125), 12)
+    5.0
+    """
+    def __getnewargs__(self, /) -> tuple[float, float, float]: ...
+    def __new__(cls, /, a: float, b: float, scale: float = 1.0) -> Kumaraswamy: ...
+    def __repr__(self, /) -> str: ...
+    @property
+    def a(self, /) -> float:
+        """
+        First shape ``a``, the power of ``x / scale``.
+        """
+    @property
+    def b(self, /) -> float:
+        """
+        Second shape ``b``, the power of ``1 - (x / scale) ** a``.
+        """
+    def cdf(self, /, x: float) -> float:
+        """
+        Distribution function ``P(X <= x)``.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
+    def layer(self, /, limit: float, attachment: float) -> float:
+        """
+        Expected loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+            ``inf`` for an unlimited layer.
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_second_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Second moment of the loss to the layer ``limit`` xs
+        ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_third_moment(self, /, limit: float, attachment: float) -> float:
+        """
+        Third moment of the loss to the layer ``limit`` xs ``attachment``,
+        ``E[min(max(X - a, 0), l)^3]``, by quadrature of the survival
+        function (relative accuracy about 1e-10); ``limit = inf`` for the
+        unlimited layer, ``attachment = 0`` for the limited third moment.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def layer_variance(self, /, limit: float, attachment: float) -> float:
+        """
+        Variance of the loss to the layer ``limit`` xs ``attachment``.
+        
+        Parameters
+        ----------
+        limit : float
+        attachment : float
+        
+        Returns
+        -------
+        float
+        """
+    def lev(self, /, limit: float) -> float:
+        """
+        Limited expected value ``E[min(X, limit)]``.
+        
+        Parameters
+        ----------
+        limit : float
+        
+        Returns
+        -------
+        float
+        """
+    def mean(self, /) -> float:
+        """
+        Mean of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
+        """
+    def quantile(self, /, p: float) -> float:
+        """
+        Quantile: the smallest ``x`` with ``P(X <= x) >= p``.
+        
+        Parameters
+        ----------
+        p : float
+            Probability in ``[0, 1]``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
+    def sample(self, /, n: int, seed: int, stream: int = 0) -> list[float]:
+        """
+        ``n`` draws from stream ``stream`` of the generator keyed by
+        ``seed``.
+        
+        Parameters
+        ----------
+        n : int
+        seed : int
+        stream : int, default 0
+        
+        Returns
+        -------
+        list of float
+        """
+    @property
+    def scale(self, /) -> float:
+        """
+        Scale, the top of the support.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
+    def std(self, /) -> float:
+        """
+        Standard deviation of the distribution.
+        
+        Returns
+        -------
+        float
+        """
+    def stop_loss(self, /, retention: float) -> float:
+        """
+        Expected excess over a retention, ``E[max(X - retention, 0)]``.
+        
+        Parameters
+        ----------
+        retention : float
+        
+        Returns
+        -------
+        float
+        """
+    def survival(self, /, x: float) -> float:
+        """
+        Survival function ``P(X > x)``, accurate far into the tail.
+        
+        Parameters
+        ----------
+        x : float
+        
+        Returns
+        -------
+        float
+        """
+    def tvar(self, /, p: float) -> float:
+        """
+        Tail value at risk at ``p`` in ``[0, 1)``, the mean of the worst
+        ``1 - p``: ``VaR(p) + E[(X - VaR(p))+] / (1 - p)``; ``inf`` where the
+        mean is.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    def var(self, /, p: float) -> float:
+        """
+        Value at risk, the lower quantile at ``p``: the same as ``quantile``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        """
+    def variance(self, /) -> float:
+        """
+        Variance of the distribution (``inf`` if it does not exist).
+        
+        Returns
+        -------
+        float
         """
 
 @final
@@ -25487,6 +27252,18 @@ class LogAffinePareto:
         """
         ``delta = alpha0 * gamma * ln 2``.
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def from_delta(t: float, alpha0: float, delta: float) -> LogAffinePareto:
         """
@@ -25629,6 +27406,39 @@ class LogAffinePareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -26052,6 +27862,18 @@ class Loglogistic:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -26172,6 +27994,39 @@ class Loglogistic:
         """
         Shape ``alpha``.
         """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
     def std(self, /) -> float:
         """
         Standard deviation of the distribution.
@@ -26273,6 +28128,15 @@ class Lognormal:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution,
+        ``w**4 + 2 * w**3 + 3 * w**2 - 6`` with ``w = exp(sdlog**2)``.
         
         Returns
         -------
@@ -26415,6 +28279,21 @@ class Lognormal:
     def sdlog(self, /) -> float:
         """
         Standard deviation of ``ln X``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``(w + 2) * sqrt(w - 1)`` with
+        ``w = exp(sdlog**2)``.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Lognormal
+        >>> round(Lognormal.from_mean_cv(100.0, 1.0).skewness(), 6)  # w = 2
+        4.0
         """
     def std(self, /) -> float:
         """
@@ -26620,7 +28499,7 @@ class Mack:
     ----------
     average : {"volume", "simple", "regression", "geometric"}, default "volume"
     sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
-    n_periods, drop_high, drop_low : optional
+    n_periods, drop_high, drop_low, exclude : optional
         As ``ChainLadder``. Mack's standard errors follow the link ratios
         that are kept (R's ``MackChainLadder(weights = ...)``).
     tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
@@ -26657,7 +28536,7 @@ class Mack:
     >>> fit.total_standard_error > 0 and fit.standard_error[0] == 0
     True
     """
-    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None) -> Mack: ...
+    def __new__(cls, /, average: str = "volume", sigma_interpolation: str = "log-linear", tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, exclude: Any |None = None) -> Mack: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
@@ -26674,7 +28553,13 @@ class Mack:
         """
         Lowest link ratios left out at each age.
         """
-    def fit(self, /, triangle: Triangle, column: str) -> MackFit:
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
+        """
+    def fit(self, /, triangle: Triangle, column: str, *, by_age: dict |None = None) -> MackFit:
         """
         Fits one measure column in every segment of a triangle, each on its
         own.
@@ -26683,6 +28568,9 @@ class Mack:
         ----------
         triangle : Triangle
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         
         Returns
         -------
@@ -26786,7 +28674,7 @@ class MackBootstrap:
         How Mack's model averages the link ratios (its ``alpha``).
     sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
         How a sigma behind a single link ratio is filled in.
-    n_periods, drop_high, drop_low : optional
+    n_periods, drop_high, drop_low, exclude : optional
         As ``ChainLadder``. The bootstrap keeps the link ratios that are
         kept at the observed triangle (the drops are not ranked again in
         each simulation): only they have residuals and enter the pseudo
@@ -26890,7 +28778,7 @@ class MackBootstrap:
     >>> fit.cdr.variance() ** 0.5 < Mack().fit(tri, "values").total_standard_error
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", average: str = "volume", sigma_interpolation: str = "log-linear", centre_residuals: bool = True, tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None) -> MackBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", average: str = "volume", sigma_interpolation: str = "log-linear", centre_residuals: bool = True, tail: Any |None = None, tail_sigma: float |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None, exclude: Any |None = None) -> MackBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def average(self, /) -> str:
@@ -26924,7 +28812,13 @@ class MackBootstrap:
         """
         Lowest link ratios left out at each age.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> MackBootstrapFit:
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
+        """
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> MackBootstrapFit:
         """
         The lifetime view: bootstraps one measure column in every segment of
         a cumulative triangle, each with its own Mack model and residuals,
@@ -26950,6 +28844,9 @@ class MackBootstrap:
             grain, every origin observed from the first age to its latest
             with no negative value.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -27018,6 +28915,20 @@ class MackBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw. The optional
+        ``by_age`` settings apply to the simulation and every annual refit.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
+        """
     @property
     def n_periods(self, /) -> int |None:
         """
@@ -27028,7 +28939,7 @@ class MackBootstrap:
         """
         Number of simulations.
         """
-    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True) -> OneYearFit:
+    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> OneYearFit:
         """
         The one-year view of any reserving method under Mack's process, as
         ``OdpBootstrap.one_year``: each simulation draws the cells of the
@@ -27058,6 +28969,10 @@ class MackBootstrap:
             bootstrap takes ``method``'s selected pattern and reads it as
             ``method`` does (no implied tail when ``method`` has a ``tail``);
             ``False`` simulates from the triangle's own factors.
+        by_age : dict, optional
+            Estimators keyed by starting month, as in ``fit``. At a listed
+            age both the bootstrap and the booking method use this choice.
+            Each refit updates the window and ranks the links again.
         
         Returns
         -------
@@ -27466,6 +29381,11 @@ class MackFit:
     """
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
+    @property
+    def alpha_by_age(self, /) -> list[float]:
+        """
+        Mack's regression exponent at each link, in development order.
+        """
     @property
     def blended_ldf(self, /) -> list[float]:
         """
@@ -29374,6 +31294,18 @@ class Mixture:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -29484,6 +31416,39 @@ class Mixture:
         -------
         list of float
         """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
     @staticmethod
     def splice(components: Sequence[tuple[float, Any]], breaks: Sequence[float]) -> Mixture:
         """
@@ -29587,6 +31552,39 @@ class Mixture:
     def weights(self, /) -> list[float]:
         """
         Component weights.
+        """
+
+@final
+class MultiYearFit:
+    """
+    Successive year ends on a single segment. Both distributions use
+    one-based year, then origin. A release has a positive sign. Each
+    simulation reuses the same bootstrap factors throughout its path.
+    """
+    @property
+    def cdr(self, /) -> PredictiveDistribution:
+        """
+        Previous ultimate less the newly estimated ultimate in each year.
+        """
+    @property
+    def cumulative_cdr(self, /) -> PredictiveDistribution:
+        """
+        Opening ultimate less the estimate at the end of each year.
+        """
+    @property
+    def opening_reserve(self, /) -> list[float]:
+        """
+        Opening ultimate less the latest cumulative amount.
+        """
+    @property
+    def opening_ultimate(self, /) -> list[float]:
+        """
+        Opening ultimate by origin.
+        """
+    @property
+    def origins(self, /) -> list[str]:
+        """
+        Origin labels, oldest first, repeated in this order within each year.
         """
 
 @final
@@ -29848,6 +31846,9 @@ class MunichBootstrap:
         The percentile levels, each in ``[0, 1]``, at which each projected
         cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
         none with an empty list.
+    terminal_sigmas : tuple of float, optional
+        Final paid and incurred sigmas as in ``MunichChainLadder``.
+        The supplied values apply to the fit and every resample.
     
     Raises
     ------
@@ -29872,7 +31873,7 @@ class MunichBootstrap:
     >>> fit.completed(tri).std_dev[3][3] > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None) -> MunichBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "normal", sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", cell_levels: Sequence[float] |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def cell_levels(self, /) -> list[float]:
@@ -29918,6 +31919,11 @@ class MunichBootstrap:
     def seed(self, /) -> int:
         """
         Seed of the simulation streams.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -30106,6 +32112,11 @@ class MunichChainLadder:
         default.
     tail_incurred : float or tail estimator, optional
         The incurred tail (R's ``tailI``).
+    terminal_sigmas : tuple of float, optional
+        Fixed paid and incurred sigmas, in that order, for the final
+        development link. Requires one observed ratio there and no tails.
+        For example, ``(0.1, 0.1)`` reproduces the rounded Lloyd's
+        Munich point estimates of Liu and Verrall (2010), Table 8.
     
     Examples
     --------
@@ -30122,7 +32133,7 @@ class MunichChainLadder:
     >>> fit.ultimate_paid[0]
     170.0
     """
-    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None) -> MunichChainLadder: ...
+    def __new__(cls, /, sigma_interpolation_paid: str = "log-linear", sigma_interpolation_incurred: str = "log-linear", tail_paid: Any |None = None, tail_incurred: Any |None = None, *, terminal_sigmas: tuple[float, float] |None = None) -> MunichChainLadder: ...
     def __repr__(self, /) -> str: ...
     def fit(self, /, triangle: Triangle, paid: str, incurred: str) -> MunichFit:
         """
@@ -30169,6 +32180,11 @@ class MunichChainLadder:
         """
         The paid tail: a constant factor as a number, otherwise its
         estimator.
+        """
+    @property
+    def terminal_sigmas(self, /) -> tuple[float, float] |None:
+        """
+        Fixed final paid and incurred sigmas, or None for interpolation.
         """
 
 @final
@@ -30743,6 +32759,30 @@ class NestedArchimedeanCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Raises
+        ------
+        ValueError
+            If the tree is more than 63 levels deep, counting the nodes on
+            the path from the root to the deepest node: ``copula_from_json``
+            could not read such a document back.
+        
+        Examples
+        --------
+        >>> from prospicio.risk import NestedArchimedeanCopula, copula_from_json
+        >>> c = NestedArchimedeanCopula("gumbel", (1.5, [0, (3.0, [1, 2])]))
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
     @property
     def tree(self, /) -> Any:
         """
@@ -31124,7 +33164,7 @@ class OdpBootstrap:
         ``one_year``, a bootstrap without a pattern takes ``method``'s
         (``bootstrap_ldf``); one with a pattern needs ``method`` to select the
         same factors, and the tail its pattern implies to be ``method``'s.
-    n_periods, drop_high, drop_low : optional
+    n_periods, drop_high, drop_low, exclude : optional
         As ``ChainLadder``, for the volume-weighted chain ladder the
         bootstrap fits (it has no average setting). The fitted values are
         back-cast with the factors under the exclusions; an incremental cell
@@ -31175,7 +33215,7 @@ class OdpBootstrap:
     >>> fit.reserves.mean() > 0
     True
     """
-    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", tail: Any |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None) -> OdpBootstrap: ...
+    def __new__(cls, /, n_sims: int = 10000, seed: int = 0, process: str = "gamma", tail: Any |None = None, tail_std_err: float |None = None, dependence: str = "independent", spearman: Sequence[Sequence[float]] |None = None, ldf: Any |None = None, ldf_kind: str |None = None, ldf_weight: Any |None = None, n_periods: int |None = None, drop_high: int = 0, drop_low: int = 0, ldf_origin: str |None = None, ldf_underwriting: UnderwritingBasis |None = None, cell_levels: Sequence[float] |None = None, exclude: Any |None = None) -> OdpBootstrap: ...
     def __repr__(self, /) -> str: ...
     @property
     def cell_levels(self, /) -> list[float]:
@@ -31199,7 +33239,13 @@ class OdpBootstrap:
         """
         How many of the lowest link ratios at each age are left out.
         """
-    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False) -> OdpBootstrapFit:
+    @property
+    def exclude(self, /) -> list:
+        """
+        The link ratios left out by name, as tuples (dates on the first of
+        their month); empty without any.
+        """
+    def fit(self, /, triangle: Triangle, column: str, *, cells: bool = False, by_age: dict |None = None) -> OdpBootstrapFit:
         """
         Bootstraps one measure column in every segment of a cumulative
         triangle, each with its own residuals and scale, into one joint
@@ -31212,6 +33258,9 @@ class OdpBootstrap:
         triangle : Triangle
             Cumulative, with any number of segments.
         column : str
+        by_age : dict, optional
+            Estimators keyed by starting month as in ``ChainLadder.fit``.
+            Averages may be volume, simple or regression.
         cells : bool, default False
             Whether to keep each simulation's future incremental values in
             the fit's ``cells``, for ``Indexation.reinflate_draws``. The
@@ -31266,6 +33315,20 @@ class OdpBootstrap:
         The weight on the selected factors: a number, a dict by age, or
         ``None`` without a pattern.
         """
+    def multi_year(self, /, triangle: Triangle, column: str, method: Any, years: int, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> MultiYearFit:
+        """
+        Simulate annual and cumulative claims development results for a single segment.
+        
+        ``years`` counts successive twelve-month periods, starting after
+        the valuation date. Use the same method, exposure column and
+        development pattern settings as in ``one_year``. Exposure stays
+        fixed. After each year the method is refitted to all cells to date.
+        The first year matches ``one_year``, draw for draw. The optional
+        ``by_age`` settings apply to the simulation and every annual refit.
+        
+        Returns a ``MultiYearFit``. Its ``cdr`` and ``cumulative_cdr``
+        have dimensions ``["year", "origin"]``.
+        """
     @property
     def n_periods(self, /) -> int |None:
         """
@@ -31277,7 +33340,7 @@ class OdpBootstrap:
         """
         Number of simulations.
         """
-    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True) -> OneYearFit:
+    def one_year(self, /, triangle: Triangle, column: str, method: Any, exposure: str |None = None, bootstrap_ldf: bool = True, *, by_age: dict |None = None) -> OneYearFit:
         """
         The one-year view of any reserving method: the claims development
         result over the coming year, by re-reserving on the bootstrap
@@ -31339,6 +33402,10 @@ class OdpBootstrap:
             same tail for both; when ``method`` has a ``tail``, to which it
             rescales the pattern's level, the pattern implies no tail for
             the bootstrap either.
+        by_age : dict, optional
+            Estimators keyed by starting month, as in ``fit``. At a listed
+            age both the bootstrap and the booking method use this choice.
+            Each refit updates the window and ranks the links again.
         
         Returns
         -------
@@ -33616,6 +35683,18 @@ class Pareto:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def fit(losses: Sequence[float], t: float, reporting_thresholds: Sequence[float] |None = None, censored: Sequence[bool] |None = None, weights: Sequence[float] |None = None, truncation: float |None = None) -> Pareto:
         """
@@ -33773,6 +35852,39 @@ class Pareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -34136,6 +36248,25 @@ class PaymentPattern:
         -------
         PaymentPattern
         """
+    @staticmethod
+    def from_json(text: str) -> PaymentPattern:
+        """
+        Reads a document written by ``to_json``.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        PaymentPattern
+        
+        Raises
+        ------
+        ValueError
+            For malformed JSON, another format, a ``format_version`` other
+            than 1, or times and shares the constructor refuses.
+        """
     def outstanding(self, /, t: float) -> float:
         """
         The share not yet paid at time ``t``.
@@ -34183,6 +36314,23 @@ class PaymentPattern:
     def times(self, /) -> list[float]:
         """
         The times.
+        """
+    def to_json(self, /) -> str:
+        """
+        The pattern as a versioned JSON document (format
+        ``risk_rs.payment_pattern``), its times and shares bit for bit.
+        ``from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.pricing import PaymentPattern
+        >>> p = PaymentPattern([1.0, 2.0, 3.0, 4.0], [0.3, 0.3, 0.3, 0.1])
+        >>> PaymentPattern.from_json(p.to_json()).shares == p.shares
+        True
         """
     def to_monthly(self, /, months: int, interpolation: str = "linear") -> list[float]:
         """
@@ -34602,6 +36750,18 @@ class PiecewisePareto:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     @staticmethod
     def fit(losses: Sequence[float], t: Sequence[float], reporting_thresholds: Sequence[float] |None = None, censored: Sequence[bool] |None = None, weights: Sequence[float] |None = None, truncation: float |None = None, truncation_type: str = "lp") -> PiecewisePareto:
         """
@@ -34749,6 +36909,39 @@ class PiecewisePareto:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -34976,6 +37169,18 @@ class PolicyLimits:
         -------
         float
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -35095,6 +37300,39 @@ class PolicyLimits:
     def severity(self, /) -> Any:
         """
         The severity before the limits.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -36010,22 +38248,55 @@ class PredictiveDistribution:
     def provenance(self, /) -> dict:
         """
         Where this result came from: model, parameters, seed, stream scheme,
-        samplers, crate versions and input hash.
+        samplers, crate versions, input hash and build.
         
         ``stream_scheme`` names how simulations map to random-number
         streams; ``samplers`` lists ``(family, sampler id)`` pairs, e.g.
-        ``[("gamma", "marsaglia-tsang/2026-10")]``: the sampler table of the
-        build that made the draws, so every sampler they may have used. A
-        family not listed uses its first sampler (inverse transform for a
-        distribution, the documented method for a copula's frailty). A
-        result replays only with the same seed, stream scheme and samplers.
+        ``[("gamma", "marsaglia-tsang/2026-10")]``, or a model's draw order
+        such as ``("hawkes_event_set", "substreams/2026-12")``: the sampler
+        table of the build that made the draws, so every sampler they may
+        have used. A family not listed uses its first sampler (inverse
+        transform for a distribution, the documented method for a copula's
+        frailty), and a model not listed its first draw order. A result
+        replays only with the same seed, stream scheme and samplers.
         ``samplers`` is ``None`` when not recorded: a result without draws,
         one computed from draws made elsewhere, or one made by a build from
         before samplers were recorded (2026-10-08).
         
+        Merged event sets and joined distributions also give ``sources``,
+        a list of the input records in order. Their individual random
+        streams remain available after saving and reading the result.
+        
+        ``versions`` holds release numbers; ``build`` names the build of the
+        library that made the record when the release number does not:
+        ``"git:"`` and the 40 hex digits of the commit it was built from
+        (uncommitted changes are not marked), or ``None`` for a release
+        build, a build without git, or a record from before the key. Two
+        records that differ only in ``build`` describe the same result, but
+        their dicts differ.
+        
         Returns
         -------
         dict
+        """
+    def provenance_to_json(self, /) -> str:
+        """
+        The provenance as a JSON document of its own
+        (``risk_rs.provenance``, version 1), to keep apart from the draws:
+        the record ``provenance`` returns, with the random number seed as a
+        decimal string. ``provenance_from_json`` reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import PredictiveDistribution, provenance_from_json
+        >>> pd = PredictiveDistribution(["line"], [("A",), ("B",)], [[1.0, 2.0], [3.0, 4.5]])
+        >>> text = pd.provenance_to_json()
+        >>> provenance_from_json(text) == pd.provenance()
+        True
         """
     def quantile(self, /, p: float) -> float:
         """
@@ -36043,6 +38314,27 @@ class PredictiveDistribution:
         ------
         ValueError
             If ``p`` is outside ``[0, 1]``.
+        """
+    @staticmethod
+    def read_ipc(path: str |PathLike[str]) -> PredictiveDistribution:
+        """
+        Read a PredictiveDistribution saved by ``write_ipc`` in Rust, Python or R.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Path to the Arrow IPC file.
+        
+        Returns
+        -------
+        PredictiveDistribution
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be opened.
+        ValueError
+            If the file is malformed or has another format or version.
         """
     def reorder_groups(self, /, dim: str, correlation: Sequence[Sequence[float]], seed: int, kind: str = "pearson", return_index: bool = False) -> Any:
         """
@@ -36278,9 +38570,45 @@ class PredictiveDistribution:
         ValueError
             If ``p`` is outside ``[0, 1]``.
         """
+    def tvar_excess(self, /, p: float) -> float:
+        """
+        The excess of the total's tail value at risk at level ``p`` over
+        its mean, ``tvar(p) - mean()``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
     def var(self, /, p: float) -> float:
         """
         Value at risk of the total at level ``p``.
+        
+        Parameters
+        ----------
+        p : float
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]``.
+        """
+    def var_excess(self, /, p: float) -> float:
+        """
+        The excess of the total's value at risk at level ``p`` over its
+        mean, ``var(p) - mean()``.
         
         Parameters
         ----------
@@ -36302,6 +38630,21 @@ class PredictiveDistribution:
         Returns
         -------
         float
+        """
+    def write_ipc(self, /, path: str |PathLike[str]) -> None:
+        """
+        Write the joint draws, typed component keys and provenance to an Arrow IPC file.
+        A file at the same path is replaced.
+        
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Destination for the file, readable by Rust, Python and R.
+        
+        Raises
+        ------
+        OSError
+            If the file cannot be written.
         """
 
 @final
@@ -37344,6 +39687,27 @@ class RVineCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document (#1318): family ``r_vine``, its
+        R-vine ``matrix`` as the ``matrix`` property gives it (1-based, 0 in
+        the rows of the trees not kept), ``trunc_level`` and pair copulas,
+        numbers bit for bit. ``copula_from_json`` reads it back to an
+        ``RVineCopula`` that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import PairCopula, RVineCopula, copula_from_json
+        >>> g = PairCopula("gaussian", 0.5)
+        >>> v = RVineCopula([[2, 3, 3], [3, 2, 0], [1, 0, 0]], [[g, g]])
+        >>> back = copula_from_json(v.to_json())
+        >>> back.trunc_level, back.sample(2, seed=1) == v.sample(2, seed=1)
+        (1, True)
+        """
     @property
     def trunc_level(self, /) -> int:
         """
@@ -38368,6 +40732,15 @@ class Sampled:
         """
         The draws, in simulation order.
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the draws, ``mean((x - mean)**4) / std**4 - 3``
+        (dividing by ``n``); ``nan`` when the draws are all equal.
+        
+        Returns
+        -------
+        float
+        """
     def mean(self, /) -> float:
         """
         Mean of the draws.
@@ -38392,6 +40765,15 @@ class Sampled:
         ------
         ValueError
             If ``p`` is outside ``[0, 1]``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the draws, ``mean((x - mean)**3) / std**3`` (dividing by
+        ``n``); ``nan`` when the draws are all equal.
+        
+        Returns
+        -------
+        float
         """
     def tvar(self, /, p: float, method: str = "exact") -> float:
         """
@@ -38425,6 +40807,33 @@ class Sampled:
         >>> years.tvar(0.75, method="whole_years")
         9.5
         """
+    def tvar_excess(self, /, p: float, method: str = "exact") -> float:
+        """
+        The excess of the tail value at risk at level ``p`` over the mean,
+        ``tvar(p, method) - mean()``.
+        
+        Parameters
+        ----------
+        p : float
+        method : str, default "exact"
+            As ``tvar``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Sampled
+        >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+        >>> s.tvar(0.5), s.tvar_excess(0.5)
+        (6.5, 2.5)
+        """
     def var(self, /, p: float, method: str = "inverted_cdf") -> float:
         """
         Value at risk at level ``p``.
@@ -38447,6 +40856,37 @@ class Sampled:
         ------
         ValueError
             If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+        """
+    def var_excess(self, /, p: float, method: str = "inverted_cdf") -> float:
+        """
+        The excess of the value at risk at level ``p`` over the mean,
+        ``var(p, method) - mean()``: a capital measure such as the 99.5th
+        percentile less the expected loss. It is negative when the quantile
+        is below the mean.
+        
+        Parameters
+        ----------
+        p : float
+        method : str, default "inverted_cdf"
+            As ``var``.
+        
+        Returns
+        -------
+        float
+        
+        Raises
+        ------
+        ValueError
+            If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Sampled
+        >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+        >>> s.mean(), s.var(0.75), s.var_excess(0.75)
+        (4.0, 3.0, -1.0)
+        >>> s.var_excess(0.5, method="linear")
+        -1.5
         """
     def variance(self, /) -> float:
         """
@@ -39392,6 +41832,18 @@ class SizeOfLoss:
         """
         The claim counts by band.
         """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
+        """
     def layer(self, /, limit: float, attachment: float) -> float:
         """
         Expected loss to the layer ``limit`` xs ``attachment``.
@@ -39506,6 +41958,39 @@ class SizeOfLoss:
         Returns
         -------
         list of float
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -40242,6 +42727,23 @@ class StudentTCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document: its family and parameters,
+        versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+        it back to a copula that draws the same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import StudentTCopula, copula_from_json
+        >>> c = StudentTCopula([[1.0, 0.5], [0.5, 1.0]], 4.0)
+        >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+        True
+        """
 
 @final
 class Superimposed:
@@ -40888,6 +43390,90 @@ class TargetEncoding:
     def ratios(self, /) -> list[float]:
         """
         Each level's credibility-weighted actual-to-expected ratio.
+        """
+
+@final
+class TargetFit:
+    """
+    A severity fitted to target statistics, from ``fit_targets``: the
+    distribution, its parameters and, for each target, the fitted value
+    and its relative error.
+    """
+    def __repr__(self, /) -> str: ...
+    @property
+    def converged(self, /) -> bool:
+        """
+        Whether the simplex met its tolerance: the search stopped, which
+        does not say that the targets are met. Read ``objective`` or the
+        ``relative_error`` of ``rows`` for that. Targets that no member of
+        the family meets (a Lomax has a coefficient of variation above 1) end
+        with a large objective, converged or not.
+        """
+    @property
+    def distribution(self, /) -> Any:
+        """
+        The fitted distribution, whose statistics the targets are: the
+        fitted member of the family under the wrappers, or that member
+        itself when there are none.
+        """
+    @property
+    def family(self, /) -> str:
+        """
+        The family's name.
+        """
+    @property
+    def inner(self, /) -> Any:
+        """
+        The fitted member of the family, before the wrappers: the same as
+        ``distribution`` when there are none.
+        """
+    @property
+    def objective(self, /) -> float:
+        """
+        The minimized weighted sum of squared relative errors.
+        """
+    @property
+    def parameters(self, /) -> dict[str, float]:
+        """
+        The parameters of the fitted member of the family, by name.
+        """
+    @property
+    def rows(self, /) -> list:
+        """
+        One dict per target, in the order the targets went to the fit:
+        ``statistic``, ``probability`` (None unless a quantile), ``target``,
+        ``fitted``, ``relative_error`` and ``weight``. ``fitted`` and
+        ``relative_error`` are NaN where ``statistic`` is, which only a
+        target with a weight of zero can be.
+        """
+    def statistic(self, /, name: str, probability: float |None = None) -> float:
+        """
+        Any statistic of the fitted distribution, targeted or not; NaN where
+        it does not exist (a moment the family lacks at these parameters) or
+        where rounding may leave an error above 1e-6 in it: for a Weibull,
+        Burr, Lomax or loglogistic, an excess kurtosis below a coefficient
+        of variation of about 0.8%, a skewness below about 0.1%, and any
+        moment of a Burr or Lomax whose ``alpha`` is above about 1e8. Under
+        wrappers it is the statistic of the wrapped loss, the skewness and
+        the excess kurtosis as the distribution's ``skewness()`` and
+        ``excess_kurtosis()`` give them.
+        
+        Parameters
+        ----------
+        name : {"mean", "std_dev", "cv", "skewness", "excess_kurtosis", "quantile"}
+        probability : float, optional
+            The probability of a quantile.
+        
+        Returns
+        -------
+        float
+        """
+    @property
+    def wrappers(self, /) -> list:
+        """
+        The wrappers as they went to the fit, in their order: a list of
+        dicts with ``kind`` and that kind's terms. Empty when there are
+        none.
         """
 
 @final
@@ -41815,6 +44401,11 @@ class Tower:
         """
         Whether the tower's contracts interlock.
         """
+    @property
+    def inures_to(self, /) -> list[tuple[str, str]] |None:
+        """
+        Direct inuring pairs in tower order, or None for a staged tower.
+        """
     @staticmethod
     def inuring(stages: Sequence[Sequence[Layer]]) -> Tower:
         """
@@ -41838,6 +44429,60 @@ class Tower:
         >>> tower = Tower.inuring([[Layer.quota_share("QS", 0.5)], [Layer("5x5", 5.0, 5.0)]])
         >>> tower.ceded([30.0])
         [15.0, 5.0]
+        """
+    @staticmethod
+    def inuring_graph(layers: Sequence[Layer], inures_to: Sequence[tuple[str, str]]) -> Tower:
+        """
+        Build a tower from pairs of layer names.
+        
+        Each pair (X, A) makes X inure to A. A sees losses net of each
+        direct and indirect predecessor once. Layers are ordered by depth
+        and retain their input order within a depth. Cycles are errors.
+        
+        Parameters
+        ----------
+        layers : list of Layer
+            Layers with unique names.
+        inures_to : list of tuple of str
+            Each pair names the predecessor first and the beneficiary second.
+        
+        Returns
+        -------
+        Tower
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> q = Layer.quota_share
+        >>> t = Tower.inuring_graph([q("X", 0.5), q("A", 0.25)], [("X", "A")])
+        >>> t.ceded([100.0])
+        [50.0, 12.5]
+        """
+    def joint_on_grid(self, /, frequency: Any, severity: Grid, points: int) -> JointLosses:
+        """
+        Joint annual gross, ceded and net amounts, from one bivariate FFT.
+        Each pair has the first named amount in rows. Annual terms are
+        supported on one layer. Memory grows with the square of ``points``.
+        
+        Parameters
+        ----------
+        frequency : Poisson, NegativeBinomial or Binomial
+        severity : Grid
+        points : int
+            Size of each axis, at most 2048.
+        
+        Returns
+        -------
+        JointLosses
+        
+        Examples
+        --------
+        >>> from prospicio.reinsurance import Layer, Tower
+        >>> from prospicio.distributions import Grid, Poisson
+        >>> t = Tower([Layer("occ", 1.0, 1.0)])
+        >>> j = t.joint_on_grid(Poisson(2), Grid(1, [0, 0.5, 0.5]), 64)
+        >>> round(j.gross_net.mean(1), 8)
+        2.0
         """
     @property
     def layer_names(self, /) -> list[str]:
@@ -41921,7 +44566,7 @@ class Tower:
     @property
     def stages(self, /) -> list[int]:
         """
-        Stage of each layer, in order, starting at 0.
+        Stage (graph depth) of each layer, in order, starting at 0.
         """
     def to_json(self, /) -> str:
         """
@@ -42156,6 +44801,11 @@ class TowerGrids:
         Annual net loss, or ``None`` when it is not a single compound total.
         """
     @property
+    def net_report(self, /) -> CompoundReport |None:
+        """
+        Net loss report when the net is compounded directly.
+        """
+    @property
     def on_points(self, /) -> bool:
         """
         Whether every boundary and net loss fell on a grid point. When
@@ -42195,12 +44845,22 @@ class TowerGrids:
         several layers one of which has annual terms.
         """
     @property
+    def stage_ceded_reports(self, /) -> list[CompoundReport |None]:
+        """
+        Compound reports for stage cessions, ``None`` after nonlinear annual terms.
+        """
+    @property
     def total_ceded(self, /) -> Grid |None:
         """
         Annual ceded loss of the whole tower, every layer together, or
         ``None`` when it is not a single compound total: several layers
         with annual terms (reinstatements, aggregate limits or deductibles),
         or an aggregate cover after per-occurrence stages.
+        """
+    @property
+    def total_ceded_report(self, /) -> CompoundReport |None:
+        """
+        Total cession report when compounded directly.
         """
 
 @final
@@ -42532,6 +45192,22 @@ class Triangle:
     def __reduce__(self, /) -> tuple[Any, tuple[str]]: ...
     def __repr__(self, /) -> str: ...
     def _repr_html_(self, /) -> str: ...
+    def as_at(self, /, valuation: Any) -> Triangle:
+        """
+        Keep observations through the month of a date, across every
+        segment and column. Drop empty origins and ages and keep incremental
+        inputs incremental. A cutoff before all observations raises an error.
+        
+        Parameters
+        ----------
+        valuation : datetime.date
+            Inclusive valuation month. The day within the month is ignored.
+        
+        Returns
+        -------
+        Triangle
+            Valued at the latest retained observation.
+        """
     @property
     def columns(self, /) -> list[str]:
         """
@@ -42594,6 +45270,40 @@ class Triangle:
         >>> tri = Triangle.from_frame(df, "year", "age", "paid", keys="lob")
         >>> tri.keys, tri.index, tri.shape
         (['lob'], ['Auto', 'Home'], (2, 1, 2, 2))
+        """
+    @staticmethod
+    def from_frame_report(data: Any, origin: str, development: str, columns: Any, keys: Any |None = None, origin_grain: str = "Y", development_grain: str = "Y", cumulative: bool = True, development_is_valuation: bool = False) -> tuple[Triangle, Any]:
+        """
+        Builds a triangle from a data frame in long format as
+        ``from_frame`` does, and lists what an intake check finds in it, as
+        ``from_long_report`` does.
+        
+        Parameters
+        ----------
+        data, origin, development, columns, keys, origin_grain, development_grain, cumulative, development_is_valuation
+            As for ``from_frame``.
+        
+        Returns
+        -------
+        tuple of (Triangle, DataFrame or dict)
+        
+        Raises
+        ------
+        ValueError
+            As for ``from_long_report``.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> df = {
+        ...     "lob": ["Auto", "Auto", "Auto", "Home"],
+        ...     "year": [2020, 2020, 2021, 2020],
+        ...     "age": [12, 24, 12, 12],
+        ...     "paid": [100.0, 90.0, 110.0, 50.0],
+        ... }
+        >>> tri, findings = Triangle.from_frame_report(df, "year", "age", "paid", keys="lob")
+        >>> list(findings["lob"]), list(findings["kind"])
+        (['Auto', 'Home'], ['negative_increment', 'empty_origin'])
         """
     @staticmethod
     def from_json(text: str) -> Triangle:
@@ -42688,6 +45398,46 @@ class Triangle:
         ... )
         >>> tri.origins, tri.development
         (['2021Q1', '2021Q2'], [3, 6])
+        """
+    @staticmethod
+    def from_long_report(origin: Any, development: Any, values: Any, keys: Any |None = None, origin_grain: str = "Y", development_grain: str = "Y", cumulative: bool = True, development_is_valuation: bool = False) -> tuple[Triangle, Any]:
+        """
+        Builds a triangle from the columns of a long table as ``from_long``
+        does, and lists what an intake check finds in it: the findings of
+        ``validate`` and the cells into which several rows with a value were
+        summed (kind ``"duplicate_rows"``, a note, with the number of rows
+        in its message). A late valuation is found from the rows, so in
+        incremental input too.
+        
+        Parameters
+        ----------
+        origin, development, values, keys, origin_grain, development_grain, cumulative, development_is_valuation
+            As for ``from_long``.
+        
+        Returns
+        -------
+        tuple of (Triangle, DataFrame or dict)
+            The triangle ``from_long`` builds, and the findings as
+            ``validate`` gives them.
+        
+        Raises
+        ------
+        ValueError
+            As for ``from_long``, or if a key is named as a column of the
+            findings.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> tri, findings = Triangle.from_long_report(
+        ...     origin=[2020, 2020, 2020, 2021],
+        ...     development=[12, 24, 24, 12],
+        ...     values={"paid": [100.0, 60.0, 90.0, 110.0]},
+        ... )
+        >>> tri.values[0][0][0]
+        [100.0, 150.0]
+        >>> list(findings["kind"]), list(findings["age"])
+        (['duplicate_rows'], [24])
         """
     def grain(self, /, origin_grain: str, development_grain: str |None = None) -> Triangle:
         """
@@ -43138,6 +45888,60 @@ class Triangle:
         2020  1,000  1,500
         2021  1,100
         """
+    def validate(self, /, paid: str |None = None, incurred: str |None = None) -> Any:
+        """
+        What an intake check finds in the triangle, one row per finding,
+        sorted by segment, column, origin and age; no rows for a clean
+        triangle.
+        
+        Kinds (``kind``), each a ``"warning"`` (``severity``):
+        ``"negative_increment"`` (a cumulative value below the one before it
+        in its row, or a negative incremental value), ``"interior_missing"``
+        (a cell not observed between observed cells of its row),
+        ``"empty_origin"`` (an origin with no value in the segment and
+        column), ``"paid_above_incurred"`` (cumulative paid above
+        cumulative incurred in a cell) and ``"valuation_after_diagonal"``
+        (a cell valued after the latest diagonal of its segment and column,
+        the latest valuation at which two origins or more are observed). Summed rows (``"duplicate_rows"``, a
+        ``"note"``) are found only by ``from_long_report`` and
+        ``from_frame_report``.
+        
+        Parameters
+        ----------
+        paid, incurred : str, optional
+            The columns compared for paid above incurred; give both or
+            neither. By default the columns named ``paid`` and ``incurred``
+            (in any case), when the triangle has both.
+        
+        Returns
+        -------
+        DataFrame or dict
+            One column per key, then ``column`` (the paid column for paid
+            above incurred), ``origin`` (a period label, or ``None``),
+            ``age`` (in months, or ``None``), ``severity``, ``kind`` and
+            ``message``. A DataFrame when pandas is installed, its ``age``
+            a nullable ``Int64`` column (a missing age is ``<NA>``); a dict
+            of lists otherwise.
+        
+        Raises
+        ------
+        ValueError
+            If only one of ``paid`` and ``incurred`` is given, either is not
+            a column or both name one column, or a key is named as a column
+            of the findings.
+        
+        Examples
+        --------
+        >>> from prospicio.reserving import Triangle
+        >>> tri = Triangle.from_long(
+        ...     origin=[2020, 2020, 2021],
+        ...     development=[12, 24, 12],
+        ...     values={"paid": [100.0, 90.0, 110.0], "incurred": [150.0, 160.0, 100.0]},
+        ... )
+        >>> f = tri.validate()
+        >>> list(f["kind"]), list(f["origin"])
+        (['negative_increment', 'paid_above_incurred'], ['2020', '2021'])
+        """
     @property
     def valuation(self, /) -> date:
         """
@@ -43192,6 +45996,25 @@ class Triangle:
         >>> list(v.index), list(v.columns), float(v.loc["2021", 12])
         (['2020', '2021'], [12, 24], 110.0)
         """
+    def with_linear_column(self, /, name: str, terms: Any) -> Triangle:
+        """
+        Append a linear combination of measure columns.
+        
+        A missing input makes the result missing at that cell, even if
+        that input has a zero coefficient. The original triangle is unchanged.
+        
+        Parameters
+        ----------
+        name : str
+            New measure name.
+        terms : dict or sequence of pairs
+            Column names and finite coefficients in summation order,
+            for example ``{"paid": 1, "case": 1}`` for incurred.
+        
+        Returns
+        -------
+        Triangle
+        """
 
 @final
 class Truncated:
@@ -43229,6 +46052,18 @@ class Truncated:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -43359,6 +46194,39 @@ class Truncated:
         """
         The severity before conditioning.
         """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
+        """
     def std(self, /) -> float:
         """
         Standard deviation of the distribution.
@@ -43485,6 +46353,18 @@ class Tweedie:
     def dispersion(self, /) -> float:
         """
         Dispersion ``phi``.
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
+        
+        Returns
+        -------
+        float
         """
     @staticmethod
     def from_compound(frequency: float, severity_mean: float, severity_cv: float) -> Tweedie:
@@ -43727,6 +46607,39 @@ class Tweedie:
     def severity_mean(self, /) -> float:
         """
         Mean of each gamma loss, ``mu / lambda_``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -44492,6 +47405,26 @@ class UnitEventLossTables:
         """
         The events' identifiers, in order of first appearance.
         """
+    @staticmethod
+    def from_json(text: str) -> UnitEventLossTables:
+        """
+        Unit event loss tables from a document written by ``to_json``,
+        rebuilt through the constructor.
+        
+        Parameters
+        ----------
+        text : str
+        
+        Returns
+        -------
+        UnitEventLossTables
+        
+        Raises
+        ------
+        ValueError
+            If the text is not such a document, is of another version, or
+            holds tables the constructor refuses (with its message).
+        """
     def rolled(self, /) -> EventLossTable:
         """
         The portfolio's table, one row per event, its units' rows rolled up.
@@ -44500,6 +47433,58 @@ class UnitEventLossTables:
     def shared_events(self, /) -> int:
         """
         The number of events with rows on two or more units.
+        """
+    def simulate(self, /, n_years: int, seed: int = 0) -> tuple[EventSet, list[list[int]]]:
+        """
+        Simulated years of occurrences split by unit (#1383).
+        
+        Draws exactly what ``rolled().simulate(n_years, seed)`` draws and
+        splits each occurrence's loss among its event's units pro rata to
+        their means: one loss per unit, labelled ``{"unit": tag}``, the
+        units of one draw sharing an occurrence id. A cat layer on the
+        result reads each occurrence whole and splits its recovery by unit.
+        
+        Parameters
+        ----------
+        n_years : int
+        seed : int, default 0
+        
+        Returns
+        -------
+        tuple of (EventSet, list of list of int)
+            The events, and each year's drawn events as indices into these
+            tables' own ``events`` (not into the returned EventSet).
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import UnitEventLossTables
+        >>> t = UnitEventLossTables(["1", "1"], ["A", "B"], [2.0, 2.0], [300.0, 100.0],
+        ...                         [0.0, 0.0], [0.0, 0.0], [1000.0, 1000.0])
+        >>> e, rows = t.simulate(100, seed=3)
+        >>> y = next(i for i in range(100) if e.events(i))
+        >>> e.events(y)[:2], e.occurrence_losses(y)[0]
+        ([300.0, 100.0], 400.0)
+        """
+    def to_json(self, /) -> str:
+        """
+        The tables as a JSON document, ``risk_rs.unit_event_loss_tables``
+        version 1: the long table the constructor takes, one row per event
+        and unit in the order given, numbers bit for bit. ``from_json``
+        reads it back.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.aggregate import UnitEventLossTables
+        >>> t = UnitEventLossTables(["1", "2", "1"], ["A", "A", "B"], [0.01, 0.05, 0.01],
+        ...                         [800.0, 200.0, 300.0], [200.0, 0.0, 50.0],
+        ...                         [100.0, 0.0, 40.0], [2000.0, 500.0, 1000.0])
+        >>> back = UnitEventLossTables.from_json(t.to_json())
+        >>> back.units, back.events, back.to_json() == t.to_json()
+        (['A', 'B'], ['1', '2'], True)
         """
     def unit(self, /, name: str) -> EventLossTable:
         """
@@ -44527,6 +47512,11 @@ class Validation:
     def description(self, /) -> str:
         """
         "not unreasonable", or the failures.
+        """
+    @property
+    def eps(self, /) -> float:
+        """
+        Base tolerance for the moment checks.
         """
     @property
     def flags(self, /) -> list[str]:
@@ -44834,6 +47824,27 @@ class VineCopula:
         -------
         list of list of float
         """
+    def to_json(self, /) -> str:
+        """
+        The copula as a JSON document (#1318): family ``vine``, its
+        ``kind`` (``"canonical"`` or ``"drawable"``), ``order`` (0-based),
+        ``trunc_level`` and pair copulas, numbers bit for bit.
+        ``copula_from_json`` reads it back to a ``VineCopula`` that draws the
+        same numbers.
+        
+        Returns
+        -------
+        str
+        
+        Examples
+        --------
+        >>> from prospicio.risk import PairCopula, VineCopula, copula_from_json
+        >>> v = VineCopula("c", [0, 1, 2], [[PairCopula("student", 0.5, nu=4.0),
+        ...                                  PairCopula("clayton", 1.5, 180)]])
+        >>> back = copula_from_json(v.to_json())
+        >>> type(back).__name__, back.sample(2, seed=1) == v.sample(2, seed=1)
+        ('VineCopula', True)
+        """
     def to_rvine(self, /) -> RVineCopula:
         """
         The same vine as an ``RVineCopula``, with its R-vine matrix.
@@ -44902,6 +47913,18 @@ class Weibull:
         Parameters
         ----------
         x : float
+        
+        Returns
+        -------
+        float
+        """
+    def excess_kurtosis(self, /) -> float:
+        """
+        Excess kurtosis of the distribution, ``E[(X - mean)**4] / std**4 - 3``;
+        ``nan`` where it does not exist (an infinite fourth moment) or cannot
+        be given to 1e-6, by the routes of ``skewness``: under the quadrature,
+        a coefficient of variation of the loss above the lower end of its
+        support below about 11%.
         
         Returns
         -------
@@ -45026,6 +48049,39 @@ class Weibull:
     def shape(self, /) -> float:
         """
         Shape ``k``.
+        """
+    def skewness(self, /) -> float:
+        """
+        Skewness of the distribution, ``E[(X - mean)**3] / std**3``; ``nan``
+        where it does not exist (an infinite third moment) or cannot be given
+        to 1e-6.
+        
+        A lognormal, gamma, Weibull, exponential, Burr or loglogistic has a
+        closed form, an ``Affine`` the skewness of the severity it scales and
+        shifts, and a ``Grid`` or a ``SizeOfLoss`` sums over its points. Any
+        other severity (truncated, capped by policy limits, a mixture, a
+        Pareto) goes by the first four moments of the loss above the lower end
+        of its support, the third and the fourth from a closed form or from a
+        quadrature of the survival function: the value is ``nan`` where that
+        may leave an error above 1e-6, which for the skewness is a coefficient
+        of variation of that loss below about 4%. The quadrature is split
+        where the survival function jumps or bends (at policy limits, at the
+        band averages of a ``SizeOfLoss``, at the ends of a mixture's
+        components and of a wrapped severity). A ``Custom`` severity with
+        such a point, and a ``Grid`` under a wrapper, are integrated across
+        it, which the 1e-6 does not cover.
+        
+        Returns
+        -------
+        float
+        
+        Examples
+        --------
+        >>> from prospicio.distributions import Gamma, PolicyLimits
+        >>> round(Gamma(4.0, 25.0).skewness(), 6)  # 2 / sqrt(shape)
+        1.0
+        >>> PolicyLimits(Gamma(4.0, 25.0), [150.0], [1.0]).skewness() < 1.0
+        True
         """
     def std(self, /) -> float:
         """
@@ -45411,7 +48467,68 @@ def alpha_between_layers(a: tuple[float, float, float], b: tuple[float, float, f
     float
     """
 
-def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8) -> GridAudit:
+def attritional_losses(names: Sequence[str], premiums: Sequence[float], loss_ratios: Sequence[Any], n_sims: int, seed: int, *, copula: Any |None = None) -> PredictiveDistribution:
+    """
+    Simulated attritional losses by class of business (#1344): each class's
+    loss is its premium times a loss ratio with the given distribution, one
+    column per class, labelled by the class names on the dimension
+    ``"class"``.
+    
+    Simulation ``i`` draws its uniforms from ``copula`` with stream ``i`` of
+    ``seed`` and sets each class's loss to the quantile of its loss ratio
+    scaled by its premium (``Affine(loss_ratio, premium)``): the draws are
+    those of ``prospicio.risk.simulate`` on those marginals, bit for bit.
+    Without a copula the classes are independent, one uniform per class in
+    order from the simulation's stream.
+    
+    The result is what ``EventSet.with_aggregate_part`` takes, and what
+    ``prospicio.pricing.paid_patterns_by_class`` turns into each
+    simulation's paid pattern. Its provenance records each class's premium
+    and loss ratio (``class:<name>``), the copula (``"independent"``, or its
+    JSON document as ``to_json`` gives it), the random number seed and a
+    hash of the classes and the copula. A vine copula is recorded by its
+    document too.
+    
+    Parameters
+    ----------
+    names : list of str
+        The class names, not empty and all different.
+    premiums : list of float
+        One per class, finite and positive.
+    loss_ratios : list of severities
+        The distribution of each class's loss ratio.
+    n_sims : int
+    seed : int
+        The random number seed.
+    copula : GaussianCopula, StudentTCopula, ArchimedeanCopula or another copula, optional
+        One dimension per class.
+    
+    Returns
+    -------
+    PredictiveDistribution
+    
+    Raises
+    ------
+    ValueError
+        If there is no class, the lists differ in length, a name is empty
+        or repeated, a premium is not finite and positive, or the copula
+        does not have one dimension per class.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import attritional_losses
+    >>> from prospicio.distributions import Lognormal
+    >>> from prospicio.risk import GaussianCopula
+    >>> ratios = [Lognormal.from_mean_cv(0.6, 0.1), Lognormal.from_mean_cv(0.5, 0.3)]
+    >>> losses = attritional_losses(["motor", "property"], [500.0, 200.0], ratios, 10_000, 42,
+    ...                             copula=GaussianCopula([[1.0, 0.4], [0.4, 1.0]]))
+    >>> losses.dims, losses.components()
+    (['class'], [('motor',), ('property',)])
+    >>> abs(losses.mean() - 400.0) < 4.0
+    True
+    """
+
+def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: int |None = None, *, eps: float = 1e-4, power: float = 2.0, good_enough: float = 0.5, max_doublings: int = 4, log2_cap: int = 20, log2_floor: int = 8, signed: bool = False, zero_index: int |None = None) -> GridAudit:
     """
     Audits an FFT grid as ``aggregate`` 1.2.0's ``sharpen`` does: builds
     the compound distribution at the center and, unless it meets the
@@ -45444,6 +48561,11 @@ def audit_grid(frequency: Any, severity: Any, step: float |None = None, log2: in
         ``log2`` never grows past it.
     log2_floor : int, default 8
         The half-size row is tried only above it.
+    
+    signed : bool
+        Use a two-sided recommendation, or center the supplied grid on zero.
+    zero_index : int, optional
+        Override the center window's number of points below zero.
     
     Returns
     -------
@@ -45601,7 +48723,7 @@ def bootstrap_rows(n: int, seed: int, stream: int = 0) -> list[int]:
     [4, 0, 2, 6, 1, 1, 0, 5]
     """
 
-def bootstrap_se(dist: Any, percentiles: Sequence[float], *, replicates: int = 200, seed: int = 0, hold_fixed: Any |None = None, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
+def bootstrap_se(dist: Any, percentiles: Sequence[float], *, replicates: int = 200, seed: int = 0, hold_fixed: Any |None = None, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
     """
     Bootstrap standard errors of every statistic ``statistics`` reports.
     
@@ -45633,7 +48755,7 @@ def bootstrap_se(dist: Any, percentiles: Sequence[float], *, replicates: int = 2
         The fixed part of each column: a list for a list, a dict with the
         same keys for a dict, a predictive distribution with the same
         components for one.
-    tvar_levels, sd_multiples, quantile, tvar
+    tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar
         As for ``statistics``.
     
     Returns
@@ -46072,7 +49194,7 @@ def classical_premium(principle: str, dist: Any, loading: float, q: float = 2.0)
     6.0
     """
 
-def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, rule: str = "round_half_even") -> dict:
+def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, rule: str = "round_half_even") -> dict:
     """
     Each item read at a driver's mean, percentiles and TVaRs: the item's
     value on the simulation the driver's statistic selects, as a results
@@ -46084,7 +49206,10 @@ def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar
     ``"Mean"`` is the item on the first ``o[i]`` whose driver is at or above
     the driver's mean, ``"Percentile <q>"`` the item on ``o[i]`` with ``i``
     from ``h`` by ``rule``, and ``"TVaR <q>"`` the item's mean over
-    ``o[ceil(h):]`` whatever the rule.
+    ``o[ceil(h):]`` whatever the rule. ``"Percentile <q> - Mean"`` and
+    ``"TVaR <q> - Mean"`` (``var_excess_levels`` and ``tvar_excess_levels``)
+    are those readings less this table's ``"Mean"``, the item at the
+    driver's mean and not the item's own mean.
     
     Parameters
     ----------
@@ -46097,6 +49222,9 @@ def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar
         In percent, in ``[0, 100]``.
     tvar_levels : list of float, optional
         In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
+    var_excess_levels, tvar_excess_levels : list of float, optional
+        The levels, in percent, of the percentiles and of the TVaRs
+        reported less the table's mean; none by default.
     rule : str
         ``"round_half_even"`` (the default: halves to the even index, as
         Python's and numpy's ``round``), ``"floor"`` or ``"ceil"``.
@@ -46122,6 +49250,10 @@ def co_statistics(items: Any, driver: Any, percentiles: Sequence[float], *, tvar
     ...                    tvar_levels=[62.5])
     >>> co["margin"]["Percentile 62.5"], round(co["margin"]["TVaR 62.5"], 12)
     (0.2, 0.05)
+    >>> co = co_statistics({"margin": [0.3, 0.0, 0.4, 0.2, 0.1]}, ulr, [],
+    ...                    tvar_levels=[], var_excess_levels=[100])
+    >>> co["margin"]
+    {'Mean': 0.2, 'Percentile 100 - Mean': -0.2}
     """
 
 def compound_moments(frequency: Any, severity: Any) -> CompoundMoments:
@@ -46281,11 +49413,106 @@ def confusion_matrix(y: Sequence[float], score: Sequence[float], threshold: floa
         ``false_negative``, ``sensitivity`` and ``specificity``.
     """
 
+def copula_from_json(text: str) -> Any:
+    """
+    A copula from a document written by a copula's ``to_json``, as the class
+    a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
+    ``ArchimedeanCopula``, ``NestedArchimedeanCopula``, ``VineCopula`` or
+    ``RVineCopula``. A document written by hand or by another program may
+    give a ``correlation`` matrix in place of the Cholesky ``factor``
+    (#1317). A C- or D-vine reloads as a ``VineCopula`` (#1318).
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    GaussianCopula, StudentTCopula, ArchimedeanCopula, NestedArchimedeanCopula, VineCopula or RVineCopula
+    
+    Raises
+    ------
+    ValueError
+        If the document is malformed, of another format or a newer
+        version, or its parameters are out of range.
+    
+    Examples
+    --------
+    >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+    >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+    >>> back = copula_from_json(c.to_json())
+    >>> type(back).__name__, back.sample(2, seed=1) == c.sample(2, seed=1)
+    ('ArchimedeanCopula', True)
+    """
+
+def count_from_json(text: str) -> Any:
+    """
+    A claim count from a document written by ``count_to_json``, as the
+    class a user would have built: a ``Poisson``, ``NegativeBinomial`` or
+    ``Binomial`` for those families and a ``Count`` for every other.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    Poisson, NegativeBinomial, Binomial or Count
+    
+    Raises
+    ------
+    ValueError
+        If the document is malformed, of another format or a newer
+        version, or its parameters are out of range.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import NegativeBinomial, count_from_json, count_to_json
+    >>> n = NegativeBinomial(2.0, 3.0)
+    >>> type(count_from_json(count_to_json(n))).__name__
+    'NegativeBinomial'
+    """
+
 def count_log_likelihoods(y: Sequence[float], mu: Sequence[float], theta: float |None = None) -> list[float]:
     """
     Each row's log-likelihood under a plain Poisson (``theta`` ``None``) or
     negative binomial count model with means ``mu``: the input of ``vuong``
     for a GLM.
+    """
+
+def count_to_json(count: Any) -> str:
+    """
+    A claim count as a JSON document: the family and the parameters its
+    constructor takes, versioned, numbers bit for bit (#1316).
+    ``count_from_json`` reads it back to an equal count.
+    
+    Parameters
+    ----------
+    count : Poisson, NegativeBinomial, Binomial or Count
+        Any claim count, a zero-modified, mixed Poisson, compound Poisson
+        or empirical ``Count`` included.
+    
+    Returns
+    -------
+    str
+    
+    Raises
+    ------
+    ValueError
+        If the document would nest more than 127 levels of JSON, which
+        ``count_from_json`` could not read back: a chain of more than 127
+        zero-modified and compound Poisson counts, the outermost and the
+        innermost included, or of more than 126 when the innermost is a
+        mixed Poisson or empirical count. Such a count does not pickle
+        either.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import Count, Poisson, count_from_json, count_to_json
+    >>> n = Count.zero_truncated(Poisson(2.0))
+    >>> back = count_from_json(count_to_json(n))
+    >>> back.pmf(3) == n.pmf(3)
+    True
     """
 
 def covar(pd: PredictiveDistribution, key: Sequence[int |str], p: float, q: float) -> float:
@@ -46594,8 +49821,9 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
     threshold is **still scored**: a study over many triangles wants every
     split and a list of the doubtful ones, not an abort at the first. The
     failed thresholds are in ``Backtest.warnings`` and
-    ``Backtest.diagnostics()``; a model that cannot be fitted at all raises
-    ``ValueError``.
+    ``Backtest.diagnostics()``. A failed fit leaves NaN scores on that
+    diagonal and a message in ``Backtest.warnings``. If all fits fail,
+    the backtest raises ``ValueError``.
     
     Meyers' own statistic, the percentile of the outcome in the predictive
     distribution of the ultimate, comes from a fit on the whole upper
@@ -46645,8 +49873,8 @@ def diagonal_backtest(triangle: Triangle, column: str, models: Any, n_diagonals:
         given without ``premium``; if a ``CompartmentalCandidate`` was built
         on another triangle or paid column than ``triangle`` and ``column``;
         if the triangle has several segments or
-        lacks the column; if a diagonal cannot be held out; or if a model
-        cannot be fitted.
+        lacks the column; if a diagonal cannot be held out; or if every
+        fit fails.
     TypeError
         If a model is not a ``BayesOdp``, a ``Meyers``, a
         ``GlmCandidate`` or a ``CompartmentalCandidate``.
@@ -46990,6 +50218,92 @@ def eventual_ruin(severity: Grid, rho: float |None = None, *, loss_ratio: float 
     0.156
     """
 
+def expand_correlation(classes: Sequence[Sequence[float]], class_of: Sequence[int], within: Any) -> dict:
+    """
+    The correlation matrix between the members of classes, from a matrix
+    between the classes and the correlation between two members of one
+    class.
+    
+    Entry ``(i, j)`` of the result is 1 on the diagonal, ``within[c]`` for
+    two different members of the same class ``c``, and ``classes[c][d]`` for
+    members of the different classes ``c`` and ``d``. A class may have no
+    member; its row of ``classes`` and its value of ``within`` are then not
+    used, and neither is the value of ``within`` for a class with one
+    member.
+    
+    Whether the result is positive definite is reported and is not an error,
+    so a matrix that is not can be passed to ``nearest_correlation`` on
+    purpose. Its eigenvalues are ``1 - within[c]``, ``n_c - 1`` times for
+    each class of ``n_c`` members, and those of the reduced matrix ``B``
+    over the classes that have members, with
+    ``B[c][c] = 1 + (n_c - 1) * within[c]`` and
+    ``B[c][d] = sqrt(n_c * n_d) * classes[c][d]``. So it is positive
+    definite exactly when ``within[c] < 1`` for every class with two or more
+    members and ``B`` is positive definite. The flag is decided from that
+    rule, so within rounding of the boundary a copula's own factorisation of
+    the matrix can decide the other way.
+    
+    Parameters
+    ----------
+    classes : list of list of float
+        The correlation matrix between the classes, as rows or a 2-d array:
+        exactly symmetric, with a diagonal of exactly 1 and entries in
+        ``[-1, 1]``. It need not be positive definite.
+    class_of : list of int
+        The class of each member, in member order: an index into ``classes``
+        that counts from zero.
+    within : float or list of float
+        The correlation between two members of one class, in ``[-1, 1]``:
+        one value for every class, or one value per class.
+    
+    Returns
+    -------
+    dict
+        ``matrix`` (a 2-d array with one row per member: exactly symmetric,
+        a diagonal of exactly 1), ``is_positive_definite`` and ``defect``:
+        ``None`` when the matrix is positive definite, else the first of
+        three reasons that applies, in words. A class with two or more
+        members has a within-class correlation of 1; a within-class
+        correlation is at or below ``-1 / (n - 1)`` for its class of ``n``
+        members; or the correlations between classes are too strong for
+        those within them, or for one another (the reduced matrix is not
+        positive definite).
+    
+    Raises
+    ------
+    ValueError
+        If ``classes`` is not square, is empty, has an entry that is not
+        finite or not in ``[-1, 1]``, a diagonal that is not 1 or is not
+        symmetric; if ``within`` is a sequence that does not hold one value
+        per class, or a value of it is not finite or not in ``[-1, 1]``; if
+        ``class_of`` is empty or holds an index below zero or at or above
+        the number of classes.
+    TypeError
+        If ``within`` is neither a number nor a sequence of numbers.
+    
+    Examples
+    --------
+    >>> from prospicio.risk import GaussianCopula, expand_correlation, nearest_correlation
+    >>> classes = [[1.0, 0.3], [0.3, 1.0]]
+    >>> expanded = expand_correlation(classes, [0, 0, 1], 0.5)
+    >>> expanded["matrix"].tolist()
+    [[1.0, 0.5, 0.3], [0.5, 1.0, 0.3], [0.3, 0.3, 1.0]]
+    >>> expanded["is_positive_definite"], expanded["defect"]
+    (True, None)
+    >>> GaussianCopula(expanded["matrix"]).dim
+    3
+    
+    Two classes of two members, with 0.1 within a class and 0.9 between the
+    classes, is not a correlation matrix. It is returned all the same, and
+    can be repaired:
+    
+    >>> bad = expand_correlation([[1.0, 0.9], [0.9, 1.0]], [0, 0, 1, 1], [0.1, 0.1])
+    >>> bad["is_positive_definite"], "reduced matrix" in bad["defect"]
+    (False, True)
+    >>> GaussianCopula(nearest_correlation(bad["matrix"])["matrix"]).dim
+    4
+    """
+
 def experience_ratio_modification(subject_loss_cost: Sequence[float], unreported_share: Sequence[float], year: Sequence[int], loss: Sequence[float], alae: Sequence[float], maximum_single_limit: float, expected_ratio: float, credibility: float, detrend_factor: Sequence[float] |None = None) -> dict:
     """
     The experience modification of the general liability experience ratio
@@ -47094,7 +50408,7 @@ def f_test(small: GlmFit, big: GlmFit) -> dict:
         If the models differ in rows or ``big`` has no more coefficients.
     """
 
-def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundReport]:
+def fft(frequency: Any, severity: Grid, points: int, *, source: Any |None = None, zero_index: int |None = None) -> tuple[Grid, CompoundReport]:
     """
     Aggregate loss ``S = X_1 + ... + X_N`` by fast Fourier transform.
     
@@ -47112,6 +50426,12 @@ def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundRepo
     frequency : Poisson, NegativeBinomial or Binomial
     severity : Grid
     points : int
+    zero_index : int, optional
+        Points below zero in the output. By default the relative position
+        of zero follows the input grid.
+    source : severity, optional
+        Original law before discretization. With it, ``report.validation``
+        checks the severity and aggregate against its moments.
     
     Returns
     -------
@@ -47123,7 +50443,7 @@ def fft(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundRepo
         If ``points`` is 0.
     """
 
-def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ...) -> tuple[Grid, CompoundReport, GridSize]:
+def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ..., *, signed: bool = False) -> tuple[Grid, CompoundReport, GridSize]:
     """
     The compound distribution by FFT on the grid ``recommend_grid``
     chooses, the severity discretized by rounding.
@@ -47141,6 +50461,9 @@ def fft_auto(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_st
     log2 : int, default 16
     p : float, default 1 - 1e-5
     p_star : float, default 1 - 1e-12
+    
+    signed : bool
+        Size a two-sided grid, including a mean near or below zero.
     
     Returns
     -------
@@ -47495,6 +50818,97 @@ def fit_severity(family: str, losses: Sequence[float], reporting_thresholds: Seq
     >>> y = [120.0, 300.0, 450.0, 800.0, 1500.0, 2600.0, 4000.0]
     >>> fit = fit_severity("lognormal", y)
     >>> round(fit.parameters["meanlog"], 6) == round(sum(map(math.log, y)) / 7, 6)
+    True
+    """
+
+def fit_targets(family: str, *, mean: float |None = None, std_dev: float |None = None, cv: float |None = None, skewness: float |None = None, excess_kurtosis: float |None = None, quantiles: dict |None = None, weights: dict |None = None, start: Sequence[float] |None = None, wrappers: list |None = None) -> TargetFit:
+    """
+    Fit of a lognormal, gamma, Weibull, Burr, Lomax, loglogistic or
+    exponential severity to target statistics, by minimizing
+    ``sum(w * ((fitted - target) / target) ** 2)``, for when there are
+    summary figures and no data. The error is relative, so a target of zero
+    is refused. At least as many targets with a positive weight as the
+    family has parameters are needed, and one of them a mean, a standard
+    deviation or a quantile, which fix the scale.
+    
+    The skewness and the excess kurtosis exist in closed form for these
+    families; a candidate at which a targeted moment does not exist (a
+    Burr whose ``alpha * gamma`` is at most 3 has no skewness) is not a fit,
+    and neither is one at which rounding may leave an error above 1e-6 in a
+    targeted statistic (``TargetFit.statistic``). The fit that is returned
+    need not meet the targets: read ``TargetFit.objective`` and
+    ``TargetFit.rows``.
+    
+    With ``wrappers`` the family stands under a truncation to a window, a
+    scale and a shift or policy limits, whose terms are given and stay as
+    they are: the targets are then statistics of the wrapped loss (the mean
+    and a percentile of losses above a deductible and capped at a limit,
+    say) and the fit estimates the family's parameters inside the wrappers.
+    Under a truncation or policy limits the skewness and the excess
+    kurtosis integrate the survival function at every candidate. A candidate
+    under which a truncation's window holds less than about 1e-8 of the
+    probability on its side of the candidate's median keeps too few digits
+    and is not a fit; the fit fails if every start is one, and the narrower
+    the window, the longer the fit.
+    
+    Parameters
+    ----------
+    family : {"lognormal", "gamma", "weibull", "burr", "lomax", "loglogistic", "exponential"}
+    mean, std_dev, cv : float, optional
+        Positive targets: the mean, the standard deviation and the
+        coefficient of variation.
+    skewness, excess_kurtosis : float, optional
+        Targets, not zero.
+    quantiles : dict of float to float, optional
+        Positive targets by probability, strictly between 0 and 1.
+    weights : dict, optional
+        A weight (not negative, 1 by default) by statistic name (``"mean"``,
+        ``"std_dev"``, ``"cv"``, ``"skewness"``, ``"excess_kurtosis"``) or,
+        for a quantile, by its probability. A key that names no target is an
+        error.
+    start : list of float, optional
+        Starting parameters in the family's order, tried before the starts
+        built from the targets.
+    wrappers : list of dict, optional
+        Fixed wrappers, applied to the family in the order given. Each is a
+        dict with ``"kind"`` and that kind's terms:
+        ``{"kind": "truncated", "lower": ..., "upper": ...}`` (the loss
+        given ``lower < X <= upper``, as ``Truncated``; ``upper`` may be
+        ``inf``), ``{"kind": "affine", "scale": ..., "shift": ...}``
+        (``scale * X + shift``, as ``Affine``; the shift may be negative,
+        and the mean and quantile targets stay positive under it) and
+        ``{"kind": "policy_limits", "limits": [...], "weights": [...]}``
+        (``min(X, L)`` with the limit drawn by weight, as ``PolicyLimits``).
+    
+    Returns
+    -------
+    TargetFit
+    
+    Raises
+    ------
+    ValueError
+        For an invalid target or wrapper (a window that has no probability,
+        weights that do not match the limits), before any fitting, and when
+        no start has a finite objective.
+    
+    Examples
+    --------
+    A lognormal with mean 100 and coefficient of variation 1 has skewness 4:
+    
+    >>> from prospicio.distributions import fit_targets
+    >>> fit = fit_targets("lognormal", mean=100.0, cv=1.0)
+    >>> round(fit.statistic("skewness"), 6)
+    4.0
+    
+    Losses capped at 250 with a mean of 100 after the cap: the exponential
+    before the cap has a larger mean, and the fitted distribution is the
+    capped one.
+    
+    >>> cap = {"kind": "policy_limits", "limits": [250.0], "weights": [1.0]}
+    >>> fit = fit_targets("exponential", mean=100.0, wrappers=[cap])
+    >>> round(fit.distribution.mean(), 6)
+    100.0
+    >>> fit.inner.mean() > 100.0
     True
     """
 
@@ -48871,6 +52285,51 @@ def monthly_patterns(written: Sequence[float], pattern: PaymentPattern, policy_m
     1.0
     """
 
+def monthly_patterns_from_json(text: str) -> tuple[list[float], list[float], list[float]]:
+    """
+    Reads a document written by ``monthly_patterns_to_json``.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    tuple of list of float
+        ``(written, earned, paid)``.
+    
+    Raises
+    ------
+    ValueError
+        For malformed JSON, another format, a ``format_version`` other than
+        1, or patterns that are empty, of different lengths or not finite.
+    """
+
+def monthly_patterns_to_json(written: Sequence[float], earned: Sequence[float], paid: Sequence[float]) -> str:
+    """
+    The monthly written, earned and paid patterns as a versioned JSON
+    document (format ``risk_rs.monthly_patterns``), numbers bit for bit:
+    the object a ``DealRun``'s document nests. ``monthly_patterns_from_json``
+    reads it back.
+    
+    Parameters
+    ----------
+    written, earned, paid : list of float
+        Cumulative monthly shares, finite and of one length, as
+        ``monthly_patterns`` returns them.
+    
+    Returns
+    -------
+    str
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import monthly_patterns_from_json, monthly_patterns_to_json
+    >>> text = monthly_patterns_to_json([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+    >>> monthly_patterns_from_json(text)
+    ([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+    """
+
 def murphy(y: Sequence[float], pred: Sequence[float], family: str = "gaussian", weights: Sequence[float] |None = None, theta: float |None = None, power: float |None = None) -> dict[str, float]:
     """
     The CORP decomposition of a family's mean deviance (the squared error
@@ -48947,6 +52406,85 @@ def mvn_cdf(upper: Sequence[float], correlation: Sequence[Sequence[float]], lowe
     (True, True)
     """
 
+def nearest_correlation(matrix: Sequence[Sequence[float]], *, min_eigenvalue: float = 1e-8, tolerance: float = 1e-10, max_iterations: int = 1000) -> dict:
+    """
+    The nearest correlation matrix to ``matrix`` that a copula accepts, and
+    how far it is from the matrix given.
+    
+    A correlation matrix set by judgement, entry by entry, or put together
+    from blocks is often not positive definite, and ``GaussianCopula`` and
+    ``StudentTCopula`` refuse it. This returns the nearest matrix in the
+    Frobenius norm that is symmetric, has a unit diagonal and has every
+    eigenvalue at or above ``min_eigenvalue``, by Higham's alternating
+    projections with Dykstra's correction (Higham 2002, "Computing the
+    nearest correlation matrix: a problem from finance", IMA Journal of
+    Numerical Analysis 22), without weights. Nothing repairs a matrix
+    silently: the copulas keep refusing an invalid one.
+    
+    With ``min_eigenvalue=0`` the result is Higham's, which is singular
+    whenever the matrix given, made symmetric and with its diagonal set to
+    1, is not positive semi-definite, so the copulas refuse it or accept it
+    only by rounding; the small positive default makes it positive definite.
+    The eigenvalues of the result are at or above ``min_eigenvalue`` to
+    rounding, also when ``max_iterations`` was reached. Its entries are
+    right to about ``tolerance``, or to about ``1e-15`` times the largest
+    absolute entry of the matrix given where that is more.
+    
+    A matrix that passes already (symmetric, a diagonal of exactly 1,
+    entries in ``[-1, 1]``, the smallest eigenvalue at or above
+    ``min_eigenvalue``) comes back bit for bit, with ``changed`` false and
+    no iterations, and so does a result given back with the same
+    ``min_eigenvalue``. That test is against ``min_eigenvalue``, not against
+    the copulas' own: a positive definite matrix whose smallest eigenvalue
+    is ``1e-9`` is moved under the default.
+    
+    Parameters
+    ----------
+    matrix : list of list of float
+        Square, as rows or a 2-d array. It need not be symmetric or have a
+        unit diagonal: the iteration starts from ``(A + A.T) / 2`` with its
+        diagonal set to 1, which has the same nearest matrix.
+    min_eigenvalue : float, default 1e-8
+        The floor on the eigenvalues of the result, in ``[0, 1)``.
+    tolerance : float, default 1e-10
+        In ``(0, 1)``. The iteration stops when the change of its
+        unit-diagonal iterate over a sweep and that iterate's distance from
+        the one with the eigenvalues raised are each at most this share of
+        the iterate's Frobenius norm.
+    max_iterations : int, default 1000
+        The most sweeps. Reaching it is not an error: ``converged`` is
+        false and the last iterate is returned, brought to the floor.
+    
+    Returns
+    -------
+    dict
+        ``matrix`` (a 2-d array: symmetric, a diagonal of exactly 1),
+        ``distance`` (the Frobenius norm of the change from the matrix as
+        given), ``max_change`` (the largest absolute change of an entry),
+        ``min_eigenvalue_before`` (of ``(A + A.T) / 2``),
+        ``min_eigenvalue_after`` (of the result), ``iterations``,
+        ``converged`` and ``changed``.
+    
+    Raises
+    ------
+    ValueError
+        If the matrix is not square, is empty or has an entry that is not
+        finite, ``min_eigenvalue`` is not in ``[0, 1)``, ``tolerance`` is not
+        in ``(0, 1)``, or ``max_iterations`` is zero.
+    
+    Examples
+    --------
+    >>> from prospicio.risk import GaussianCopula, nearest_correlation
+    >>> a = [[1.0, 0.9, 0.9], [0.9, 1.0, -0.9], [0.9, -0.9, 1.0]]
+    >>> near = nearest_correlation(a)
+    >>> near["matrix"].round(6).tolist()
+    [[1.0, 0.5, 0.5], [0.5, 1.0, -0.5], [0.5, -0.5, 1.0]]
+    >>> round(near["distance"], 6), round(near["min_eigenvalue_before"], 6)
+    (0.979796, -0.8)
+    >>> near["converged"], near["changed"], GaussianCopula(near["matrix"]).dim
+    (True, True, 3)
+    """
+
 def normalized_gini(y: Sequence[float], pred: Sequence[float], exposure: Sequence[float] |None = None) -> float:
     """
     The normalized Gini: ``gini`` over the Gini of a perfect ranking (rows
@@ -48990,6 +52528,36 @@ def npv(flows: Sequence[Sequence[float]], times: Sequence[float], rate: float, *
     >>> from prospicio.pricing import npv
     >>> [abs(round(v, 12)) for v in npv([[-100.0, 121.0]], [0.0, 2.0], 0.1)]
     [0.0]
+    """
+
+def npv_deflated(flows: Sequence[Sequence[float]], deflators: Any) -> list[float]:
+    """
+    Net present value of monthly flows using one path per simulation.
+    
+    Supply monthly ESG ``Scenarios``, a ``PredictiveDistribution`` with
+    integer ``step`` or ``month`` keys, or a matrix of monthly discount factors.
+    Match rows by simulation order. Both series start at month zero.
+    Paths may extend past the last month of ``flows``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_deflated
+    >>> npv_deflated([[-10, 12], [-10, 12]], [[1, 0.75], [1, 1.0]])
+    [-1.0, 2.0]
+    """
+
+def npv_with(flows: Sequence[Sequence[float]], discount: Any) -> list[float]:
+    """
+    Net present value of each row of monthly flows on a shared curve.
+    
+    ``flows`` starts at month zero. ``discount(t)`` returns a positive
+    discount factor at time ``t`` in years. It runs once per column.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import npv_with
+    >>> npv_with([[-10, 12]], lambda years: 1 - 3 * years)
+    [-1.0]
     """
 
 def occurrence_cession_statistics(frequency: Any, severity: Grid, layers: Sequence[tuple[float, float, float]]) -> CessionStatistics:
@@ -49172,6 +52740,69 @@ def occurrence_source(frequency: Any, severity: Grid, occurrence: Tower, points:
     0.8
     """
 
+def paid_patterns_by_class(losses: PredictiveDistribution, patterns: dict, fallback_weights: Sequence[float], *, dim: str = "class", incremental: bool = False) -> list[list[float]]:
+    """
+    The paid pattern of each simulation when each class of business pays
+    its losses by its own pattern (#1344): the average of the class
+    patterns weighted by each class's share of the simulation's loss.
+    
+    If class ``c`` has loss ``L_c`` in a simulation and has paid the share
+    ``p_c(t)`` by the end of month ``t``, the simulation has paid
+    ``sum(L_c p_c(t))``, so its pattern is ``sum(L_c p_c(t)) / sum(L_c)``.
+    That is exact, since payments are linear in the losses. The result is
+    the ``paid_patterns`` of ``CashflowTerms.run``, one row a simulation,
+    whose ``u`` must then be each simulation's total loss over the classes
+    divided by the terms' premium.
+    
+    Parameters
+    ----------
+    losses : PredictiveDistribution
+        One simulation a row, as ``prospicio.aggregate.attritional_losses``
+        gives them. The columns that share a label on ``dim`` are one class
+        and are added. A class whose columns cancel has no loss in the
+        simulation: one with several columns whose total is within
+        ``n * eps`` times the sum of the columns' sizes of zero, on either
+        side (``n`` its number of columns, ``eps`` 2.2e-16). Columns of
+        0.3, -0.1 and -0.2 add to -2.8e-17 in floating point and are no
+        loss, not a negative one; a true net loss of that size is taken
+        as no loss too.
+    patterns : dict
+        Each class's monthly cumulative paid pattern by the class's label,
+        all of one length, non-decreasing and ending at the same share.
+    fallback_weights : list of float
+        One per class in the order of ``patterns``, for a simulation whose
+        total loss is zero, which has no pattern by the formula: the
+        premiums, say. Finite, not negative and not all zero.
+    dim : str, default "class"
+        The dimension of ``losses`` that holds the class.
+    incremental : bool, default False
+        If true, supply per-class monthly increments. The resulting
+        cumulative patterns must be non-decreasing and end at the same share.
+    
+    Returns
+    -------
+    list of list of float
+        One paid pattern a simulation, in the simulations' order.
+    
+    Raises
+    ------
+    ValueError
+        If ``losses`` has no dimension ``dim``, a class of the losses has no
+        pattern, a pattern names no class of the losses, a class's loss is
+        negative in a simulation by more than the bound for columns that
+        cancel, or the patterns or the weights are not as described.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import PredictiveDistribution
+    >>> from prospicio.pricing import paid_patterns_by_class
+    >>> losses = PredictiveDistribution(["class"], [("motor",), ("liability",)],
+    ...                                 [[100.0, 0.0], [100.0, 100.0], [0.0, 0.0]])
+    >>> patterns = {"motor": [0.5, 1.0], "liability": [0.2, 1.0]}
+    >>> paid_patterns_by_class(losses, patterns, [3.0, 1.0])
+    [[0.5, 1.0], [0.35, 1.0], [0.425, 1.0]]
+    """
+
 def panjer(frequency: Any, severity: Grid, points: int) -> tuple[Grid, CompoundReport]:
     """
     Aggregate loss ``S = X_1 + ... + X_N`` by Panjer's recursion.
@@ -49310,6 +52941,45 @@ def per_risk_inuring(layer: Layer, years: Sequence[Sequence[Sequence[float]]], e
     ([10.0], [25.0])
     >>> Tower([Layer("Cat", 20.0, 10.0)]).ceded(r["net"].events(0))
     [15.0]
+    """
+
+def per_risk_inuring_events(layer: Layer, events: EventSet, event_limit: float |None = None) -> dict:
+    """
+    ``per_risk_inuring`` on an event set whose losses are risks' losses and
+    whose occurrence ids (``EventSet.with_occurrence_ids``) group the risks
+    hit by one event (#1383); a risk without an id is an event of its own.
+    
+    Each risk's recovery is ``layer``'s occurrence terms on its loss; an
+    event's recoveries are summed and capped at ``event_limit``; the
+    layer's annual terms then use up the events' capped recoveries in order,
+    at its share. Each event's cession is split back to its risks pro rata
+    to their recoveries. The net keeps each risk's labels and id, so a cat
+    tower on it reads each event net across classes and splits its result
+    by class.
+    
+    Parameters
+    ----------
+    layer : Layer
+    events : EventSet
+        Without an aggregate part.
+    event_limit : float, optional
+        The most the layer recovers from one event, at 100%.
+    
+    Returns
+    -------
+    dict
+        ``ceded`` (each year's cession), ``ceded_events`` (each risk's
+        cession, risks ceding nothing left out) and ``net`` (each risk's
+        net loss), the last two ``EventSet``.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import EventSet
+    >>> from prospicio.reinsurance import Layer, per_risk_inuring_events
+    >>> e = EventSet.from_years([[12.0, 8.0, 15.0]]).with_occurrence_ids([1, 1, 1])
+    >>> r = per_risk_inuring_events(Layer("PR", 5.0, 5.0), e, event_limit=10.0)
+    >>> r["ceded"], r["net"].occurrence_losses(0)
+    ([10.0], [25.0])
     """
 
 def permutation(n: int, seed: int, stream: int = 0) -> list[int]:
@@ -49567,6 +53237,37 @@ def premium_based_expenses(ratios: Sequence[float], fixed_shares: Sequence[float
     (0.03, 0.13)
     """
 
+def premium_patterns_by_class(premiums: dict, written: dict, earned: dict, paid: Sequence[float], *, incremental: bool = False) -> tuple[list[float], list[float], list[float]]:
+    """
+    Weight class written and earned patterns by premium.
+    
+    Parameters
+    ----------
+    premiums : dict
+        Non-negative premium per class with a positive total.
+    written, earned : dict
+        Monthly shares keyed by the same classes as ``premiums``, in any order.
+        Each schedule has the length of ``paid``. Partial earning is allowed.
+    paid : list of float
+        The deal's cumulative paid pattern, passed through unchanged.
+    incremental : bool, default False
+        If true, add each class's monthly written and earned increments
+        before weighting. Otherwise supply cumulative shares.
+    
+    Returns
+    -------
+    tuple of three lists
+        Cumulative written, earned and paid shares for ``CashflowTerms``.
+        For paid patterns weighted by simulated losses, use ``paid_patterns_by_class``.
+    
+    Examples
+    --------
+    >>> from prospicio.pricing import premium_patterns_by_class
+    >>> premium_patterns_by_class({"a": 3, "b": 1}, {"a": [1, 1], "b": [0, 1]},
+    ...                           {"b": [0, 0.5], "a": [0.5, 1]}, [0, 1])
+    ([0.75, 1.0], [0.375, 0.875], [0.0, 1.0])
+    """
+
 def price(losses: Any, assets: Distortion, *, cost_of_capital: float |None = None, distortion: Distortion |None = None) -> Price:
     """
     Risk-loaded price of a cover from its simulated losses.
@@ -49758,6 +53459,44 @@ def product_limit(losses: Sequence[float], reporting_thresholds: Sequence[float]
     [0.75, 0.5, 0.25, 0.0]
     """
 
+def provenance_from_json(text: str) -> dict:
+    """
+    A provenance record read from a document written by
+    ``PredictiveDistribution.provenance_to_json``, as the dict
+    ``PredictiveDistribution.provenance`` returns: ``model``,
+    ``parameters``, ``seed``, ``stream_scheme``, ``samplers``, ``versions``,
+    ``input_hash`` and ``build``. The random number seed is an int, exact for every
+    64-bit value; ``parameters``, ``samplers`` and ``versions`` are lists of
+    ``(name, value)`` pairs, so two parameters of the same name are both
+    kept. A missing or ``null`` optional key reads as ``None``.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    dict
+    
+    Raises
+    ------
+    ValueError
+        If the text is not such a document, is of another format, or has a
+        ``format_version`` that is missing, 0 or newer than 1.
+    
+    Examples
+    --------
+    >>> from prospicio.distributions import provenance_from_json
+    >>> text = (
+    ...     '{"format": "risk_rs.provenance", "format_version": 1, "model": "m",'
+    ...     ' "parameters": [["layer", "1"], ["layer", "2"]],'
+    ...     ' "seed": "18446744073709551615", "versions": [["prospicio-prob", "0.6.0"]]}'
+    ... )
+    >>> p = provenance_from_json(text)
+    >>> p["seed"], p["parameters"]
+    (18446744073709551615, [('layer', '1'), ('layer', '2')])
+    """
+
 def pseudo_bma_weights(lpd: Sequence[Sequence[float]], bootstrap: bool = True, n_draws: int = 1000, seed: int = 0) -> list[float]:
     """
     Pseudo-BMA weights, ``w_k`` proportional to ``exp(elpd_k)``; with
@@ -49882,7 +53621,7 @@ def recalibrate(pred: Sequence[float], y: Sequence[float], weights: Sequence[flo
     [0.1, 1.0, 2.0]
     """
 
-def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ...) -> GridSize:
+def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ..., p_star: float = ..., *, signed: bool = False) -> GridSize:
     """
     A grid for the compound distribution of ``frequency`` claims of
     ``severity``, as ``aggregate`` sizes one when no bucket is given: the
@@ -49899,6 +53638,9 @@ def recommend_grid(frequency: Any, severity: Any, log2: int = 16, p: float = ...
         At most ``2**log2`` points.
     p : float, default 1 - 1e-5
     p_star : float, default 1 - 1e-12
+    
+    signed : bool
+        Size a two-sided grid, including a mean near or below zero.
     
     Returns
     -------
@@ -49968,6 +53710,17 @@ def reliability(y: Sequence[float], pred: Sequence[float], weights: Sequence[flo
     list of dict
         ``lo``, ``hi``, ``mean_pred``, ``mean_actual``, ``weight`` and
         ``count`` per band.
+    """
+
+def reserving_versions() -> dict[str, str]:
+    """
+    Crate versions to record alongside a deterministic reserving fit.
+    
+    Returns
+    -------
+    dict of str to str
+        Versions of the running engine, keyed by Rust crate name. Store
+        the dictionary at fit time to preserve it across upgrades.
     """
 
 def risk_ratios(dist: Any, *, threshold: float = 0.0, sortino: str = "downside_deviation", omega: str = "partial_moments", tvar_levels: Sequence[float] |None = None, tvar: str = "exact") -> dict:
@@ -50842,7 +54595,7 @@ def stacking_weights(lpd: Sequence[Sequence[float]]) -> list[float]:
     [0.5, 0.5]
     """
 
-def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
+def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence[float] |None = None, sd_multiples: Sequence[float] |None = None, var_excess_levels: Sequence[float] |None = None, tvar_excess_levels: Sequence[float] |None = None, quantile: str = "inverted_cdf", tvar: str = "exact") -> dict:
     """
     A results table's statistics in one call, under stated conventions.
     
@@ -50852,6 +54605,14 @@ def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence
     each percentile, ``"TVaR <q>"`` for each TVaR level and ``"Mean + <k>
     SD"``, ``"Mean - <k> SD"`` for each multiple, with levels in percent as
     given, so the names are stable keys to join on.
+    
+    The excess of a percentile or of a TVaR over the mean (the 99.5th
+    percentile less the expected loss, say) is a cell too:
+    ``"Percentile <q> - Mean"`` for each of ``var_excess_levels``, after the
+    percentiles, and ``"TVaR <q> - Mean"`` for each of
+    ``tvar_excess_levels``, after the TVaRs, read under ``quantile`` and
+    ``tvar`` as ``Sampled.var_excess`` and ``Sampled.tvar_excess`` read
+    them.
     
     Parameters
     ----------
@@ -50863,6 +54624,12 @@ def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence
         In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
     sd_multiples : list of float, optional
         By default 1, 2 and 3.
+    var_excess_levels : list of float, optional
+        The levels, in percent, of the percentiles reported less the mean;
+        none by default. They need not be among ``percentiles``.
+    tvar_excess_levels : list of float, optional
+        The levels, in percent, of the TVaRs reported less the mean; none
+        by default. They need not be among ``tvar_levels``.
     quantile : str
         ``"inverted_cdf"`` (the default, ``Sampled.var``'s), ``"linear"``
         (numpy's default, R ``type = 7``) or ``"kth_largest"`` (the ``k``-th
@@ -50893,6 +54660,10 @@ def statistics(dist: Any, percentiles: Sequence[float], *, tvar_levels: Sequence
     ...                 quantile="linear", tvar="linear")
     >>> st["Percentile 50"], st["TVaR 50"]
     (2.5, 3.25)
+    >>> st = statistics([1.0, 2.0, 3.0, 10.0], [75], tvar_levels=[50],
+    ...                 var_excess_levels=[75], tvar_excess_levels=[50])
+    >>> st["Mean"], st["Percentile 75 - Mean"], st["TVaR 50 - Mean"]
+    (4.0, -1.0, 2.5)
     """
 
 def target_encode(values: Sequence[str], y: Sequence[float], expected: Sequence[float], splits: Sequence[tuple[Sequence[int], Sequence[int]]], k: float, exposure: Sequence[float] |None = None) -> tuple[list[float], TargetEncoding]:
@@ -51245,7 +55016,7 @@ def ulae_kittel(paid_ulae: Sequence[float], paid: Sequence[float], incurred: Seq
     UlaeEstimate
     """
 
-def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: float = 1e-4) -> Validation:
+def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: float = 1e-4, *, zero_index: int = 0) -> Validation:
     """
     The verdict on the compound distribution of ``frequency`` claims of
     ``severity`` on the grid ``(step, points)``, as ``aggregate`` 2.1.0's
@@ -51264,6 +55035,9 @@ def validate_grid(frequency: Any, severity: Any, step: float, points: int, eps: 
     step : float
     points : int
     eps : float, default 1e-4
+    
+    zero_index : int
+        Number of points below zero. Zero keeps the nonnegative check.
     
     Returns
     -------
@@ -51361,6 +55135,34 @@ def weighted_quantile(y: Sequence[float], weights: Sequence[float], alpha: float
     >>> from prospicio.models import weighted_quantile
     >>> weighted_quantile([3.0, 1.0, 2.0], [1.0, 1.0, 2.0], 0.5)
     2.0
+    """
+
+def weighted_rmse(y: Sequence[float], pred: Sequence[float], weights: Sequence[float]) -> float:
+    """
+    Root mean squared error weighted by absolute amounts.
+    
+    A recovery counts by its size. Zero weights contribute nothing. All
+    three inputs must be finite and the same length, with at least one
+    nonzero weight.
+    
+    Parameters
+    ----------
+    y : list of float
+        Actual values.
+    pred : list of float
+        Predictions in row order.
+    weights : list of float
+        Signed amounts, for example actual increments.
+    
+    Returns
+    -------
+    float
+    
+    Examples
+    --------
+    >>> from prospicio.models import weighted_rmse
+    >>> weighted_rmse([1.0, -1.0], [0.0, 0.0], [0.0, -2.0])
+    1.0
     """
 
 def wiener_hopf(severity: Grid, wait: Any, rho: float |None = None, *, loss_ratio: float |None = None, points: int |None = None) -> RenewalRuin:
@@ -51481,6 +55283,37 @@ def year_fraction(year: int, month: int, day: int) -> float:
     2.5
     """
 
+def ylt_from_json(text: str) -> dict:
+    """
+    A year loss table from a document written by ``ylt_to_json``, as a dict
+    of the arguments of ``EventSet.from_ylt`` that describe it: ``years``,
+    ``losses``, ``slots``, ``times``, ``labels`` (a dict of dimension to
+    values, in the saved order), ``n_years``, ``source_hash`` and
+    ``occurrence_ids``, each ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
+    n_sims=...)`` expands it.
+    
+    Parameters
+    ----------
+    text : str
+    
+    Returns
+    -------
+    dict
+    
+    Raises
+    ------
+    ValueError
+        If the text is not such a document, is of another version, or holds
+        a table that the constructor or a builder refuses (with its
+        message).
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import ylt_from_json, ylt_to_json
+    >>> ylt_from_json(ylt_to_json([1, 2], [5.0, 7.0], source_hash="abc"))["source_hash"]
+    'abc'
+    """
+
 def ylt_hash(data: bytes) -> str:
     """
     A hash of a year loss table's file bytes, ``"blake3:<hex>"``, which
@@ -51499,6 +55332,58 @@ def ylt_hash(data: bytes) -> str:
     >>> from prospicio.aggregate import ylt_hash
     >>> ylt_hash(b"year,value").startswith("blake3:")
     True
+    """
+
+def ylt_to_json(years: Incomplete |Sequence[int], losses: Incomplete |Sequence[float], *, slots: Incomplete |Sequence[int] |None = None, times: Incomplete |Sequence[float] |None = None, labels: dict |None = None, n_years: int |None = None, source_hash: str |None = None, losses_negative: bool = False, occurrence_ids: Sequence[int |None] |None = None) -> str:
+    """
+    A year loss table as a JSON document, ``risk_rs.year_loss_table``
+    version 1: each row's year and loss, the number of years, and the
+    slots, times, labels and source hash when given, numbers bit for bit.
+    The arguments are those of ``EventSet.from_ylt`` that describe the
+    table; ``ylt_from_json`` reads the document back as those arguments.
+    
+    Parameters
+    ----------
+    years : sequence of int
+        Each row's year, from 1.
+    losses : sequence of float
+    slots : sequence of int, optional
+    times : sequence of float, optional
+        Each row's time of loss, a fraction of its year.
+    labels : dict of str to sequence of str, optional
+        A value per row for each dimension, in the dict's order.
+    n_years : int, optional
+        The number of years, at least the largest year; the largest year
+        without it.
+    source_hash : str, optional
+        A hash of the table's source (``ylt_hash``).
+    losses_negative : bool, default False
+        The losses are stored as negative numbers and are saved with their
+        sign flipped.
+    occurrence_ids : list of int or None, optional
+        Each row's occurrence id, ``None`` for a row that is its own
+        occurrence; the document is then version 2 (#1383).
+    
+    Returns
+    -------
+    str
+    
+    Raises
+    ------
+    ValueError
+        If the table's constructor or one of its builders refuses it. The
+        checks that only ``EventSet.from_ylt`` makes (rows unique by year,
+        slot and labels, the ``expected`` values) are not run.
+    
+    Examples
+    --------
+    >>> from prospicio.aggregate import EventSet, ylt_from_json, ylt_to_json
+    >>> text = ylt_to_json([2, 1, 2], [5.0, 1.0, 7.0], slots=[9, 1, 3], n_years=4)
+    >>> ylt = ylt_from_json(text)
+    >>> ylt["n_years"], ylt["slots"], ylt["labels"]
+    (4, [9, 1, 3], None)
+    >>> EventSet.from_ylt(**ylt, n_sims=8).events(1)
+    [7.0, 5.0]
     """
 
 def __getattr__(name: str) -> Incomplete: ...

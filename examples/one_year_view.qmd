@@ -10,7 +10,7 @@ execute:
   warning: false
 ---
 
-This document uses `prospicio` end to end from R. It is the R twin of [`one_year_view.ipynb`](one_year_view.ipynb), with the same data, seeds and model. Its numbers agree with the numbers of the notebook. It models three risks over the coming year, each with its own method, and then puts them together:
+This document uses `prospicio` end to end from R. It is the R twin of [`one_year_view.ipynb`](one_year_view.ipynb), with the same data, simulation settings and model. Its numbers agree with the numbers of the notebook. It models three risks over the coming year, each with its own method, and then puts them together:
 
 1. **Reserve risk**: the one-year view of the GenIns paid triangle. This is the claims development result over the coming year, from re-reserving inside an ODP bootstrap.
 2. **Fleet motor premium risk**: a Poisson GLM for claim frequency and a gamma GLM for severity on a policy file. They go into a collective model that carries the parameter uncertainty of the GLM.

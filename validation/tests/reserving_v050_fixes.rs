@@ -291,7 +291,6 @@ fn added_contracts_leave_the_accumulated_oci_where_it_was() {
     let four = DiscountCurve::flat(0.04).unwrap();
     let six = DiscountCurve::flat(0.06).unwrap();
     for current in [None, Some(DiscountCurve::flat(0.05).unwrap())] {
-        // At recognition, before any time passes.
         let mut group = Group::recognise(cover(), 20.0, four.clone(), options(4)).unwrap();
         close("oci at recognition", group.balances().accumulated_oci(), 0.0);
         group.add_contracts(cover(), 20.0, &six, vec![1.0; 4]).unwrap();

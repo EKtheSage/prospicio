@@ -14,6 +14,80 @@ impl From<TriangleInner> for Triangle {
     }
 }
 
+/// The long table of `Triangle$from_long()` and `triangle_report_rust()`,
+/// given to `f`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_long<T>(
+    key_names: Vec<String>,
+    keys: Vec<String>,
+    origin_year: &[i32],
+    origin_month: &[i32],
+    ages: &[f64],
+    valuation_year: &[i32],
+    valuation_month: &[i32],
+    development_is_valuation: bool,
+    names: Vec<String>,
+    values: &[f64],
+    origin_grain: &str,
+    development_grain: &str,
+    cumulative: bool,
+    f: impl FnOnce(&Long<'_>) -> prospicio_reserving::Result<T>,
+) -> Result<T> {
+    let origin = months(origin_year, origin_month, "origin")?;
+    let n = origin.len();
+    if keys.len() != n * key_names.len() {
+        return Err(Error::Other(format!(
+            "keys has {} entries, expected {n} rows times {} keys",
+            keys.len(),
+            key_names.len()
+        )));
+    }
+    let key_values: Vec<Vec<&str>> = (0..key_names.len())
+        .map(|k| {
+            keys[k * n..(k + 1) * n]
+                .iter()
+                .map(String::as_str)
+                .collect()
+        })
+        .collect();
+    let key_columns: Vec<(&str, &[&str])> = key_names
+        .iter()
+        .zip(&key_values)
+        .map(|(name, v)| (name.as_str(), v.as_slice()))
+        .collect();
+    if values.len() != n * names.len() {
+        return Err(Error::Other(format!(
+            "values has {} entries, expected {n} rows times {} columns",
+            values.len(),
+            names.len()
+        )));
+    }
+    let columns: Vec<(&str, &[f64])> = names
+        .iter()
+        .enumerate()
+        .map(|(c, name)| (name.as_str(), &values[c * n..(c + 1) * n]))
+        .collect();
+    let valuations;
+    let lags: Vec<Lag>;
+    let development = if development_is_valuation {
+        valuations = months(valuation_year, valuation_month, "development")?;
+        DevelopmentColumn::Valuation(&valuations)
+    } else {
+        lags = ages.iter().map(|&a| age(a)).collect::<Result<_>>()?;
+        DevelopmentColumn::Age(&lags)
+    };
+    f(&Long {
+        keys: &key_columns,
+        origin: &origin,
+        development,
+        values: &columns,
+        origin_grain: grain(origin_grain, "origin_grain")?,
+        development_grain: grain(development_grain, "development_grain")?,
+        cumulative,
+    })
+    .map_err(to_r)
+}
+
 #[extendr]
 impl Triangle {
     /// Builds a triangle from a long table. `keys` holds the key columns
@@ -36,59 +110,22 @@ impl Triangle {
         development_grain: &str,
         cumulative: bool,
     ) -> Result<Self> {
-        let origin = months(origin_year, origin_month, "origin")?;
-        let n = origin.len();
-        if keys.len() != n * key_names.len() {
-            return Err(Error::Other(format!(
-                "keys has {} entries, expected {n} rows times {} keys",
-                keys.len(),
-                key_names.len()
-            )));
-        }
-        let key_values: Vec<Vec<&str>> = (0..key_names.len())
-            .map(|k| {
-                keys[k * n..(k + 1) * n]
-                    .iter()
-                    .map(String::as_str)
-                    .collect()
-            })
-            .collect();
-        let key_columns: Vec<(&str, &[&str])> = key_names
-            .iter()
-            .zip(&key_values)
-            .map(|(name, v)| (name.as_str(), v.as_slice()))
-            .collect();
-        if values.len() != n * names.len() {
-            return Err(Error::Other(format!(
-                "values has {} entries, expected {n} rows times {} columns",
-                values.len(),
-                names.len()
-            )));
-        }
-        let columns: Vec<(&str, &[f64])> = names
-            .iter()
-            .enumerate()
-            .map(|(c, name)| (name.as_str(), &values[c * n..(c + 1) * n]))
-            .collect();
-        let valuations;
-        let lags: Vec<Lag>;
-        let development = if development_is_valuation {
-            valuations = months(valuation_year, valuation_month, "development")?;
-            DevelopmentColumn::Valuation(&valuations)
-        } else {
-            lags = ages.iter().map(|&a| age(a)).collect::<Result<_>>()?;
-            DevelopmentColumn::Age(&lags)
-        };
-        let inner = TriangleInner::from_long(&Long {
-            keys: &key_columns,
-            origin: &origin,
-            development,
-            values: &columns,
-            origin_grain: grain(origin_grain, "origin_grain")?,
-            development_grain: grain(development_grain, "development_grain")?,
+        let inner = with_long(
+            key_names,
+            keys,
+            origin_year,
+            origin_month,
+            ages,
+            valuation_year,
+            valuation_month,
+            development_is_valuation,
+            names,
+            values,
+            origin_grain,
+            development_grain,
             cumulative,
-        })
-        .map_err(to_r)?;
+            TriangleInner::from_long,
+        )?;
         Ok(Self { inner })
     }
 
@@ -392,6 +429,34 @@ impl Triangle {
             .into())
     }
 
+    /// Append a linear combination of the named measures.
+    fn with_linear_column(
+        &self,
+        name: &str,
+        columns: Vec<String>,
+        weights: &[f64],
+    ) -> Result<Self> {
+        if columns.len() != weights.len() {
+            return Err(Error::Other("give one coefficient per column".into()));
+        }
+        let terms: Vec<_> = columns
+            .iter()
+            .zip(weights)
+            .map(|(k, &w)| (k.as_str(), w))
+            .collect();
+        Ok(self
+            .inner
+            .with_linear_column(name, &terms)
+            .map_err(to_r)?
+            .into())
+    }
+
+    /// Observations through the given valuation month.
+    fn as_at(&self, year: i32, month: i32) -> Result<Self> {
+        let cutoff = months(&[year], &[month], "valuation")?[0];
+        Ok(self.inner.as_at(cutoff).map_err(to_r)?.into())
+    }
+
     /// The ages up to `age` months (a whole number, 0 or more).
     fn max_age(&self, age: i32) -> Result<Self> {
         let age = u32::try_from(age).map_err(|_| Error::Other("`age` must be 0 or more".into()))?;
@@ -501,9 +566,33 @@ impl Triangle {
             &ldf,
             self.inner.origin_grain(),
         )?
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(ChainLadderFit { inner })
+    }
+
+    /// Which link ratios of `column` in a single-segment triangle the
+    /// averages keep (`Development::kept_links`) under `average`,
+    /// `sigma_interpolation` and the exclusions `excl`: a list of `kept`,
+    /// row-major over origins, and `n_links`, the links per origin.
+    fn kept_links(
+        &self,
+        column: &str,
+        average: &str,
+        sigma_interpolation: &str,
+        excl: Robj,
+        ldf: Robj,
+    ) -> Result<Robj> {
+        let rows = development(
+            average,
+            sigma_interpolation,
+            &excl,
+            selected_pattern(&ldf, self.inner.origin_grain())?,
+        )?
+        .kept_links_by_age(&self.inner, column, &age_estimators(&excl)?)
+        .map_err(to_r)?;
+        let n_links = rows.first().map_or(0, Vec::len) as i32;
+        Ok(list!(kept = rows.concat(), n_links = n_links).into())
     }
 
     /// A development curve (`development_curve()`) fitted to the estimated
@@ -673,7 +762,7 @@ impl Triangle {
             tail_sigma: optional(tail_sigma),
             tail_std_err: optional(tail_std_err),
         }
-        .fit_segments(&self.inner, column)
+        .fit_segments_by_age(&self.inner, column, &age_estimators(&excl)?)
         .map_err(to_r)?;
         Ok(MackFit { inner })
     }
@@ -681,6 +770,7 @@ impl Triangle {
     /// The Munich chain ladder on the `paid` and `incurred` columns; each
     /// sigma interpolation is `"log-linear"` or `"mack"`, each tail a
     /// `ReservingTail`.
+    #[allow(clippy::too_many_arguments)]
     fn munich_chain_ladder(
         &self,
         paid: &str,
@@ -689,6 +779,7 @@ impl Triangle {
         sigma_incurred: &str,
         tail_paid: Robj,
         tail_incurred: Robj,
+        terminal_sigmas: Vec<f64>,
     ) -> Result<MunichFit> {
         let dev = |sigma: &str| -> Result<Development> {
             let sigma_interpolation = SigmaInterpolation::from_name(sigma).ok_or_else(|| {
@@ -705,7 +796,12 @@ impl Triangle {
             tail_paid: tail_arg(&tail_paid)?,
             tail_incurred: tail_arg(&tail_incurred)?,
         }
-        .fit_segments(&self.inner, paid, incurred)
+        .fit_segments_with_terminal_sigmas(
+            &self.inner,
+            paid,
+            incurred,
+            super::munich::terminal_pair(&terminal_sigmas)?,
+        )
         .map_err(to_r)?;
         Ok(MunichFit { inner })
     }
@@ -864,15 +960,15 @@ impl Triangle {
             n_periods,
             drop_high,
             drop_low,
+            exclude: link_exclusions(&excl)?,
             cell_levels,
             ..bootstrap(n_sims, seed, process, dependence)?
         };
-        let inner = if cells {
-            boot.fit_segments_with_cells(&self.inner, column)
-        } else {
-            boot.fit_segments(&self.inner, column)
-        }
-        .map_err(to_r)?;
+        let settings = age_estimators(&excl)?;
+        let inner = crate::progress::with_progress(|obs| {
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
+                .map_err(to_r)
+        })?;
         Ok(OdpBootstrapFit { inner })
     }
 
@@ -1319,15 +1415,18 @@ impl Triangle {
         }
         let refs: Vec<&dyn TriangleModel> =
             models.iter().map(|m| m as &dyn TriangleModel).collect();
-        let bt = diagonal_backtest(
-            &cells,
-            &refs,
-            whole(n_diagonals, "n_diagonals")? as usize,
-            whole(n_sims, "n_sims")? as usize,
-            whole(seed, "seed")?,
-            interval,
-        )
-        .map_err(to_r)?;
+        let bt = crate::progress::with_progress(|obs| {
+            diagonal_backtest_observed(
+                &cells,
+                &refs,
+                whole(n_diagonals, "n_diagonals")? as usize,
+                whole(n_sims, "n_sims")? as usize,
+                whole(seed, "seed")?,
+                interval,
+                obs,
+            )
+            .map_err(to_r)
+        })?;
         backtest_list(&cells, &bt)
     }
 
@@ -1820,12 +1919,11 @@ impl Triangle {
                 selected_pattern(&ldf, self.inner.origin_grain())?,
             )?
         };
-        let inner = if cells {
-            boot.fit_segments_with_cells(&self.inner, column)
-        } else {
-            boot.fit_segments(&self.inner, column)
-        }
-        .map_err(to_r)?;
+        let settings = age_estimators(&excl)?;
+        let inner = crate::progress::with_progress(|obs| {
+            boot.fit_segments_by_age_observed(&self.inner, column, &settings, cells, obs)
+                .map_err(to_r)
+        })?;
         Ok(MackBootstrapFit { inner })
     }
 
@@ -1862,7 +1960,8 @@ impl Triangle {
         spearman: Nullable<Vec<f64>>,
         ldf: Robj,
         bootstrap_ldf: bool,
-    ) -> Result<OneYearFit> {
+        years: Nullable<f64>,
+    ) -> Result<Robj> {
         let boot_tail = if bootstrap_tail {
             tail_arg(&tail)?
         } else {
@@ -1885,16 +1984,34 @@ impl Triangle {
             )?,
         )?;
         let dependence = segment_dependence(dependence, spearman)?;
-        let inner = OdpBootstrap {
+        let boot = OdpBootstrap {
             tail: boot_tail,
             tail_std_err: optional(tail_std_err),
             one_year_pattern: one_year_pattern(bootstrap_ldf),
             ..bootstrap(n_sims, seed, process, dependence)?
-        }
-        .one_year_segments(&self.inner, column, &method)
-        .map_err(to_r)?;
-        Ok(OneYearFit {
-            inner: OneYear::Odp(inner),
+        };
+        let settings = age_estimators(&excl)?;
+        let years = optional(years)
+            .map(|y| {
+                usize::try_from(whole(y, "years")?)
+                    .map_err(|_| Error::Other("years is too large".into()))
+            })
+            .transpose()?;
+        crate::progress::with_progress(|obs| {
+            if let Some(years) = years {
+                let inner = boot
+                    .multi_year_by_age_observed(&self.inner, column, &method, years, &settings, obs)
+                    .map_err(to_r)?;
+                Ok(MultiYearFit { inner }.into())
+            } else {
+                let inner = boot
+                    .one_year_segments_by_age_observed(&self.inner, column, &method, &settings, obs)
+                    .map_err(to_r)?;
+                Ok(OneYearFit {
+                    inner: OneYear::Odp(inner),
+                }
+                .into())
+            }
         })
     }
 
@@ -1934,7 +2051,8 @@ impl Triangle {
         spearman: Nullable<Vec<f64>>,
         ldf: Robj,
         bootstrap_ldf: bool,
-    ) -> Result<OneYearFit> {
+        years: Nullable<f64>,
+    ) -> Result<Robj> {
         let boot_tail = if bootstrap_tail {
             tail_arg(&tail)?
         } else {
@@ -1956,7 +2074,7 @@ impl Triangle {
                 self.inner.origin_grain(),
             )?,
         )?;
-        let inner = MackBootstrap {
+        let boot = MackBootstrap {
             tail: boot_tail,
             tail_sigma: optional(tail_sigma),
             tail_std_err: optional(tail_std_err),
@@ -1972,11 +2090,29 @@ impl Triangle {
                 segment_dependence(dependence, spearman)?,
                 None,
             )?
-        }
-        .one_year_segments(&self.inner, column, &method)
-        .map_err(to_r)?;
-        Ok(OneYearFit {
-            inner: OneYear::Mack(inner),
+        };
+        let settings = age_estimators(&excl)?;
+        let years = optional(years)
+            .map(|y| {
+                usize::try_from(whole(y, "years")?)
+                    .map_err(|_| Error::Other("years is too large".into()))
+            })
+            .transpose()?;
+        crate::progress::with_progress(|obs| {
+            if let Some(years) = years {
+                let inner = boot
+                    .multi_year_by_age_observed(&self.inner, column, &method, years, &settings, obs)
+                    .map_err(to_r)?;
+                Ok(MultiYearFit { inner }.into())
+            } else {
+                let inner = boot
+                    .one_year_segments_by_age_observed(&self.inner, column, &method, &settings, obs)
+                    .map_err(to_r)?;
+                Ok(OneYearFit {
+                    inner: OneYear::Mack(inner),
+                }
+                .into())
+            }
         })
     }
 

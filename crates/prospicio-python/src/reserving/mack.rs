@@ -18,7 +18,7 @@ use super::*;
 /// ----------
 /// average : {"volume", "simple", "regression", "geometric"}, default "volume"
 /// sigma_interpolation : {"log-linear", "mack"}, default "log-linear"
-/// n_periods, drop_high, drop_low : optional
+/// n_periods, drop_high, drop_low, exclude : optional
 ///     As ``ChainLadder``. Mack's standard errors follow the link ratios
 ///     that are kept (R's ``MackChainLadder(weights = ...)``).
 /// tail : float, TailConstant, TailCurve, TailBondy or TailLogLinear, optional
@@ -77,6 +77,7 @@ impl PyMack {
         drop_low = 0,
         ldf_origin = None,
         ldf_underwriting = None,
+        exclude = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -93,25 +94,36 @@ impl PyMack {
         drop_low: usize,
         ldf_origin: Option<&str>,
         ldf_underwriting: Option<PyRef<'_, PyUnderwritingBasis>>,
+        exclude: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
         let ldf_basis = ldf_basis_arg(ldf_origin, ldf_underwriting.as_deref(), ldf)?;
         let pattern = selected_pattern(ldf, ldf_kind, ldf_weight)?;
         Ok(Self {
             ldf_basis,
             inner: Mack {
-                development: development(
-                    average,
-                    sigma_interpolation,
-                    pattern,
-                    n_periods,
-                    drop_high,
-                    drop_low,
-                )?,
+                development: Development {
+                    exclude: link_exclusions(exclude)?,
+                    ..development(
+                        average,
+                        sigma_interpolation,
+                        pattern,
+                        n_periods,
+                        drop_high,
+                        drop_low,
+                    )?
+                },
                 tail: tail_arg(tail)?,
                 tail_sigma,
                 tail_std_err,
             },
         })
+    }
+
+    /// The link ratios left out by name, as tuples (dates on the first of
+    /// their month); empty without any.
+    #[getter]
+    fn exclude<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
+        link_exclusions_py(py, &self.inner.development.exclude)
     }
 
     /// How link ratios are averaged.
@@ -207,6 +219,9 @@ impl PyMack {
     /// ----------
     /// triangle : Triangle
     /// column : str
+    /// by_age : dict, optional
+    ///     Estimators keyed by starting month as in ``ChainLadder.fit``.
+    ///     Averages may be volume, simple or regression.
     ///
     /// Returns
     /// -------
@@ -219,15 +234,20 @@ impl PyMack {
     ///     ages, a variance parameter can be neither estimated nor
     ///     interpolated, or the tail's sigma or standard error can neither be
     ///     extrapolated nor is given.
+    #[pyo3(signature = (triangle, column, *, by_age = None))]
     fn fit(
         &self,
         py: Python<'_>,
         triangle: PyRef<'_, PyTriangle>,
         column: &str,
+        by_age: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<PyMackFit> {
+        let settings = age_estimators(by_age)?;
         let tri = &triangle.inner;
         let mack = self.resolved(tri.origin_grain())?;
-        let inner = py.detach(|| mack.fit_segments(tri, column)).map_err(err)?;
+        let inner = py
+            .detach(|| mack.fit_segments_by_age(tri, column, &settings))
+            .map_err(err)?;
         Ok(PyMackFit { inner })
     }
 
@@ -429,6 +449,12 @@ impl PyMackFit {
             .development
             .development
             .clone()
+    }
+
+    /// Mack's regression exponent at each link, in development order.
+    #[getter]
+    fn alpha_by_age(&self) -> Vec<f64> {
+        self.inner.fits[0].alpha_by_age()
     }
 
     /// Selected age-to-age factors, as ``ChainLadderFit.ldf``.

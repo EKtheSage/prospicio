@@ -598,7 +598,7 @@ for every engine; CBOR and Arrow are not used for them.
   JSON) in a field of the same envelope; a network (`prospicio-nn`) or a
   Bayesian fit (`prospicio-bayes`) uses the envelope with its weights or
   draws as above. A network saves (`risk_rs.cann_fit` and
-  `risk_rs.attention_cann_fit`, version 1): its spec, training columns,
+  `risk_rs.attention_cann_fit`, version 2): its spec, training columns,
   feature scaling (and an attention fit's tokens and groups), every
   weight as `{path, shape, values}` by its path in the network
   (`hidden.0.weight`, `blocks.0.attention.query.bias`), the
@@ -608,8 +608,10 @@ for every engine; CBOR and Arrow are not used for them.
   a loaded fit predicts bit for bit as the saved one. The weights stay
   plain JSON numbers: a network small enough for tabular insurance data
   is a few thousand of them, far below the size at which the Arrow file
-  above would pay. The boosting adapters and Bayesian fits do not save
-  yet. With the network the second crate to write an artifact, the
+  above would pay. The boosting adapters do not save yet; the Bayesian
+  fits do (`risk_rs.bayes_glm_fit`, `risk_rs.bayes_glmm_fit` and
+  `risk_rs.posterior_draws`, in `crates/prospicio-bayes/src/glm/json.rs`,
+  `glmm/json.rs` and `nuts/json.rs`). With the network the second crate to write an artifact, the
   envelope (the format check, the version rule, provenance, the
   non-finite numbers and the family and link) moved to
   `prospicio_models::artifact`, the module the life cycle table names;
@@ -618,6 +620,22 @@ for every engine; CBOR and Arrow are not used for them.
   formula terms are front-end objects (Python's `Coding`, R's `terms`), so
   the R package stores them beside the artifact in its RDS file and the
   Rust artifact carries only the numeric design it was fitted on.
+- **Random number seeds as text (#1322).** An artifact that records a
+  random number seed writes it as a string of its decimal digits, which a
+  JavaScript `JSON.parse` keeps exact above 2^53, and its reader takes that
+  string (no sign, no leading zeros) or a JSON number that fits a `u64`
+  (`prospicio_models::artifact::seed` and `seed_json`; the rule is
+  `docs/architecture.md`, "Random number seeds in documents"). An older
+  reader refuses the string, so each format that holds a seed moved to
+  version 2 and always stamps it: the networks (`risk_rs.cann_fit`,
+  `risk_rs.attention_cann_fit`, `risk_rs.tabular_net_fit`, the seed in
+  their spec) and the Bayesian fits (`risk_rs.posterior_draws`,
+  `risk_rs.bayes_glm_fit` with the seed in its sampler, and
+  `risk_rs.bayes_glmm_fit`, in its sampler and in both sets of draws it
+  embeds; the Laplace fit inside it holds no seed and stays
+  `risk_rs.glmm_fit` version 1). Version 1 documents, with the seed as a
+  number, still read. Frozen files of both versions are in
+  `validation/reference/artifacts/`.
 
 Monitoring (`prospicio_models::monitor::actual_vs_expected`): a stored model's
 predictions against actuals by period, `A = Σ w y` and `E = Σ w μ`, each
@@ -1447,7 +1465,8 @@ implements `Fitted` for the first head, with `predict_head`, `corrections`,
 `embeddings(factor)` (an `EmbeddingTable`, a vector per level),
 `embedding_design` (the design with each factor's indicator columns
 replaced by its coordinates, for a GLM), per-head dispersions and the
-artifact format (`risk_rs.tabular_net_fit`, version 1). Python
+artifact format (`risk_rs.tabular_net_fit`, version 2 since the random
+number seed is written as a string; version 1 still reads). Python
 `TabularNet`, `Head`, `TabularNetFit` in `prospicio.models`; R
 `tabular_net_fit()`, `net_head()`, `network_embeddings()`,
 `embedding_columns()`, with `save_model()`.
@@ -1584,6 +1603,14 @@ indicators (0.317480 against 0.317189 after 15 epochs).
 A Poisson prediction of -1 and a missing Gaussian prediction have undefined deviance. At a zero Poisson mean the deviance is zero for a zero response and infinite for a positive response. Negative quasi-Poisson increments retain their signed quasi-deviance.
 
 A response outside the family's range is undefined as well: a missing or infinite response, an inverse Gaussian or gamma response of 0 or below, a binomial response outside [0, 1], and a negative Tweedie or negative binomial response. A negative quasi-Poisson increment is defined only at a positive mean. A count's or proportion's mean on its boundary (0, or 1 for the binomial) stays a degenerate prediction rather than an undefined one, so a model that predicts 0 for a positive count loses with infinite deviance rather than being refused. `metrics::deviance` also refuses a negative or non-finite weight, and `mean_deviance` a total weight of 0.
+
+For origin backtests, `metrics::weighted_rmse` (#1390) weights errors by
+absolute amounts. A recovery of 50 and a payment of 50 get the same weight.
+This preserves the contribution of recoveries without letting squared
+errors cancel. A row with weight zero contributes nothing. Inputs must be
+finite, and the sum of the magnitudes must be positive. For nonnegative
+weights this is the square root of Gaussian mean deviance. Python exposes
+`prospicio.models.weighted_rmse` and R exposes `weighted_rmse()`.
 
 The other scores refuse NaN everywhere and infinities in amounts: losses, predictions, draws, outcomes, exposures, premiums and weights must be finite, and weights and exposures not negative with a positive total (positive each in `lift` and `normalized_gini`, whose rates divide by them). An infinite ranking score, threshold or interval bound is kept, since it still orders: the ROC's first threshold is +inf and a one-sided interval has an infinite bound. PIT values must lie in [0, 1], with exactly 1 in the last histogram bin. `Glm` refuses a tolerance that is not finite and positive, `max_iterations` of 0 and a fixed dispersion that is not finite and positive, in `Glm::fit` and `Gam::fit`.
 

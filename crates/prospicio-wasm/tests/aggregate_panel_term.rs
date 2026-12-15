@@ -114,12 +114,12 @@ fn a_tower_document_reads_a_null_panel_as_none_and_refuses_other_values() {
         assert!(Tower::from_json(JsValue::from_str(&bad)).is_err(), "{bad}");
     }
     // A newer tower version is refused, with a panel or without one.
-    let newer = text.replacen("\"format_version\":11", "\"format_version\":14", 1);
+    let newer = text.replacen("\"format_version\":11", "\"format_version\":99", 1);
     assert_ne!(newer, text);
     let e = Tower::from_json(JsValue::from_str(&newer)).err().unwrap();
-    assert!(message(e).contains("format_version 14"));
+    assert!(message(e).contains("format_version 99"));
     let plain = native_tower().to_json();
-    let plain_newer = plain.replacen("\"format_version\":1", "\"format_version\":14", 1);
+    let plain_newer = plain.replacen("\"format_version\":1", "\"format_version\":99", 1);
     assert_ne!(plain_newer, plain);
     assert!(Tower::from_json(JsValue::from_str(&plain_newer)).is_err());
     // The nested panel is versioned by the tower: the keys of a panel

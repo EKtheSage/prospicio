@@ -90,6 +90,22 @@ pub(crate) struct PyCompoundReport {
 
 #[pymethods]
 impl PyCompoundReport {
+    /// Probability below the first output point, moved to that point.
+    #[getter]
+    fn lower_tail_mass(&self) -> f64 {
+        self.inner.lower_tail_mass
+    }
+
+    /// Moment errors, flags and verdict on the grids used for this result.
+    /// An automatic FFT or an explicit ``source`` checks the original law.
+    /// A grid alone checks compounding against that discrete law.
+    #[getter]
+    fn validation(&self) -> PyValidation {
+        PyValidation {
+            inner: self.inner.validation.clone(),
+        }
+    }
+
     /// Method: ``"panjer"`` or ``"fft"``.
     #[getter]
     fn method(&self) -> &'static str {
@@ -218,6 +234,12 @@ pub(crate) fn panjer(
 /// frequency : Poisson, NegativeBinomial or Binomial
 /// severity : Grid
 /// points : int
+/// zero_index : int, optional
+///     Points below zero in the output. By default the relative position
+///     of zero follows the input grid.
+/// source : severity, optional
+///     Original law before discretization. With it, ``report.validation``
+///     checks the severity and aggregate against its moments.
 ///
 /// Returns
 /// -------
@@ -228,15 +250,31 @@ pub(crate) fn panjer(
 /// ValueError
 ///     If ``points`` is 0.
 #[pyfunction]
+#[pyo3(signature = (frequency, severity, points, *, source=None, zero_index=None))]
 pub(crate) fn fft(
     py: Python<'_>,
     frequency: &Bound<'_, PyAny>,
     severity: PyRef<'_, PyGrid>,
     points: usize,
+    source: Option<&Bound<'_, PyAny>>,
+    zero_index: Option<usize>,
 ) -> PyResult<(PyGrid, PyCompoundReport)> {
     let n = AnyCount::extract(frequency)?;
     let sev = severity.inner.clone();
-    compound(py.detach(|| prospicio_aggregate::fft(n.as_counting(), &sev, points)))
+    let reference = source
+        .map(crate::distributions::extract_severity)
+        .transpose()?;
+    compound(py.detach(|| match (zero_index, &reference) {
+        (Some(z), x) => prospicio_aggregate::fft_on(
+            n.as_counting(),
+            &sev,
+            points,
+            z,
+            x.as_ref().map(|v| v as &dyn prospicio_prob::Severity),
+        ),
+        (None, Some(x)) => prospicio_aggregate::fft_with_source(n.as_counting(), &sev, points, x),
+        (None, None) => prospicio_aggregate::fft(n.as_counting(), &sev, points),
+    }))
 }
 
 /// A recommended FFT grid, from ``recommend_grid`` or ``fft_auto``.
@@ -247,6 +285,18 @@ pub(crate) struct PyGridSize {
 
 #[pymethods]
 impl PyGridSize {
+    /// Number of steps below zero.
+    #[getter]
+    fn zero_index(&self) -> usize {
+        self.inner.zero_index
+    }
+
+    /// First lattice point.
+    #[getter]
+    fn origin(&self) -> f64 {
+        -(self.inner.zero_index as f64) * self.inner.step
+    }
+
     /// Bucket size, a ``round_bucket`` rung.
     #[getter]
     fn step(&self) -> f64 {
@@ -357,6 +407,9 @@ pub(crate) fn round_bucket(bs: f64) -> PyResult<f64> {
 /// p : float, default 1 - 1e-5
 /// p_star : float, default 1 - 1e-12
 ///
+/// signed : bool
+///     Size a two-sided grid, including a mean near or below zero.
+///
 /// Returns
 /// -------
 /// GridSize
@@ -375,19 +428,24 @@ pub(crate) fn round_bucket(bs: f64) -> PyResult<f64> {
 /// >>> g.step, g.points, g.method
 /// (0.0625, 65536, 'moments')
 #[pyfunction]
-#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12))]
+#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12, *, signed = false))]
 pub(crate) fn recommend_grid(
     frequency: &Bound<'_, PyAny>,
     severity: &Bound<'_, PyAny>,
     log2: u32,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> PyResult<PyGridSize> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
-    let inner =
-        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &sizing(log2, p, p_star))
-            .map_err(to_py)?;
+    let settings = sizing(log2, p, p_star);
+    let inner = if signed {
+        prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, &settings)
+    } else {
+        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &settings)
+    }
+    .map_err(to_py)?;
     Ok(PyGridSize { inner })
 }
 
@@ -408,6 +466,9 @@ pub(crate) fn recommend_grid(
 /// p : float, default 1 - 1e-5
 /// p_star : float, default 1 - 1e-12
 ///
+/// signed : bool
+///     Size a two-sided grid, including a mean near or below zero.
+///
 /// Returns
 /// -------
 /// tuple of (Grid, CompoundReport, GridSize)
@@ -425,7 +486,7 @@ pub(crate) fn recommend_grid(
 /// >>> round(agg.mean()), report.aliasing_error < 1e-12
 /// (500, True)
 #[pyfunction]
-#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12))]
+#[pyo3(signature = (frequency, severity, log2 = 16, p = 1.0 - 1e-5, p_star = 1.0 - 1e-12, *, signed = false))]
 pub(crate) fn fft_auto(
     py: Python<'_>,
     frequency: &Bound<'_, PyAny>,
@@ -433,12 +494,19 @@ pub(crate) fn fft_auto(
     log2: u32,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> PyResult<(PyGrid, PyCompoundReport, PyGridSize)> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
     let s = sizing(log2, p, p_star);
     let (grid, report, size) = py
-        .detach(|| prospicio_aggregate::fft_auto(n.as_counting(), &sev, &s))
+        .detach(|| {
+            if signed {
+                prospicio_aggregate::fft_signed_auto(n.as_counting(), &sev, &s)
+            } else {
+                prospicio_aggregate::fft_auto(n.as_counting(), &sev, &s)
+            }
+        })
         .map_err(to_py)?;
     Ok((
         PyGrid { inner: grid },
@@ -542,17 +610,31 @@ fn cell_dict<'py>(
     d.set_item("defective", c.defective)?;
     d.set_item("selected", c.selected)?;
     d.set_item("note", &c.note)?;
+    d.set_item(
+        "validation",
+        c.validation.clone().map(|inner| PyValidation { inner }),
+    )?;
+    d.set_item("zero_index", c.zero_index)?;
     Ok(d)
 }
 
 #[pymethods]
 impl PyGridAudit {
-    /// Every cell built, the center first, as dicts: ``d_step`` and
+    /// Number of points below zero in the selected window.
+    #[getter]
+    fn zero_index(&self) -> usize {
+        self.inner.best().zero_index
+    }
+
+    /// Audit rows as dictionaries, center first. The fields are ``d_step`` and
     /// ``d_log2`` (the moves from the center, in doublings), ``step``,
     /// ``log2``, ``score``, the six terms (``severity_mean`` to
     /// ``aggregate_skew``, ``None`` when skipped), ``tail_mass`` (the mass
     /// beyond the grid), ``aliasing_error``, ``defective`` (mass lost, so
     /// never chosen while a sound cell exists), ``selected`` and ``note``.
+    /// Two fields follow those original columns. ``validation`` is the
+    /// verdict or ``None`` on a failed build, and ``zero_index`` counts
+    /// the grid points below zero.
     #[getter]
     fn cells<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
         self.inner.cells.iter().map(|c| cell_dict(py, c)).collect()
@@ -667,6 +749,11 @@ fn audit_settings(
 /// log2_floor : int, default 8
 ///     The half-size row is tried only above it.
 ///
+/// signed : bool
+///     Use a two-sided recommendation, or center the supplied grid on zero.
+/// zero_index : int, optional
+///     Override the center window's number of points below zero.
+///
 /// Returns
 /// -------
 /// GridAudit
@@ -686,7 +773,7 @@ fn audit_settings(
 /// (1.0, 11, True)
 #[pyfunction]
 #[pyo3(signature = (frequency, severity, step = None, log2 = None, *, eps = 1e-4, power = 2.0,
-                    good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8))]
+                    good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8, signed = false, zero_index = None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn audit_grid(
     py: Python<'_>,
@@ -700,24 +787,47 @@ pub(crate) fn audit_grid(
     max_doublings: u32,
     log2_cap: u32,
     log2_floor: u32,
+    signed: bool,
+    zero_index: Option<usize>,
 ) -> PyResult<PyGridAudit> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
     let s = audit_settings(eps, power, good_enough, max_doublings, log2_cap, log2_floor);
     let inner = py
         .detach(|| {
-            let (step, log2) = match step {
-                Some(h) => (h, log2.unwrap_or(16)),
+            let signed = signed || zero_index.is_some_and(|z| z > 0);
+            let (step, log2, origin) = match step {
+                Some(h) => {
+                    let l = log2.unwrap_or(16);
+                    let center = if signed {
+                        (1usize.checked_shl(l).unwrap_or(0)) / 2
+                    } else {
+                        0
+                    };
+                    (h, l, center)
+                }
                 None => {
-                    let g = prospicio_aggregate::recommend_grid(
-                        n.as_counting(),
-                        &sev,
-                        &sizing(log2.unwrap_or(16), 1.0 - 1e-5, 1.0 - 1e-12),
-                    )?;
-                    (g.step, g.points.trailing_zeros())
+                    let control = sizing(log2.unwrap_or(16), 1.0 - 1e-5, 1.0 - 1e-12);
+                    let g = if signed {
+                        prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, &control)?
+                    } else {
+                        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &control)?
+                    };
+                    (g.step, g.points.trailing_zeros(), g.zero_index)
                 }
             };
-            prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s)
+            if signed {
+                prospicio_aggregate::audit_signed_grid(
+                    n.as_counting(),
+                    &sev,
+                    step,
+                    log2,
+                    zero_index.unwrap_or(origin),
+                    &s,
+                )
+            } else {
+                prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s)
+            }
         })
         .map_err(to_py)?;
     Ok(PyGridAudit { inner })
@@ -810,10 +920,11 @@ impl From<EventSet> for PyEventSet {
 
 #[pymethods]
 impl PyEventSet {
-    /// The years as a JSON document: losses, and their sums insured,
-    /// times, labels and aggregate parts when present, with the seed and
-    /// provenance, numbers bit for bit (#978). ``from_json`` reads it back;
-    /// ``pickle`` uses the same document.
+    /// Save the simulated years and their provenance as JSON (#978).
+    /// The document keeps the individual losses, sums insured, times,
+    /// labels, occurrence ids and aggregate amounts when present.
+    /// ``from_json`` reads the numbers back bit for bit. ``pickle`` uses
+    /// the same document.
     ///
     /// Returns
     /// -------
@@ -849,6 +960,54 @@ impl PyEventSet {
     #[staticmethod]
     fn from_json(text: &str) -> PyResult<Self> {
         EventSet::from_json(text).map(Self::from).map_err(to_py)
+    }
+
+    /// Write the simulated years, loss details and run record to an Arrow IPC file.
+    /// A file at the same path is replaced.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Destination for the file, readable by Rust, Python and R.
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be written.
+    fn write_ipc(&self, py: Python<'_>, path: std::path::PathBuf) -> PyResult<()> {
+        py.detach(|| {
+            let file = std::fs::File::create(path)?;
+            self.inner
+                .write_ipc(std::io::BufWriter::new(file))
+                .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))
+        })
+    }
+
+    /// Read an EventSet saved by ``write_ipc`` in Rust, Python or R.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Path to the Arrow IPC file.
+    ///
+    /// Returns
+    /// -------
+    /// EventSet
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be opened.
+    /// ValueError
+    ///     If the file is malformed or has another format or version.
+    #[staticmethod]
+    fn read_ipc(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
+        py.detach(|| {
+            let file = std::fs::File::open(path)?;
+            let inner = EventSet::read_ipc(file)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+            Ok(Self { inner })
+        })
     }
 
     fn __reduce__<'py>(slf: &Bound<'py, Self>) -> PyResult<(Bound<'py, PyAny>, (String,))> {
@@ -946,6 +1105,9 @@ impl PyEventSet {
     /// labels : dict of str to list of str, optional
     ///     Each row's labels, a list per label dimension (``{"peril":
     ///     [...], "class": [...]}``), as ``with_labels`` takes them.
+    /// occurrence_ids : list of int or None, optional
+    ///     Each row's occurrence id, ``None`` for a row that is an
+    ///     occurrence of its own, as ``with_occurrence_ids`` takes them.
     ///
     /// Returns
     /// -------
@@ -960,25 +1122,39 @@ impl PyEventSet {
     /// >>> e = EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, labels={"peril": ["wind", "quake", "wind"]})
     /// >>> e.labels(0)
     /// {'peril': ['quake']}
+    /// >>> EventSet.from_long([2, 0, 2], [5.0, 1.0, 7.0], 4, occurrence_ids=[3, None, 3]).occurrence_losses(2)
+    /// [12.0]
     #[staticmethod]
-    #[pyo3(signature = (years, losses, n_years, seed = 0, labels = None))]
+    #[pyo3(signature = (years, losses, n_years, seed = 0, labels = None, occurrence_ids = None))]
     fn from_long(
         years: Indices<'_>,
         losses: Vector<'_>,
         n_years: usize,
         seed: u64,
         labels: Option<&Bound<'_, PyDict>>,
+        occurrence_ids: Option<Vec<Option<u64>>>,
     ) -> PyResult<Self> {
         let years = years.into_usize("years")?;
         let losses = losses.into_vec();
-        let inner = match labels {
-            None => EventSet::from_long(&years, &losses, n_years, seed),
-            Some(labels) => EventSet::from_long_labeled(
+        let inner = match (labels, occurrence_ids) {
+            (None, None) => EventSet::from_long(&years, &losses, n_years, seed),
+            (Some(labels), None) => EventSet::from_long_labeled(
                 &years,
                 &losses,
                 labels_from_dict(labels)?,
                 n_years,
                 seed,
+            ),
+            (labels, ids) => EventSet::from_long_with(
+                &years,
+                &losses,
+                n_years,
+                seed,
+                labels
+                    .map(labels_from_dict)
+                    .transpose()?
+                    .unwrap_or_default(),
+                ids,
             ),
         }
         .map_err(to_py)?;
@@ -1034,6 +1210,12 @@ impl PyEventSet {
     /// losses_negative : bool, default False
     ///     The losses are stored as negative numbers, money going out: each
     ///     must be at most 0 and is read with its sign flipped.
+    /// occurrence_ids : list of int or None, optional
+    ///     Each row's occurrence id (below 2**53), ``None`` for a row that is
+    ///     an occurrence of its own: rows of one year with the same id are
+    ///     one occurrence, a vendor's event across classes, whose total an
+    ///     occurrence layer reads. Without them each row is its own
+    ///     occurrence.
     ///
     /// Returns
     /// -------
@@ -1049,7 +1231,7 @@ impl PyEventSet {
     #[pyo3(signature = (
         years, losses, *, slots = None, times = None, labels = None, n_years = None,
         n_sims = None, expand = "tile", seed = 0, unique_by = None, expected = None,
-        source_hash = None, losses_negative = false
+        source_hash = None, losses_negative = false, occurrence_ids = None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn from_ylt(
@@ -1066,6 +1248,7 @@ impl PyEventSet {
         expected: Option<&Bound<'_, PyDict>>,
         source_hash: Option<String>,
         losses_negative: bool,
+        occurrence_ids: Option<Vec<Option<u64>>>,
     ) -> PyResult<Self> {
         use prospicio_aggregate::ylt::{Expansion, YearLossTable};
         let years = years.into_usize("years")?;
@@ -1103,6 +1286,9 @@ impl PyEventSet {
         }
         if let Some(h) = source_hash {
             ylt = ylt.with_source_hash(h);
+        }
+        if let Some(ids) = occurrence_ids {
+            ylt = ylt.with_occurrence_ids(ids).map_err(to_py)?;
         }
         if has_slots {
             let by = unique_by.unwrap_or(dims);
@@ -1248,6 +1434,96 @@ impl PyEventSet {
         self.inner.has_labels()
     }
 
+    /// The same events with occurrence ids (#1383): losses of one year with
+    /// the same id are one occurrence, a storm across two classes say.
+    ///
+    /// Each layer of ``Tower.apply`` on the loss basis then reads the
+    /// occurrence's total and splits its cession back to the losses pro
+    /// rata to their parts, so ceded and net by label still add up to the
+    /// totals; a surplus reads each risk. Ids are local to a year. Without
+    /// a shared id every result is as without ids, bit for bit. Replaces
+    /// any ids the set had.
+    ///
+    /// Parameters
+    /// ----------
+    /// ids : list of int or None
+    ///     One per loss, years in order as ``events`` lists them, each below
+    ///     2**53; ``None`` for a loss that is an occurrence of its own.
+    ///
+    /// Returns
+    /// -------
+    /// EventSet
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import EventSet
+    /// >>> e = EventSet.from_years([[60.0, 40.0, 20.0]]).with_occurrence_ids([7, 7, None])
+    /// >>> e.occurrence_losses(0), e.occurrence_counts()
+    /// ([100.0, 20.0], [2])
+    fn with_occurrence_ids(&self, ids: Vec<Option<u64>>) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().with_occurrence_ids(ids).map_err(to_py)?,
+        })
+    }
+
+    /// The same events without occurrence ids: each loss an occurrence of
+    /// its own.
+    ///
+    /// Returns
+    /// -------
+    /// EventSet
+    fn without_occurrence_ids(&self) -> Self {
+        Self {
+            inner: self.inner.clone().without_occurrence_ids(),
+        }
+    }
+
+    /// Whether the losses carry occurrence ids.
+    #[getter]
+    fn has_occurrence_ids(&self) -> bool {
+        self.inner.has_occurrence_ids()
+    }
+
+    /// Year ``sim``'s occurrence ids, one per loss (``None`` for a loss
+    /// that is its own occurrence), or ``None`` without ids.
+    ///
+    /// Parameters
+    /// ----------
+    /// sim : int
+    ///
+    /// Returns
+    /// -------
+    /// list of int or None, or None
+    fn occurrence_ids(&self, sim: usize) -> PyResult<Option<Vec<Option<u64>>>> {
+        check_sim(&self.inner, sim)?;
+        Ok(self.inner.occurrence_ids(sim))
+    }
+
+    /// The number of occurrences in each year: ``counts()`` without ids,
+    /// fewer where losses share an id.
+    ///
+    /// Returns
+    /// -------
+    /// list of int
+    fn occurrence_counts(&self) -> Vec<usize> {
+        self.inner.occurrence_counts()
+    }
+
+    /// Year ``sim``'s occurrence totals, in the order of each occurrence's
+    /// first loss; the year's losses without ids.
+    ///
+    /// Parameters
+    /// ----------
+    /// sim : int
+    ///
+    /// Returns
+    /// -------
+    /// list of float
+    fn occurrence_losses(&self, sim: usize) -> PyResult<Vec<f64>> {
+        check_sim(&self.inner, sim)?;
+        Ok(self.inner.occurrence_losses(sim).into_owned())
+    }
+
     /// The label dimensions, empty without labels.
     #[getter]
     fn label_dims(&self) -> Vec<String> {
@@ -1297,7 +1573,8 @@ impl PyEventSet {
     /// with times on neither, this set's losses come first. Sums insured are
     /// kept when both sets carry them. Labels are kept when either carries
     /// them: this set's dimensions, then the other's new ones, with ``""``
-    /// for a loss without a value in a dimension.
+    /// for a loss without a value in a dimension. Read each input's
+    /// original stream from ``merged.totals().provenance()["sources"]``.
     ///
     /// Parameters
     /// ----------
@@ -1917,10 +2194,116 @@ pub(crate) fn simulate_events(
 ) -> PyResult<PyEventSet> {
     let n = AnyCount::extract(frequency)?;
     let sev = extract_severity(severity)?;
-    let inner = py
-        .detach(|| prospicio_aggregate::simulate_events(n.as_counting(), &sev, n_sims, seed))
-        .map_err(to_py)?;
+    let inner = py.detach(|| {
+        crate::progress::check(
+            |obs| {
+                prospicio_aggregate::simulate_events_observed(
+                    n.as_counting(),
+                    &sev,
+                    n_sims,
+                    seed,
+                    Some(obs),
+                )
+            },
+            to_py,
+        )
+    })?;
     Ok(PyEventSet { inner })
+}
+
+/// Simulated attritional losses by class of business (#1344): each class's
+/// loss is its premium times a loss ratio with the given distribution, one
+/// column per class, labelled by the class names on the dimension
+/// ``"class"``.
+///
+/// Simulation ``i`` draws its uniforms from ``copula`` with stream ``i`` of
+/// ``seed`` and sets each class's loss to the quantile of its loss ratio
+/// scaled by its premium (``Affine(loss_ratio, premium)``): the draws are
+/// those of ``prospicio.risk.simulate`` on those marginals, bit for bit.
+/// Without a copula the classes are independent, one uniform per class in
+/// order from the simulation's stream.
+///
+/// The result is what ``EventSet.with_aggregate_part`` takes, and what
+/// ``prospicio.pricing.paid_patterns_by_class`` turns into each
+/// simulation's paid pattern. Its provenance records each class's premium
+/// and loss ratio (``class:<name>``), the copula (``"independent"``, or its
+/// JSON document as ``to_json`` gives it), the random number seed and a
+/// hash of the classes and the copula. A vine copula is recorded by its
+/// document too.
+///
+/// Parameters
+/// ----------
+/// names : list of str
+///     The class names, not empty and all different.
+/// premiums : list of float
+///     One per class, finite and positive.
+/// loss_ratios : list of severities
+///     The distribution of each class's loss ratio.
+/// n_sims : int
+/// seed : int
+///     The random number seed.
+/// copula : GaussianCopula, StudentTCopula, ArchimedeanCopula or another copula, optional
+///     One dimension per class.
+///
+/// Returns
+/// -------
+/// PredictiveDistribution
+///
+/// Raises
+/// ------
+/// ValueError
+///     If there is no class, the lists differ in length, a name is empty
+///     or repeated, a premium is not finite and positive, or the copula
+///     does not have one dimension per class.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.aggregate import attritional_losses
+/// >>> from prospicio.distributions import Lognormal
+/// >>> from prospicio.risk import GaussianCopula
+/// >>> ratios = [Lognormal.from_mean_cv(0.6, 0.1), Lognormal.from_mean_cv(0.5, 0.3)]
+/// >>> losses = attritional_losses(["motor", "property"], [500.0, 200.0], ratios, 10_000, 42,
+/// ...                             copula=GaussianCopula([[1.0, 0.4], [0.4, 1.0]]))
+/// >>> losses.dims, losses.components()
+/// (['class'], [('motor',), ('property',)])
+/// >>> abs(losses.mean() - 400.0) < 4.0
+/// True
+#[pyfunction]
+#[pyo3(signature = (names, premiums, loss_ratios, n_sims, seed, *, copula = None))]
+pub(crate) fn attritional_losses(
+    py: Python<'_>,
+    names: Vec<String>,
+    premiums: Vec<f64>,
+    loss_ratios: Vec<Bound<'_, PyAny>>,
+    n_sims: usize,
+    seed: u64,
+    copula: Option<&Bound<'_, PyAny>>,
+) -> PyResult<PyPredictiveDistribution> {
+    if premiums.len() != names.len() || loss_ratios.len() != names.len() {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!(
+            "{} names, {} premiums and {} loss ratios; one of each per class",
+            names.len(),
+            premiums.len(),
+            loss_ratios.len()
+        )));
+    }
+    let classes = names
+        .into_iter()
+        .zip(premiums)
+        .zip(&loss_ratios)
+        .map(|((name, premium), ratio)| {
+            let ratio = extract_severity(ratio)?;
+            prospicio_aggregate::AttritionalClass::new(name, premium, ratio).map_err(to_py)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let copula = copula.map(crate::risk::AnyCopula::extract).transpose()?;
+    let inner = py
+        .detach(|| {
+            let copula = copula.as_ref().map(crate::risk::AnyCopula::as_copula);
+            prospicio_aggregate::attritional_losses(&classes, copula, n_sims, seed)
+        })
+        .map_err(to_py)?;
+    Ok(PyPredictiveDistribution { inner })
 }
 
 /// The chance that the year's largest occurrence exceeds ``x``,
@@ -3210,6 +3593,48 @@ impl PyEventLossTable {
         ))
     }
 
+    /// The table as a JSON document, ``risk_rs.event_loss_table`` version
+    /// 1: the five columns the constructor takes, numbers bit for bit.
+    /// ``from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import EventLossTable
+    /// >>> elt = EventLossTable([0.01, 0.05], [800.0, 200.0], [200.0, 0.0], [100.0, 0.0], [2000.0, 500.0])
+    /// >>> back = EventLossTable.from_json(elt.to_json())
+    /// >>> back.to_json() == elt.to_json(), back.expected_annual_loss == elt.expected_annual_loss
+    /// (True, True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// An event loss table from a document written by ``to_json``, rebuilt
+    /// through the constructor.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// EventLossTable
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the text is not such a document, is of another version, or
+    ///     holds a table the constructor refuses (with its message).
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: EventLossTable::from_json(text).map_err(to_py)?,
+        })
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "EventLossTable(events={}, rate={})",
@@ -3248,7 +3673,7 @@ fn elt_grid_report<'py>(
 ///     One row per point of A, one column per point of B, summing to 1.
 #[pyclass(name = "JointGrid", module = "prospicio.aggregate", frozen)]
 pub(crate) struct PyJointGrid {
-    inner: prospicio_aggregate::JointGrid,
+    pub(crate) inner: prospicio_aggregate::JointGrid,
 }
 
 #[pymethods]
@@ -3391,6 +3816,24 @@ impl PyJointGrid {
         Ok(PyGrid {
             inner: self.inner.marginal(axis).map_err(to_py)?,
         })
+    }
+
+    /// Mean of the other coordinate given that ``axis`` (0 or 1)
+    /// strictly exceeds ``threshold``. Raises ValueError for an empty event
+    /// or a probability no larger than machine epsilon times the longer axis.
+    ///
+    /// Parameters
+    /// ----------
+    /// axis : int
+    /// threshold : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn conditional_mean_above(&self, axis: usize, threshold: f64) -> PyResult<f64> {
+        self.inner
+            .conditional_mean_above(axis, threshold)
+            .map_err(to_py)
     }
 
     /// The distribution of the total ``A + B``: exact when the steps are
@@ -3704,6 +4147,163 @@ impl PyClash {
 #[pyfunction]
 pub fn ylt_hash(data: &[u8]) -> String {
     prospicio_aggregate::ylt::hash_bytes(data)
+}
+
+/// A year loss table as a JSON document, ``risk_rs.year_loss_table``
+/// version 1: each row's year and loss, the number of years, and the
+/// slots, times, labels and source hash when given, numbers bit for bit.
+/// The arguments are those of ``EventSet.from_ylt`` that describe the
+/// table; ``ylt_from_json`` reads the document back as those arguments.
+///
+/// Parameters
+/// ----------
+/// years : sequence of int
+///     Each row's year, from 1.
+/// losses : sequence of float
+/// slots : sequence of int, optional
+/// times : sequence of float, optional
+///     Each row's time of loss, a fraction of its year.
+/// labels : dict of str to sequence of str, optional
+///     A value per row for each dimension, in the dict's order.
+/// n_years : int, optional
+///     The number of years, at least the largest year; the largest year
+///     without it.
+/// source_hash : str, optional
+///     A hash of the table's source (``ylt_hash``).
+/// losses_negative : bool, default False
+///     The losses are stored as negative numbers and are saved with their
+///     sign flipped.
+/// occurrence_ids : list of int or None, optional
+///     Each row's occurrence id, ``None`` for a row that is its own
+///     occurrence; the document is then version 2 (#1383).
+///
+/// Returns
+/// -------
+/// str
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the table's constructor or one of its builders refuses it. The
+///     checks that only ``EventSet.from_ylt`` makes (rows unique by year,
+///     slot and labels, the ``expected`` values) are not run.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.aggregate import EventSet, ylt_from_json, ylt_to_json
+/// >>> text = ylt_to_json([2, 1, 2], [5.0, 1.0, 7.0], slots=[9, 1, 3], n_years=4)
+/// >>> ylt = ylt_from_json(text)
+/// >>> ylt["n_years"], ylt["slots"], ylt["labels"]
+/// (4, [9, 1, 3], None)
+/// >>> EventSet.from_ylt(**ylt, n_sims=8).events(1)
+/// [7.0, 5.0]
+#[pyfunction]
+#[pyo3(signature = (
+    years, losses, *, slots = None, times = None, labels = None, n_years = None,
+    source_hash = None, losses_negative = false, occurrence_ids = None
+))]
+#[allow(clippy::too_many_arguments)]
+pub fn ylt_to_json(
+    years: Indices<'_>,
+    losses: Vector<'_>,
+    slots: Option<Indices<'_>>,
+    times: Option<Vector<'_>>,
+    labels: Option<&Bound<'_, PyDict>>,
+    n_years: Option<usize>,
+    source_hash: Option<String>,
+    losses_negative: bool,
+    occurrence_ids: Option<Vec<Option<u64>>>,
+) -> PyResult<String> {
+    use prospicio_aggregate::ylt::YearLossTable;
+    let years = years.into_usize("years")?;
+    let losses = losses.into_vec();
+    let mut ylt = if losses_negative {
+        YearLossTable::from_negative_losses(&years, &losses)
+    } else {
+        YearLossTable::new(&years, &losses)
+    }
+    .map_err(to_py)?;
+    if let Some(slots) = slots {
+        ylt = ylt.with_slots(slots.into_u64("slots")?).map_err(to_py)?;
+    }
+    if let Some(times) = times {
+        ylt = ylt.with_times(times.into_vec()).map_err(to_py)?;
+    }
+    if let Some(labels) = labels {
+        ylt = ylt.with_labels(labels_from_dict(labels)?).map_err(to_py)?;
+    }
+    if let Some(n) = n_years {
+        ylt = ylt.with_n_years(n).map_err(to_py)?;
+    }
+    if let Some(h) = source_hash {
+        ylt = ylt.with_source_hash(h);
+    }
+    if let Some(ids) = occurrence_ids {
+        ylt = ylt.with_occurrence_ids(ids).map_err(to_py)?;
+    }
+    Ok(ylt.to_json())
+}
+
+/// An `IndexError` unless `sim` is one of the set's simulated years.
+fn check_sim(events: &EventSet, sim: usize) -> PyResult<()> {
+    if sim >= events.n_sims() {
+        return Err(pyo3::exceptions::PyIndexError::new_err(format!(
+            "year {sim} out of range for {} simulated years",
+            events.n_sims()
+        )));
+    }
+    Ok(())
+}
+
+/// A year loss table from a document written by ``ylt_to_json``, as a dict
+/// of the arguments of ``EventSet.from_ylt`` that describe it: ``years``,
+/// ``losses``, ``slots``, ``times``, ``labels`` (a dict of dimension to
+/// values, in the saved order), ``n_years``, ``source_hash`` and
+/// ``occurrence_ids``, each ``None`` when not set. ``EventSet.from_ylt(**ylt_from_json(text),
+/// n_sims=...)`` expands it.
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// dict
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the text is not such a document, is of another version, or holds
+///     a table that the constructor or a builder refuses (with its
+///     message).
+///
+/// Examples
+/// --------
+/// >>> from prospicio.aggregate import ylt_from_json, ylt_to_json
+/// >>> ylt_from_json(ylt_to_json([1, 2], [5.0, 7.0], source_hash="abc"))["source_hash"]
+/// 'abc'
+#[pyfunction]
+pub fn ylt_from_json<'py>(py: Python<'py>, text: &str) -> PyResult<Bound<'py, PyDict>> {
+    let ylt = prospicio_aggregate::ylt::YearLossTable::from_json(text).map_err(to_py)?;
+    let out = PyDict::new(py);
+    out.set_item("years", ylt.years())?;
+    out.set_item("losses", ylt.losses().to_vec())?;
+    out.set_item("slots", ylt.slots().map(<[u64]>::to_vec))?;
+    out.set_item("times", ylt.times().map(<[f64]>::to_vec))?;
+    let labels = if ylt.labels().is_empty() {
+        None
+    } else {
+        let d = PyDict::new(py);
+        for (dim, values) in ylt.labels() {
+            d.set_item(dim, values.clone())?;
+        }
+        Some(d)
+    };
+    out.set_item("labels", labels)?;
+    out.set_item("n_years", ylt.n_years())?;
+    out.set_item("source_hash", ylt.source_hash())?;
+    out.set_item("occurrence_ids", ylt.occurrence_ids().map(<[_]>::to_vec))?;
+    Ok(out)
 }
 
 /// Each row's time of loss from its day of the year (1 to 365) and hour of
@@ -4443,6 +5043,12 @@ pub(crate) struct PyValidation {
 
 #[pymethods]
 impl PyValidation {
+    /// Base tolerance for the moment checks.
+    #[getter]
+    fn eps(&self) -> f64 {
+        self.inner.eps
+    }
+
     /// Whether no failure is set (``aggregate``'s ``Validation.passes``).
     #[getter]
     fn passes(&self) -> bool {
@@ -4514,6 +5120,9 @@ impl PyValidation {
 /// points : int
 /// eps : float, default 1e-4
 ///
+/// zero_index : int
+///     Number of points below zero. Zero keeps the nonnegative check.
+///
 /// Returns
 /// -------
 /// Validation
@@ -4527,18 +5136,30 @@ impl PyValidation {
 /// >>> validate_grid(Poisson(50.0), Gamma.from_mean_cv(10.0, 0.5), 0.25, 2**10).flags
 /// ['AGG_MEAN', 'AGG_CV', 'AGG_SKEW', 'DEFECTIVE']
 #[pyfunction]
-#[pyo3(signature = (frequency, severity, step, points, eps = 1e-4))]
+#[pyo3(signature = (frequency, severity, step, points, eps = 1e-4, *, zero_index = 0))]
 pub(crate) fn validate_grid(
     frequency: &Bound<'_, PyAny>,
     severity: &Bound<'_, PyAny>,
     step: f64,
     points: usize,
     eps: f64,
+    zero_index: usize,
 ) -> PyResult<PyValidation> {
     let n = AnyCount::extract(frequency)?;
     let sev = crate::distributions::extract_severity(severity)?;
-    let inner = prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
-        .map_err(to_py)?;
+    let inner = if zero_index == 0 {
+        prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
+    } else {
+        prospicio_aggregate::validate_signed_grid(
+            n.as_counting(),
+            &sev,
+            step,
+            points,
+            zero_index,
+            eps,
+        )
+    }
+    .map_err(to_py)?;
     Ok(PyValidation { inner })
 }
 
@@ -4629,6 +5250,93 @@ impl PyUnitEventLossTables {
     fn unit(&self, name: &str) -> PyResult<PyEventLossTable> {
         Ok(PyEventLossTable {
             inner: self.inner.unit(name).map_err(to_py)?,
+        })
+    }
+
+    /// Simulated years of occurrences split by unit (#1383).
+    ///
+    /// Draws exactly what ``rolled().simulate(n_years, seed)`` draws and
+    /// splits each occurrence's loss among its event's units pro rata to
+    /// their means: one loss per unit, labelled ``{"unit": tag}``, the
+    /// units of one draw sharing an occurrence id. A cat layer on the
+    /// result reads each occurrence whole and splits its recovery by unit.
+    ///
+    /// Parameters
+    /// ----------
+    /// n_years : int
+    /// seed : int, default 0
+    ///
+    /// Returns
+    /// -------
+    /// tuple of (EventSet, list of list of int)
+    ///     The events, and each year's drawn events as indices into these
+    ///     tables' own ``events`` (not into the returned EventSet).
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import UnitEventLossTables
+    /// >>> t = UnitEventLossTables(["1", "1"], ["A", "B"], [2.0, 2.0], [300.0, 100.0],
+    /// ...                         [0.0, 0.0], [0.0, 0.0], [1000.0, 1000.0])
+    /// >>> e, rows = t.simulate(100, seed=3)
+    /// >>> y = next(i for i in range(100) if e.events(i))
+    /// >>> e.events(y)[:2], e.occurrence_losses(y)[0]
+    /// ([300.0, 100.0], 400.0)
+    #[pyo3(signature = (n_years, seed = 0))]
+    fn simulate(
+        &self,
+        py: Python<'_>,
+        n_years: usize,
+        seed: u64,
+    ) -> PyResult<(PyEventSet, Vec<Vec<usize>>)> {
+        let tables = &self.inner;
+        let (inner, rows) = py
+            .detach(|| tables.simulate(n_years, seed))
+            .map_err(to_py)?;
+        Ok((PyEventSet { inner }, rows))
+    }
+
+    /// The tables as a JSON document, ``risk_rs.unit_event_loss_tables``
+    /// version 1: the long table the constructor takes, one row per event
+    /// and unit in the order given, numbers bit for bit. ``from_json``
+    /// reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.aggregate import UnitEventLossTables
+    /// >>> t = UnitEventLossTables(["1", "2", "1"], ["A", "A", "B"], [0.01, 0.05, 0.01],
+    /// ...                         [800.0, 200.0, 300.0], [200.0, 0.0, 50.0],
+    /// ...                         [100.0, 0.0, 40.0], [2000.0, 500.0, 1000.0])
+    /// >>> back = UnitEventLossTables.from_json(t.to_json())
+    /// >>> back.units, back.events, back.to_json() == t.to_json()
+    /// (['A', 'B'], ['1', '2'], True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Unit event loss tables from a document written by ``to_json``,
+    /// rebuilt through the constructor.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// UnitEventLossTables
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the text is not such a document, is of another version, or
+    ///     holds tables the constructor refuses (with its message).
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: prospicio_aggregate::UnitEventLossTables::from_json(text).map_err(to_py)?,
         })
     }
 }

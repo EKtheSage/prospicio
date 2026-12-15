@@ -70,7 +70,6 @@ fn premium_legs_shift_the_total_without_spreading_it() {
     }
     assert!((sd(&td) - sd(&cc)).abs() < 1e-12);
     assert_eq!(draws(&r, &["tax"]), vec![0.03; LOSSES.len()]);
-    // The amounts in the tower's result.
     assert_eq!(draws(&result, &["ms_fee", "deal"]), vec![5.0; LOSSES.len()]);
 }
 

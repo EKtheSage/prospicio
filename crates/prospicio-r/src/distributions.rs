@@ -94,9 +94,9 @@ impl Lognormal {
 pub(crate) fn dist_from_robj(obj: &Robj) -> Result<Dist> {
     use crate::pareto::{
         AffineDist, BetaDist, BurrDist, CustomDist, ExponentialDist, GammaDist, GeneralizedPareto,
-        InverseGammaDist, InverseGaussianDist, LogAffinePareto, LoglogisticDist, MixtureDist,
-        Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist, TweedieDist,
-        WeibullDist,
+        InverseGammaDist, InverseGaussianDist, KappaDist, KumaraswamyDist, LogAffinePareto,
+        LoglogisticDist, MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist,
+        TruncatedDist, TweedieDist, WeibullDist,
     };
     if let Ok(d) = <&Lognormal>::try_from(obj) {
         return Ok(d.inner.into());
@@ -141,6 +141,12 @@ pub(crate) fn dist_from_robj(obj: &Robj) -> Result<Dist> {
         return Ok(d.inner.into());
     }
     if let Ok(d) = <&BetaDist>::try_from(obj) {
+        return Ok(d.inner.into());
+    }
+    if let Ok(d) = <&KumaraswamyDist>::try_from(obj) {
+        return Ok(d.inner.into());
+    }
+    if let Ok(d) = <&KappaDist>::try_from(obj) {
         return Ok(d.inner.into());
     }
     if let Ok(d) = <&TruncatedDist>::try_from(obj) {
@@ -190,9 +196,9 @@ fn dist_from_json_rust(text: &str) -> Result<List> {
 pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
     use crate::pareto::{
         AffineDist, BetaDist, BurrDist, ExponentialDist, GammaDist, GeneralizedPareto,
-        InverseGammaDist, InverseGaussianDist, LogAffinePareto, LoglogisticDist, MixtureDist,
-        Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist, TruncatedDist, TweedieDist,
-        WeibullDist,
+        InverseGammaDist, InverseGaussianDist, KappaDist, KumaraswamyDist, LogAffinePareto,
+        LoglogisticDist, MixtureDist, Pareto, PiecewisePareto, PolicyLimitsDist, SizeOfLossDist,
+        TruncatedDist, TweedieDist, WeibullDist,
     };
     Ok(match d {
         Dist::Lognormal(inner) => Lognormal { inner }.into(),
@@ -209,6 +215,8 @@ pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
         Dist::InverseGaussian(inner) => InverseGaussianDist { inner }.into(),
         Dist::Burr(inner) => BurrDist { inner }.into(),
         Dist::Beta(inner) => BetaDist { inner }.into(),
+        Dist::Kumaraswamy(inner) => KumaraswamyDist { inner }.into(),
+        Dist::Kappa(inner) => KappaDist { inner }.into(),
         Dist::Truncated(inner) => TruncatedDist { inner }.into(),
         Dist::Affine(inner) => AffineDist { inner }.into(),
         Dist::PolicyLimits(inner) => PolicyLimitsDist { inner }.into(),
@@ -226,7 +234,8 @@ pub(crate) fn dist_to_robj(d: Dist) -> Result<Robj> {
 
 /// The distributions accepted as a severity, for error messages.
 const SEVERITIES: &str = "lognormal, exponential, gamma, tweedie, weibull, loglogistic, inverse gamma, \
-                          inverse Gaussian, Burr, beta, truncated, policy limits, mixture, grid, \
+                          inverse Gaussian, Burr, beta, Kumaraswamy, kappa, truncated, policy \
+                          limits, mixture, grid, \
                           custom, or \
                           a Pareto-family distribution";
 
@@ -246,16 +255,37 @@ fn layer_third_moment_rust(severity: Robj, limit: &[f64], attachment: &[f64]) ->
         .collect())
 }
 
+/// The skewness of any distribution, NaN where it does not exist or
+/// cannot be given to 1e-6 (`Dist::skewness`).
+#[extendr]
+fn skewness_rust(dist: Robj) -> Result<f64> {
+    Ok(dist_from_robj(&dist)?.skewness())
+}
+
+/// The excess kurtosis of any distribution, NaN where it does not exist or
+/// cannot be given to 1e-6 (`Dist::excess_kurtosis`).
+#[extendr]
+fn excess_kurtosis_rust(dist: Robj) -> Result<f64> {
+    Ok(dist_from_robj(&dist)?.excess_kurtosis())
+}
+
 /// A severity accepted wherever a parametric or discretized loss
 /// distribution can be used: any distribution but a sampled one, which has
-/// no exact layer moments.
+/// no exact layer moments, and a kappa distribution that is not a severity
+/// (a support without a lower end, or a shape above 1).
 pub(crate) fn severity_from_robj(obj: &Robj) -> Result<SeverityDist> {
     let dist = dist_from_robj(obj)
         .map_err(|_| Error::Other(format!("expected a severity: {SEVERITIES}")))?;
-    SeverityDist::try_from(dist).map_err(|_| {
-        Error::Other(format!(
-            "expected a severity ({SEVERITIES}); a sampled distribution has no exact layer moments"
-        ))
+    SeverityDist::try_from(dist).map_err(|dist| {
+        let reason = match dist {
+            Dist::Kappa(_) => {
+                "a kappa distribution is a severity only where its support has a lower end \
+                 (h > 0, or k < 0), neither shape is above 1 and its parameters are in the \
+                 range its tests cover"
+            }
+            _ => "a sampled distribution has no exact layer moments",
+        };
+        Error::Other(format!("expected a severity ({SEVERITIES}); {reason}"))
     })
 }
 
@@ -377,7 +407,7 @@ impl NegativeBinomial {
     }
 }
 
-/// A distribution on `0, step, 2 step, ...`, with the report of how it was
+/// A distribution on an evenly spaced lattice, with the report of how it was
 /// discretized when it came from `discretize()`.
 #[extendr]
 pub(crate) struct Grid {
@@ -416,25 +446,36 @@ fn discretization_list(r: &DiscretizationReport) -> List {
         tail_mass = r.tail_mass,
         source_mean = r.source_mean,
         grid_mean = r.grid_mean,
-        mean_error = r.mean_error()
+        mean_error = r.mean_error(),
+        lower_tail_mass = r.lower_tail_mass
     )
 }
 
 #[extendr]
 impl Grid {
-    fn new(step: f64, probs: &[f64]) -> Result<Self> {
-        let inner = GridInner::new(step, probs.to_vec()).map_err(to_r)?;
+    fn new(step: f64, probs: &[f64], zero_index: f64) -> Result<Self> {
+        let zero_index = whole(zero_index, "zero_index")? as usize;
+        let inner = GridInner::new(step, probs.to_vec())
+            .and_then(|g| g.with_zero_index(zero_index))
+            .map_err(to_r)?;
         Ok(Self::wrap(inner))
     }
 
     /// `method` is "local_moment", "rounding" or "lower".
-    fn discretize(severity: Robj, step: f64, points: f64, method: &str) -> Result<Self> {
+    fn discretize(
+        severity: Robj,
+        step: f64,
+        points: f64,
+        method: &str,
+        zero_index: f64,
+    ) -> Result<Self> {
+        let zero_index = whole(zero_index, "zero_index")? as usize;
         let sev = severity_from_robj(&severity)?;
         let points = whole(points, "points")? as usize;
         let (inner, report) = match method {
-            "local_moment" => GridInner::local_moment(&sev, step, points),
-            "rounding" => GridInner::rounding(&sev, step, points),
-            "lower" => GridInner::lower(&sev, step, points),
+            "local_moment" => GridInner::local_moment_on(&sev, step, points, zero_index),
+            "rounding" => GridInner::rounding_on(&sev, step, points, zero_index),
+            "lower" => GridInner::lower_on(&sev, step, points, zero_index),
             other => {
                 return Err(Error::Other(format!(
                     "method must be local_moment, rounding or lower, got {other}"
@@ -443,6 +484,14 @@ impl Grid {
         }
         .map_err(to_r)?;
         Ok(Self::with_report(inner, discretization_list(&report)))
+    }
+
+    fn origin(&self) -> f64 {
+        self.inner.origin()
+    }
+
+    fn zero_index(&self) -> f64 {
+        self.inner.zero_index() as f64
     }
 
     fn step(&self) -> f64 {
@@ -569,6 +618,22 @@ impl Sampled {
             .collect()
     }
 
+    /// The VaR less the mean, under `method` as `var`.
+    fn var_excess(&self, p: &[f64], method: &str) -> Result<Vec<f64>> {
+        let method = crate::risk::quantile_method(method)?;
+        p.iter()
+            .map(|&p| self.inner.var_excess_with(p, method).map_err(to_r))
+            .collect()
+    }
+
+    /// The TVaR less the mean, under `method` as `tvar`.
+    fn tvar_excess(&self, p: &[f64], method: &str) -> Result<Vec<f64>> {
+        let method = crate::risk::tvar_method(method)?;
+        p.iter()
+            .map(|&p| self.inner.tvar_excess_with(p, method).map_err(to_r))
+            .collect()
+    }
+
     /// The window TVaR between `p_low` and `p_high`, under `method` as
     /// `tvar`.
     fn window_tvar(&self, p_low: f64, p_high: f64, method: &str) -> Result<f64> {
@@ -611,7 +676,13 @@ pub(crate) fn components_from_keys(
 /// A component key from an R list or vector, one entry per dimension.
 pub(crate) fn key_from_list(key: List) -> Result<ComponentKey> {
     key.values()
-        .map(|v| key_column(&v).map(|mut c| c.remove(0)))
+        .map(|v| {
+            let mut values = key_column(&v)?;
+            if values.len() != 1 {
+                return Err(Error::Other("each key needs one value".into()));
+            }
+            Ok(values.remove(0))
+        })
         .collect()
 }
 
@@ -626,7 +697,7 @@ pub(crate) fn key_column(col: &Robj) -> Result<Vec<KeyValue>> {
         return d
             .iter()
             .map(|&v| {
-                if v.fract() == 0.0 && v.abs() < 9.0e15 {
+                if v.fract() == 0.0 && v.abs() < EXACT_INT_LIMIT as f64 {
                     Ok(KeyValue::Int(v as i64))
                 } else {
                     Err(Error::Other(format!("key value {v} is not a whole number")))
@@ -640,6 +711,30 @@ pub(crate) fn key_column(col: &Robj) -> Result<Vec<KeyValue>> {
 }
 
 /// The joint result every model returns.
+// Every integer strictly inside these bounds has a unique R double.
+const EXACT_INT_LIMIT: i64 = 1 << 53;
+
+fn decimal_keys(pd: &PdInner, d: usize) -> bool {
+    pd.components()
+        .iter()
+        .all(|k| matches!(k[d], KeyValue::Int(_)))
+        && pd.components().iter().any(|k| {
+            matches!(k[d], KeyValue::Int(i)
+            if i <= -EXACT_INT_LIMIT || i >= EXACT_INT_LIMIT)
+        })
+}
+
+// Only convert decimal labels in columns which this reader itself
+// exposes as decimal strings. Text keys, including "01", stay text.
+fn restore_integer(key: &mut KeyValue) {
+    if let KeyValue::Text(s) = key
+        && let Ok(i) = s.parse::<i64>()
+        && i.to_string() == *s
+    {
+        *key = KeyValue::Int(i);
+    }
+}
+
 #[extendr]
 pub(crate) struct PredictiveDistribution {
     pub(crate) inner: PdInner,
@@ -647,6 +742,17 @@ pub(crate) struct PredictiveDistribution {
 
 #[extendr]
 impl PredictiveDistribution {
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    fn write_ipc(&self, path: &str) -> Result<()> {
+        let file = std::fs::File::create(path).map_err(|e| Error::Other(e.to_string()))?;
+        self.inner
+            .write_ipc(std::io::BufWriter::new(file))
+            .map_err(|e| Error::Other(e.to_string()))
+    }
+
     /// `keys` is a list of columns, one per dimension, each with one entry per
     /// component; `draws` is an `n_sims × n_components` matrix in R's
     /// column-major order.
@@ -691,7 +797,7 @@ impl PredictiveDistribution {
         let columns: Vec<Robj> = (0..dims.len())
             .map(|d| {
                 let all_int = comps.iter().all(|k| matches!(k[d], KeyValue::Int(_)));
-                if all_int {
+                if all_int && !decimal_keys(&self.inner, d) {
                     comps
                         .iter()
                         .map(|k| match k[d] {
@@ -731,7 +837,12 @@ impl PredictiveDistribution {
     /// dimension), or NULL. An origin period is named by its label
     /// (`"2021"`, `2021`, `"2021Q3"`).
     fn marginal(&self, key: List) -> Result<Robj> {
-        let key = key_from_list(key)?;
+        let mut key = key_from_list(key)?;
+        for (d, v) in key.iter_mut().take(self.inner.dims().len()).enumerate() {
+            if matches!(v, KeyValue::Text(_)) && decimal_keys(&self.inner, d) {
+                restore_integer(v);
+            }
+        }
         Ok(match self.inner.marginal(&key) {
             Some(inner) => Sampled { inner }.into(),
             None => ().into(),
@@ -745,7 +856,12 @@ impl PredictiveDistribution {
     }
 
     fn select(&self, dim: &str, keys: Robj) -> Result<Self> {
-        let keys = key_column(&keys)?;
+        let mut keys = key_column(&keys)?;
+        if let Some(d) = self.inner.dims().iter().position(|name| name == dim)
+            && decimal_keys(&self.inner, d)
+        {
+            keys.iter_mut().for_each(restore_integer);
+        }
         let inner = self.inner.select(dim, &keys).map_err(to_r)?;
         Ok(Self { inner })
     }
@@ -785,28 +901,129 @@ impl PredictiveDistribution {
             .collect()
     }
 
-    /// Provenance as a named list.
+    /// The total's VaR less its mean.
+    fn var_excess(&self, p: &[f64]) -> Result<Vec<f64>> {
+        p.iter()
+            .map(|&p| self.inner.var_excess(p).map_err(to_r))
+            .collect()
+    }
+
+    /// The total's TVaR less its mean.
+    fn tvar_excess(&self, p: &[f64]) -> Result<Vec<f64>> {
+        p.iter()
+            .map(|&p| self.inner.tvar_excess(p).map_err(to_r))
+            .collect()
+    }
+
+    /// Provenance as a list, pairs as `list(name, value)`: see
+    /// `provenance_to_robj`.
     fn provenance(&self) -> Robj {
-        let p = self.inner.provenance();
-        let pairs = |v: &[(String, String)]| -> Robj {
-            List::from_names_and_values(
-                v.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
-                v.iter().map(|(_, x)| x.clone()).collect::<Vec<_>>(),
-            )
-            .map(Robj::from)
-            .unwrap_or_else(|_| ().into())
-        };
+        provenance_to_robj(self.inner.provenance())
+    }
+
+    /// The provenance as a JSON document of its own
+    /// (`Provenance::to_json`).
+    fn provenance_to_json(&self) -> String {
+        self.inner.provenance().to_json()
+    }
+}
+
+/// A provenance record for R, which turns each pair list into a data frame:
+/// `parameters`, `samplers` (`NULL` when not recorded) and `versions` as
+/// `list(name, value)` of two character vectors, and the random number
+/// seed as a decimal string (`NULL` when absent), exact for every `u64`,
+/// and the build as a string (`NULL` when absent).
+fn provenance_to_robj(p: &Provenance) -> Robj {
+    let pairs = |v: &[(String, String)]| -> Robj {
         list!(
-            model = p.model.clone(),
-            parameters = pairs(&p.parameters),
-            seed = p.seed.map(|s| s as f64),
-            stream_scheme = p.stream_scheme.clone(),
-            samplers = p.samplers.as_deref().map_or_else(|| ().into(), pairs),
-            versions = pairs(&p.versions),
-            input_hash = p.input_hash.clone()
+            name = v.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(),
+            value = v.iter().map(|(_, x)| x.clone()).collect::<Vec<_>>()
         )
         .into()
+    };
+    list!(
+        model = p.model.clone(),
+        parameters = pairs(&p.model_parameters()),
+        sources = List::from_values(p.source_records().iter().map(provenance_to_robj)),
+        seed = p
+            .seed
+            .map_or_else(|| Robj::from(()), |s| Robj::from(s.to_string())),
+        stream_scheme = p.stream_scheme.clone(),
+        samplers = p.samplers.as_deref().map_or_else(|| ().into(), pairs),
+        versions = pairs(&p.versions),
+        input_hash = p.input_hash.clone(),
+        build = p
+            .build
+            .as_deref()
+            .map_or_else(|| Robj::from(()), Robj::from)
+    )
+    .into()
+}
+
+/// Registers the build this library was compiled from (`build.rs`, #1323),
+/// so that every provenance record made in the session carries it. Called
+/// from `.onLoad`; a release build, or one without git, has none.
+#[extendr]
+fn register_build_rust() -> Result<()> {
+    let id = env!("PROSPICIO_BUILD");
+    if !id.is_empty() {
+        // The id is the same on every load of this library, so a second
+        // registration is `Ok`.
+        prospicio_prob::provenance::set_build(id).map_err(to_r)?;
     }
+    Ok(())
+}
+
+/// Both formats carry their type in the schema. Wrap the original Rust
+/// object so no keys, f64s or provenance pass through R's constructors.
+#[extendr]
+fn read_json_rust(text: &str) -> Result<Robj> {
+    // Choose by the decoded top-level field, including escaped strings.
+    // Drop the generic value before loading the complete typed object.
+    let format = serde_json::from_str::<serde_json::Value>(text)
+        .map_err(|e| Error::Other(format!("invalid JSON: {e}")))?
+        .get("format")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    match format.as_deref() {
+        Some("risk_rs.event_set") => {
+            let inner = prospicio_aggregate::EventSet::from_json(text).map_err(to_r)?;
+            Ok(crate::aggregate::EventSet { inner }.into())
+        }
+        Some("risk_rs.predictive_distribution") => {
+            let inner = PdInner::from_json(text).map_err(to_r)?;
+            Ok(PredictiveDistribution { inner }.into())
+        }
+        _ => Err(Error::Other("unknown saved run JSON format".into())),
+    }
+}
+
+#[extendr]
+fn read_ipc_rust(path: &str) -> Result<Robj> {
+    use prospicio_prob::ipc::{FORMAT, ipc_file_format};
+    let mut file = std::fs::File::open(path).map_err(|e| Error::Other(e.to_string()))?;
+    let tag = ipc_file_format(&mut file).map_err(|e| Error::Other(e.to_string()))?;
+    match tag.as_deref() {
+        Some(FORMAT) => {
+            let inner = PdInner::read_ipc(file).map_err(|e| Error::Other(e.to_string()))?;
+            Ok(PredictiveDistribution { inner }.into())
+        }
+        Some("event_set") => {
+            let inner = prospicio_aggregate::EventSet::read_ipc(file)
+                .map_err(|e| Error::Other(e.to_string()))?;
+            Ok(crate::aggregate::EventSet { inner }.into())
+        }
+        _ => Err(Error::Other("unknown Arrow IPC format".into())),
+    }
+}
+
+/// A provenance record from a document written by
+/// `Provenance::to_json`, in the form of `provenance_to_robj`.
+#[extendr]
+fn provenance_from_json_rust(text: &str) -> Result<Robj> {
+    Ok(provenance_to_robj(
+        &Provenance::from_json(text).map_err(to_r)?,
+    ))
 }
 
 /// Blends predictive distributions with `weights`; see
@@ -1002,6 +1219,8 @@ extendr_module! {
     mod distributions;
     fn tvar_weighted_rust;
     fn layer_third_moment_rust;
+    fn skewness_rust;
+    fn excess_kurtosis_rust;
     fn tvar_threshold_rust;
     fn window_tvar_weighted_rust;
     fn join_rust;
@@ -1019,4 +1238,8 @@ extendr_module! {
     impl PredictiveDistribution;
     fn dist_to_json_rust;
     fn dist_from_json_rust;
+    fn provenance_from_json_rust;
+    fn read_json_rust;
+    fn read_ipc_rust;
+    fn register_build_rust;
 }

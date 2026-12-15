@@ -18,7 +18,7 @@ use prospicio_math::roots::{Stop, try_bisect};
 use prospicio_prob::portfolio::CorrelationKind;
 use prospicio_prob::{ComponentKey, KeyValue, PredictiveDistribution, Provenance};
 
-use crate::monte_carlo::EventSet;
+use crate::monte_carlo::{EventSet, OccurrenceView};
 use crate::reinsurance::{Carried, Columns, ScopeView, Tower, YearScratch, fill_rows};
 
 impl Tower {
@@ -93,6 +93,7 @@ impl Tower {
                     t + 1
                 )));
             }
+            self.refuse_occurrence_drops(events)?;
         }
         // Each year's scoped layers over its own label combinations.
         let masks = years
@@ -100,6 +101,14 @@ impl Tower {
             .map(|e| self.scope_masks(e))
             .collect::<Result<Vec<_>>>()?;
         let mut provenance = first.provenance("reinsurance_term");
+        if years.len() > 1 {
+            provenance.seed = None;
+            provenance.stream_scheme = None;
+            provenance.samplers = None;
+            provenance.input_hash = None;
+            provenance =
+                provenance.sources(years.iter().flat_map(EventSet::merge_inputs).collect());
+        }
         for (t, events) in years.iter().enumerate().skip(1) {
             provenance =
                 provenance.param(format!("year:{}:seed", t + 1), events.seed().to_string());
@@ -123,6 +132,7 @@ impl Tower {
                     e.times(j),
                     lf,
                     scope,
+                    e.occurrence_view(j),
                 )
             },
             provenance,
@@ -161,8 +171,12 @@ impl Tower {
         let source = first.provenance();
         let provenance = Provenance::new("reinsurance_term")
             .version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
-            .param("loss", format!("total of {}", source.model))
-            .draws_from(source);
+            .param("loss", format!("total of {}", source.model));
+        let provenance = if years.len() == 1 {
+            provenance.draws_from(source)
+        } else {
+            provenance.sources(years.iter().map(|y| y.provenance().clone()).collect())
+        };
         self.apply_paths(
             years.len(),
             n_sims,
@@ -170,6 +184,7 @@ impl Tower {
                 (
                     &[][..],
                     std::slice::from_ref(&totals[t][j]),
+                    None,
                     None,
                     None,
                     None,
@@ -197,9 +212,9 @@ impl Tower {
             |(w, carried): &mut (YearScratch, Vec<Carried>), row, j| {
                 self.reset_carries(carried);
                 for t in 0..n_years {
-                    let (aggregate, losses, si, times, lf, scope) = year(t, j);
+                    let (aggregate, losses, si, times, lf, scope, occ) = year(t, j);
                     self.push_year(
-                        &columns, row, w, aggregate, losses, si, times, lf, scope, t, carried,
+                        &columns, row, w, aggregate, losses, si, times, lf, scope, occ, t, carried,
                     );
                 }
             },
@@ -227,7 +242,7 @@ impl Tower {
 }
 
 /// One year of one path: the aggregate part, the losses, their sums
-/// insured, times and limit factors.
+/// insured, times and limit factors, the scope and the occurrences.
 type YearInputs<'a> = (
     &'a [f64],
     &'a [f64],
@@ -235,6 +250,7 @@ type YearInputs<'a> = (
     Option<&'a [f64]>,
     Option<&'a [f64]>,
     Option<ScopeView<'a>>,
+    Option<OccurrenceView<'a>>,
 );
 
 impl EventSet {
@@ -413,7 +429,12 @@ impl EventSet {
         sources
             .iter()
             .zip(&index)
-            .map(|(events, index)| events.permute(index))
+            .enumerate()
+            .map(|(year, (events, index))| {
+                let ordered = events.permute(index)?;
+                // The first group supplies the unshuffled normal scores.
+                Ok(ordered.with_year_ranks((year > 0).then_some(seed)))
+            })
             .collect()
     }
 

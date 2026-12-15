@@ -101,7 +101,6 @@ fn the_table_matches_a_day_by_day_count() {
             assert!((row.earned - earned).abs() < 1e-9, "{label} window {k}");
             assert!((row.unearned - unearned).abs() < 1e-9, "{label} window {k}");
             assert!((row.in_force - in_force).abs() < 1e-9, "{label} window {k}");
-            // Unearned rolls forward by what was written less what was earned.
             carried += row.written - row.earned;
             assert!((row.unearned - carried).abs() < 1e-8, "{label} window {k}");
         }

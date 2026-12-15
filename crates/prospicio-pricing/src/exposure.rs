@@ -370,11 +370,15 @@ pub struct SeverityCurve<'a, S: Severity + ?Sized> {
 }
 
 impl<'a, S: Severity + ?Sized> SeverityCurve<'a, S> {
-    /// The curve of `severity` capped at `mpl > 0`.
+    /// The curve of `severity` capped at `mpl > 0`. Fails for a severity
+    /// that can be negative
+    /// ([`require_non_negative`](prospicio_prob::Distribution::require_non_negative)):
+    /// the curve is the share of the loss below a share of `mpl`, from zero.
     pub fn new(severity: &'a S, mpl: f64) -> Result<Self> {
         if !(mpl.is_finite() && mpl > 0.0) {
             return Err(invalid("mpl", mpl, "must be positive and finite"));
         }
+        severity.require_non_negative("severity")?;
         let lev_mpl = severity.lev(mpl);
         if lev_mpl.is_nan() || lev_mpl <= 0.0 {
             return Err(invalid("mpl", mpl, "gives no expected loss below it"));

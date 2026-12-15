@@ -73,7 +73,6 @@ fn a_triangle_reads_plain_and_typed_arrays_and_gives_its_long_table_back() {
     assert_eq!(column(&long, "value"), value);
     assert_eq!(column(&long, "development"), development);
     assert_eq!(labels(&long, "origin")[0], "2001-01");
-    // Incremental and back.
     let back = typed.to_incremental().to_cumulative().to_long();
     for (a, b) in column(&back, "value").iter().zip(&value) {
         assert!((a - b).abs() <= 1e-9 * b.abs());

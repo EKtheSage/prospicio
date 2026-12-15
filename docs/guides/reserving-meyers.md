@@ -22,12 +22,12 @@ exactly that text. The Bayesian fits use prospicio's default chains: 4 chains
 of 1,000 warm-up and 2,000 kept draws. A fit takes less than a second in a
 release build, so CI runs them all. Two facts matter:
 
-* A Bayesian result is a Monte Carlo estimate. A different seed gives a
-  slightly different number. Refits at seeds 0 to 19 measured the change (a
+* A Bayesian result is a Monte Carlo estimate. Independent fits give
+  slightly different estimates. Twenty refits measured the change (a
   recorded study that CI does not run; section 8 shows it).
 * The digits of a NUTS run depend on the platform. The last bit of `exp` and
   `ln` differs on Windows and Linux, so the sampler paths diverge and the draws
-  differ (prospicio's own seed-pinned test shows this). Thus each checked table
+  differ. Thus each checked table
   shows the book's value, a tolerance of a few Monte Carlo errors, and whether
   prospicio's value is inside it. prospicio's own values from a real run are in
   section 8, in a block marked `python no-run`. **CI does not run that block or
@@ -86,8 +86,8 @@ case incurred (paid plus case reserves, no bulk reserves), as in the database.
 
 ## 2. The starting point: Mack's model and the outcome's percentile
 
-Meyers starts from Mack's distribution-free chain ladder. Mack gives a mean and
-a standard error of the ultimate, not a distribution. Meyers fits a log-normal
+Meyers starts from Mack's distribution-free chain ladder. Mack provides a mean
+and standard error of the ultimate rather than a full distribution. Meyers fits a log-normal
 with that mean and sd to the total and reads the percentile of the outcome
 (Table 3.1 for incurred, Table 4.1 for paid, which adds the ODP bootstrap). One
 percentile tells little: 86 is not alarming. Section 3 shows what matters.
@@ -184,15 +184,16 @@ ax.legend()
 ```
 
 The bootstrap has no NUTS sampler, so it shows the same digits on every
-platform. Over seeds 0 to 19 (section 8), seed 0 is low on all three measures,
-by about two sds. The 20-seed means are within 4, 4 and 0.13 of the book, so
+platform. Among the 20 runs in section 8, the first is low on all three measures,
+by about two sds. The means across 20 runs are within 4, 4 and 0.13 of the book, so
 the two bootstraps agree within error. Both add process error from a gamma
 with the mean and variance of the ODP (R's `process.distr = "gamma"`,
 prospicio's default `process="gamma"`).
 
 ## 3. The validation method: percentiles, p-p plots and the KS test
 
-The monograph tests a model's reputation, not one triangle. If a model's
+The monograph evaluates each model across a panel of triangles rather than a
+single book. If a model's
 predictive distributions are correct, the percentile of each outcome is
 uniform on 0 to 100 across many triangles. Meyers fits each model to 200
 triangles (50 each of commercial auto, personal auto, workers' compensation
@@ -286,7 +287,7 @@ with premium as the base:
 Against Mack, CRC gives a full distribution instead of two moments, puts a
 prior on a quantity actuaries know (the loss ratio), and has a variance that
 falls with age. It keeps the chain ladder's structure. The priors are wide on
-purpose: Meyers treats them as part of the model, not as beliefs.
+purpose: Meyers uses them as weakly informative model priors rather than strong subjective beliefs.
 
 prospicio's `Meyers` uses the priors of his published Stan code. They differ in
 detail from the text: the prior sd is 3.162 (`sqrt(10)`), where the text says
@@ -294,7 +295,7 @@ detail from the text: the prior sd is 3.162 (`sqrt(10)`), where the text says
 [`meyers-monograph-8.md`](../../knowledge/references/meyers-monograph-8.md)
 lists the differences. The finding
 [`meyers-crc-csr-parity.md`](../../knowledge/findings/meyers-crc-csr-parity.md)
-gives the parity with his code at 200 seeds.
+compares 200 runs with his code.
 
 ```python
 def fit(model, column, seed=0):
@@ -369,7 +370,7 @@ prospicio does not stop a fit on bad diagnostics. It raises one `UserWarning`
 and keeps the diagnostics in `fit.diagnostics`. The table gives the parameters
 of Table 5.1 (the values come from the rendered page, since the PDF's text
 layer scrambles that table). The tolerances are those of prospicio's parity
-tests, which hold at 200 seeds against Meyers' Stan code: 0.15 posterior sd on
+tests, which were checked across 200 runs against Meyers' Stan code: 0.15 posterior sd on
 a mean and 15% on an sd. A rerun of that code agrees with his printed tables
 within its own error.
 
@@ -420,8 +421,8 @@ CRC incurred percentile        74.75       5.00     yes
 "Estimate" is the mean total at 120 months, as in Meyers' tables. It includes
 the oldest year's observed 3,912 (paid) or 3,917 (incurred). The sd of the
 total depends on the one-cell youngest year through a log-normal, so it is
-heavy-tailed. On Windows, seed 0 is high on the incurred percentile (76.90, the
-largest of the 20 seeds) and low on the incurred sd (1,541). Meyers' own run is
+heavy-tailed. On Windows, the run with `seed=0` is high on the incurred percentile (76.90, the
+largest of the 20 runs) and low on the incurred sd (1,541). Meyers' own run is
 also a Monte Carlo estimate, with errors of about the same size. The CmdStan
 rerun of his code gives totals of 40,136 (2,497) and 39,132 (1,616). Within
 these errors, the book and prospicio agree.
@@ -482,11 +483,11 @@ A 90% range should hold the outcome in about 9 cells of 10. Here it holds
 nearly all 45, but the cells of one origin move together, so 45 cells are far
 fewer than 45 independent tests; Meyers' test reads one total for each of 200
 triangles for that reason. The one cell that falls just outside on Windows at
-seed 0 is 1994 at 60 months, the year after its latest diagonal, which came in
+`seed=0` is 1994 at 60 months, the year after its latest diagonal, which came in
 near its 95%. The youngest year, 1997, came in below its median from 36
 months on.
 
-The cells of 1997 from a real run (Windows x86_64, release build, seed 0).
+The cells of 1997 from a real run (Windows x86_64, release build, `seed=0`).
 **CI does not run this block**, because the NUTS draws differ by platform:
 
 ```python no-run
@@ -569,7 +570,7 @@ print(f"CRC paid: largest |median residual| of an accident year {np.abs(crc_medi
 CRC paid: largest |median residual| of an accident year 0.4, in 1993
 ```
 
-No accident year is far from zero. On Windows at seed 0 the medians are -0.16, 0.25, -0.17, 0.10, -0.11, 0.36, -0.03, 0.16,
+No accident year is far from zero. On Windows with `seed=0` the medians are -0.16, 0.25, -0.17, 0.10, -0.11, 0.36, -0.03, 0.16,
 0.01 and 0.00 for 1988 to 1997, inside the interquartile range of a standard
 normal, as in Meyers' box plots for CRC paid. The largest, 1993, is the year
 CSR changes most (section 6).
@@ -596,8 +597,8 @@ CRC paid elpd_loo      47.80       2.00     yes
 CRC incurred elpd_loo  70.97       2.00     yes
 ```
 
-prospicio gives 47.90 and 71.42 at seed 0 on Windows, and elpd_loo moves by
-about 0.3 to 0.4 between seeds. The CmdStan rerun of Meyers' code gives 48.04
+prospicio gives 47.90 and 71.42 with `seed=0` on Windows, and elpd_loo moves by
+about 0.3 to 0.4 between runs. The CmdStan rerun of Meyers' code gives 48.04
 and 71.22, so a difference of up to half a point is run error.
 
 ## 6. The changing settlement rate model (CSR)
@@ -708,7 +709,7 @@ better. Thus, in his words, the choice of CAY depends on its reputation.
 
 Every check above agreed. This block shows the values behind the checks, book
 beside prospicio, from a real run of this guide (Windows x86_64, release build,
-seed 0). **CI does not run this block**, because the NUTS draws, and thus the
+`seed=0`). **CI does not run this block**, because the NUTS draws, and thus the
 last digits, differ on Linux:
 
 ```python no-run
@@ -758,7 +759,7 @@ CAY incurred percentile         73.24      74.46
 CAY incurred elpd_loo           68.65      69.05
 ```
 
-The next table gives the mean and (sd) over refits at seeds 0 to 19 on the
+The next table gives the mean and (sd) across 20 refits on the
 same machine. The study is recorded, and CI does not run it.
 
 | Model | Estimate | sd of the total | Percentile | elpd_loo | Parameter |
@@ -770,10 +771,10 @@ same machine. The study is recorded, and CI does not run it.
 | CAY incurred | 39,168 (24) | 1,857 (65) | 73.55 (0.68) | 68.79 (0.44) | `rho` 0.1697 (0.0026) |
 
 Every book number is within the combined Monte Carlo error of Meyers' run and
-prospicio's. Over 20 seeds, the means of the totals are within 28 (CRC paid),
-23, 40 and 25 of the book (about one seed-to-seed sd), the percentiles within
+prospicio's. Across 20 runs, the means of the totals are within 28 (CRC paid),
+23, 40 and 25 of the book (about one between-run SD), the percentiles within
 1.0 point, elpd_loo within 0.5 and the sds of the totals within 3%. The sds are
-the noisiest numbers: the sd of CRC paid changes by 180 from seed to seed,
+the noisiest numbers: the sd of CRC paid changes by 180 between runs,
 because it is heavy-tailed through the one-cell youngest year.
 
 **The one-year view.** Meyers' chapter 11 sets a cost of capital risk margin.
@@ -825,14 +826,14 @@ ax.set_title("Lifetime reserve and one-year claims development result, CRC paid"
 ax.legend()
 ```
 
-On Windows at seed 0, 99% are flagged, and the CDR sd is 1,970 against a
+On Windows with `seed=0`, 99% are flagged, and the CDR sd is 1,970 against a
 lifetime sd of 2,538 (ratio 0.78). The block uses 1,000 one-year simulations;
 the default is 2,000. The finding measures the sd ratio at 0.77, with a
-seed-to-seed sd of 0.08.
+between-run SD of 0.08.
 
-The check compares interquartile ranges, not sds. With nearly every simulation
+The check compares interquartile ranges rather than standard deviations. With nearly every simulation
 flagged, a few reweighted simulations can carry most of the weight and inflate
-the sd of the CDR. Over seeds 0 to 9, the sd ratio ran from 0.71 to 1.13; the
+the sd of the CDR. Across ten runs, the sd ratio ran from 0.71 to 1.13; the
 IQR ratio stayed between 0.73 and 0.84.
 
 The full view, with moment matching and refits, ran on a release build

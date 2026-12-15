@@ -1,9 +1,12 @@
 Package: prospicio
 Title: Actuarial Modeling on a Rust Core
-Version: 0.5.0
+Version: 0.8.0
 Authors@R: person("Ethan", "Kang", role = c("aut", "cre"), email = "ethan.yskang@gmail.com")
-Description: R front end to the prospicio-* Rust crates. Wrappers only: every
-    algorithm lives in Rust and is shared with the Python package.
+Description: Fit actuarial models to insurance claims, estimate unpaid losses
+    from development triangles and compare reserve estimates with subsequent
+    experience. Simulate aggregate losses, apply reinsurance contracts and
+    evaluate portfolio cash flows. The models share a 'Rust' implementation
+    with the 'Python' package.
 License: MIT + file LICENSE | Apache License (== 2.0)
 Encoding: UTF-8
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.92 (Burn, for the neural networks), GNU make
@@ -52,6 +55,7 @@ Collate:
     'reserving_expense.R'
     'reserving_ifrs17.R'
     'reserving_inflation_draws.R'
+    'reserving_intake.R'
     'reserving_separation.R'
     'retro.R'
     'risk.R'

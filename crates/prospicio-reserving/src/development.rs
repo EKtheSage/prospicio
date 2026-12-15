@@ -126,6 +126,81 @@ impl SigmaInterpolation {
     }
 }
 
+/// A link ratio, or a set of them, that the averages leave out
+/// ([`Development::exclude`], `reserving-v02.md` decision 40): an outlying
+/// link, a whole origin, or a calendar diagonal.
+///
+/// An origin is named by any month of its period (the January of an
+/// accident year, say), and an age by the age in months that starts the
+/// link: `Link { origin: 1982-01, age: 12 }` is accident year 1982's link
+/// from 12 to 24 months. A valuation is a month, and names the link ratios
+/// whose starting cell is valued then, as chainladder-python's
+/// `drop_valuation` does: `Valuation(1988-12)` leaves out every link that
+/// runs from the 1988 diagonal to the 1989 one.
+///
+/// ```
+/// use prospicio_reserving::{Development, LinkExclusion, Month};
+///
+/// let dev = Development {
+///     exclude: vec![LinkExclusion::Link { origin: Month::january(1982), age: 12 }],
+///     ..Default::default()
+/// };
+/// assert_eq!(dev.exclude[0].to_string(), "the link of origin 1982-01 from age 12");
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LinkExclusion {
+    /// One origin's link ratio from `age` (months) to the next age.
+    Link { origin: Month, age: Lag },
+    /// Every link ratio of the origin whose period holds this month.
+    Origin(Month),
+    /// Every link ratio whose starting cell is valued at this month.
+    Valuation(Month),
+}
+
+/// As derived, with each month written `1982-01`, so that a bootstrap's
+/// provenance and the mismatch error read as dates.
+impl fmt::Debug for LinkExclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link { origin, age } => write!(f, "Link {{ origin: {origin}, age: {age} }}"),
+            Self::Origin(origin) => write!(f, "Origin({origin})"),
+            Self::Valuation(valuation) => write!(f, "Valuation({valuation})"),
+        }
+    }
+}
+
+impl fmt::Display for LinkExclusion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Link { origin, age } => {
+                write!(f, "the link of origin {origin} from age {age}")
+            }
+            Self::Origin(origin) => write!(f, "the links of origin {origin}"),
+            Self::Valuation(valuation) => write!(f, "the links from valuation {valuation}"),
+        }
+    }
+}
+
+impl LinkExclusion {
+    /// Whether this exclusion names the link ratio of origin `o` from
+    /// position `age` of `segment`.
+    fn names(&self, segment: &Segment, o: usize, age: usize) -> bool {
+        let holds = |m: Month| {
+            let period = segment.origins[o];
+            period.start() <= m && m <= period.end()
+        };
+        match *self {
+            Self::Link { origin, age: a } => holds(origin) && segment.ages[age] == a,
+            Self::Origin(origin) => holds(origin),
+            Self::Valuation(valuation) => segment.valuation_of(o, age) == valuation,
+        }
+    }
+}
+
+/// The reason of the [`Error::Factor`] at an age whose every observed link
+/// ratio [`Development::exclude`] leaves out.
+pub(crate) const ALL_EXCLUDED: &str = "every link ratio at this age is excluded";
+
 /// Development-factor estimator.
 ///
 /// ```
@@ -172,6 +247,19 @@ pub struct Development {
     /// Leave out the `drop_low` lowest of the link ratios kept by
     /// `n_periods`, at each age; see [`drop_high`](Self::drop_high).
     pub drop_low: usize,
+    /// Link ratios to leave out by name: one origin's link, a whole origin
+    /// or a calendar diagonal ([`LinkExclusion`]). They are left out first;
+    /// `n_periods` then applies to the rest, and `drop_high` and `drop_low`
+    /// rank only the link ratios still kept. The factor, sigma and volume,
+    /// and with them Mack's standard errors and both bootstraps, use the
+    /// link ratios kept ([`kept_links`](Self::kept_links) shows which).
+    ///
+    /// An exclusion that names no observed link ratio of the segment is an
+    /// error ([`Error::LinkExclusion`]), and so is an age whose every link
+    /// ratio is excluded, unless a selected pattern fully selects that age
+    /// (its factor is then missing, as on a latest diagonal). Empty, the
+    /// default, leaves out nothing.
+    pub exclude: Vec<LinkExclusion>,
 }
 
 /// As derived, but without `pattern` when there is none and without the
@@ -194,6 +282,9 @@ impl fmt::Debug for Development {
         if self.drop_low != 0 {
             d.field("drop_low", &self.drop_low);
         }
+        if !self.exclude.is_empty() {
+            d.field("exclude", &self.exclude);
+        }
         d.finish()
     }
 }
@@ -213,13 +304,14 @@ pub struct DevelopmentFit {
     /// the origins observed at both ages: with volume weighting, the sum of
     /// the earlier values.
     pub volume: Vec<f64>,
-    /// Mack's `alpha` the factors were estimated with; NaN for the
+    /// Mack's common `alpha`, or NaN for mixed averages and for the
     /// geometric average.
     pub alpha: f64,
-    /// The number of link ratios behind each factor, after `n_periods` and
-    /// the drops.
+    /// The number of link ratios behind each factor, after `exclude`,
+    /// `n_periods` and the drops.
     pub n_links: Vec<usize>,
-    /// Whether `n_periods` or the drops left out a link ratio at some age.
+    /// Whether `exclude`, `n_periods` or the drops left out a link ratio at
+    /// some age.
     pub excluded: bool,
     /// The selected pattern's age-to-age factor of each link, after
     /// conversion; `None` where the pattern selects none (or there is no
@@ -265,20 +357,220 @@ impl DevelopmentFit {
 /// An origin's index and the `(from, to)` values of one of its link ratios.
 type KeptLink = (usize, f64, f64);
 
+/// A complete factor estimator for one starting age in months (#1399).
+/// Supply pairs of `(age, estimator)` to [`Development::fit_by_age`] or
+/// the fit methods on the chain ladder, Mack and the two bootstraps.
+/// An unlisted age keeps the model's usual settings. Named exclusions and
+/// selected factors still apply to the whole fit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AgeEstimator {
+    /// How to average the surviving ratios.
+    pub average: Average,
+    /// The latest origin periods to use, or all when absent.
+    pub n_periods: Option<usize>,
+    /// Highest ratios to leave out after the calendar cutoff.
+    pub drop_high: usize,
+    /// Lowest ratios to leave out after the calendar cutoff.
+    pub drop_low: usize,
+}
+
+impl AgeEstimator {
+    pub(crate) fn of(development: &Development) -> Self {
+        Self {
+            average: development.average,
+            n_periods: development.n_periods,
+            drop_high: development.drop_high,
+            drop_low: development.drop_low,
+        }
+    }
+
+    pub(crate) fn has_exclusions(self) -> bool {
+        self.n_periods.is_some() || self.drop_high != 0 || self.drop_low != 0
+    }
+}
+
+// Keep ordinary fits' records unchanged. Input order cannot change a model.
+pub(crate) fn record_estimators(
+    record: prospicio_prob::Provenance,
+    by_age: &[(Lag, AgeEstimator)],
+    default: impl Into<Option<AgeEstimator>>,
+) -> prospicio_prob::Provenance {
+    let default = default.into();
+    let mut settings: Vec<_> = by_age.iter().filter(|(_, e)| Some(*e) != default).collect();
+    if settings.is_empty() {
+        return record;
+    }
+    settings.sort_unstable_by_key(|(age, _)| *age);
+    record.param("by_age", format!("{settings:?}"))
+}
+
 impl Development {
     /// Estimates the development pattern of `column` in a single-segment
     /// triangle, from every origin observed at both ends of each link.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<DevelopmentFit> {
+        self.fit_segment(&triangle.segment(column)?)
+    }
+
+    /// Estimate link ratios with overrides by starting age in months.
+    /// An age must name exactly one observed development interval on the
+    /// triangle's grid. The last age starts no interval.
+    pub fn fit_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> Result<DevelopmentFit> {
+        self.fit_segment_by_age(&triangle.segment(column)?, by_age)
+    }
+
+    fn settings(
+        &self,
+        segment: &Segment,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> Result<Vec<(AgeEstimator, Option<Month>)>> {
+        let default = AgeEstimator::of(self);
+        let cutoff = default.cutoff(segment)?;
+        let n = segment.n_dev.saturating_sub(1);
+        let mut result = vec![(default, cutoff); n];
+        for (j, &(age, estimator)) in by_age.iter().enumerate() {
+            let Some(index) = segment.ages[..n].iter().position(|&a| a == age) else {
+                return Err(Error::InvalidSetting {
+                    name: "by_age",
+                    value: f64::from(age),
+                    expected: "a starting age in months on the triangle's development grid",
+                });
+            };
+            if by_age[..j].iter().any(|&(a, _)| a == age) {
+                return Err(Error::InvalidSetting {
+                    name: "by_age",
+                    value: f64::from(age),
+                    expected: "one estimator per age",
+                });
+            }
+            result[index] = (estimator, estimator.cutoff(segment)?);
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn regression_averages(
+        &self,
+        segment: &Segment,
+        by_age: &[(Lag, AgeEstimator)],
+        method: &'static str,
+    ) -> Result<Vec<Average>> {
+        let settings = self.settings(segment, by_age)?;
+        if settings
+            .iter()
+            .any(|(e, _)| e.average == Average::Geometric)
+        {
+            return Err(Error::NotSupported {
+                setting: "the geometric average",
+                method,
+                reason: "it is not a regression, so it has no variance",
+            });
+        }
+        Ok(settings.into_iter().map(|(e, _)| e.average).collect())
+    }
+
+    /// Which link ratios of `column` in a single-segment triangle the
+    /// averages use, by origin then link (link `k` runs from age `k` to
+    /// `k + 1`), as [`DevelopmentExhibit::link_ratios`] lays them out: true
+    /// where the link ratio is observed and kept by [`exclude`],
+    /// `n_periods` and the drops, false where it is left out or not
+    /// observed. An exhibit strikes out the observed ones that are false.
+    /// An error wherever fitting the same triangle and column with these
+    /// settings is one, such as an age whose every link ratio is excluded
+    /// without a selected factor for it.
+    ///
+    /// [`DevelopmentExhibit::link_ratios`]: crate::DevelopmentExhibit::link_ratios
+    /// [`exclude`]: Self::exclude
+    ///
+    /// ```
+    /// use prospicio_reserving::Development;
+    /// # use prospicio_reserving::{DevelopmentColumn, Grain, Long, Month, Triangle};
+    /// # let origin = [2020, 2020, 2021].map(Month::january);
+    /// # let tri = Triangle::from_long(&Long {
+    /// #     keys: &[],
+    /// #     origin: &origin,
+    /// #     development: DevelopmentColumn::Age(&[12, 24, 12]),
+    /// #     values: &[("paid", &[100.0, 150.0, 110.0])],
+    /// #     origin_grain: Grain::Year,
+    /// #     development_grain: Grain::Year,
+    /// #     cumulative: true,
+    /// # })
+    /// # .unwrap();
+    /// let all = Development::default().kept_links(&tri, "paid").unwrap();
+    /// assert_eq!(all, vec![vec![true], vec![false]]);
+    /// ```
+    pub fn kept_links(&self, triangle: &Triangle, column: &str) -> Result<Vec<Vec<bool>>> {
+        self.kept_links_by_age(triangle, column, &[])
+    }
+
+    /// The mask used by [`Self::fit_by_age`], after named exclusions, the
+    /// age's calendar cutoff, and its drops.
+    pub fn kept_links_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> Result<Vec<Vec<bool>>> {
         let segment = triangle.segment(column)?;
-        let mut fit = self.fit_segment(&segment)?;
-        fit.development = segment.ages.clone();
-        Ok(fit)
+        // A setting the fit refuses (an age left with no link ratio and no
+        // selected factor) has no averages to show: the same error.
+        self.fit_segment_by_age(&segment, by_age)?;
+        let n_links = segment.n_dev.saturating_sub(1);
+        let mask = self.kept_mask_by_age(&segment, by_age)?;
+        Ok(if n_links == 0 {
+            vec![Vec::new(); segment.n_origins]
+        } else {
+            mask.chunks(n_links).map(<[bool]>::to_vec).collect()
+        })
     }
 
     /// Whether any link ratio exclusion (`n_periods`, `drop_high`,
-    /// `drop_low`) is set.
+    /// `drop_low`, `exclude`) is set.
     pub(crate) fn has_exclusions(&self) -> bool {
-        self.n_periods.is_some() || self.drop_high != 0 || self.drop_low != 0
+        AgeEstimator::of(self).has_exclusions() || !self.exclude.is_empty()
+    }
+
+    /// After validation each override replaces one distinct link's estimator.
+    /// Named exclusions apply even when no link uses the global estimator.
+    pub(crate) fn has_exclusions_by_age(
+        &self,
+        n_links: usize,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> bool {
+        !self.exclude.is_empty()
+            || (by_age.len() < n_links && AgeEstimator::of(self).has_exclusions())
+            || by_age.iter().any(|(_, e)| e.has_exclusions())
+    }
+
+    /// The link ratios [`exclude`](Self::exclude) names, indexed by
+    /// `origin * (n_dev - 1) + link`; empty when it names none. An error if
+    /// an exclusion names no observed link ratio of the segment.
+    fn excluded_mask(&self, segment: &Segment) -> Result<Vec<bool>> {
+        if self.exclude.is_empty() {
+            return Ok(Vec::new());
+        }
+        let n_links = segment.n_dev.saturating_sub(1);
+        let mut mask = vec![false; segment.n_origins * n_links];
+        for exclusion in &self.exclude {
+            let mut named = false;
+            for age in 0..n_links {
+                for (o, _, _) in segment.link_pairs_indexed(age) {
+                    if exclusion.names(segment, o, age) {
+                        mask[o * n_links + age] = true;
+                        named = true;
+                    }
+                }
+            }
+            if !named {
+                return Err(Error::LinkExclusion(format!(
+                    "{exclusion} names no observed link ratio"
+                )));
+            }
+        }
+        Ok(mask)
     }
 
     /// Errors if the geometric average is set, for a method built on
@@ -293,7 +585,9 @@ impl Development {
         }
         Ok(())
     }
+}
 
+impl AgeEstimator {
     /// The oldest starting valuation `n_periods` keeps, `None` without it.
     /// An error if `n_periods` is zero.
     fn cutoff(&self, segment: &Segment) -> Result<Option<Month>> {
@@ -320,21 +614,40 @@ impl Development {
             },
         )
     }
+}
 
+impl Development {
     /// The link ratios the fit averages, indexed by `origin * (n_dev - 1) +
     /// link`: true where the link ratio is observed and kept by
     /// `n_periods` and the drops, the same ones [`fit_segment`] uses.
     pub(crate) fn kept_mask(&self, segment: &Segment) -> Result<Vec<bool>> {
-        let cutoff = self.cutoff(segment)?;
+        self.kept_mask_by_age(segment, &[])
+    }
+
+    pub(crate) fn kept_mask_by_age(
+        &self,
+        segment: &Segment,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> Result<Vec<bool>> {
+        let settings = self.settings(segment, by_age)?;
+        let excluded = self.excluded_mask(segment)?;
         let n_links = segment.n_dev.saturating_sub(1);
         let mut mask = vec![false; segment.n_origins * n_links];
-        for age in 0..n_links {
+        for (age, (estimator, cutoff)) in settings.into_iter().enumerate() {
             // An age with no link ratio keeps none; whether that is an error
-            // is the fit's to say (a fully selected age, decision 15).
+            // is the fit's to say (a fully selected age, decision 15), as
+            // for an age whose every link ratio is excluded (decision 40).
             if segment.link_pairs_indexed(age).is_empty() {
                 continue;
             }
-            for (o, _, _) in self.kept_links(segment, age, cutoff)?.0 {
+            let kept = match estimator.kept_at(segment, age, cutoff, &excluded) {
+                Err(Error::Factor {
+                    reason: ALL_EXCLUDED,
+                    ..
+                }) => continue,
+                other => other?.0,
+            };
+            for (o, _, _) in kept {
                 mask[o * n_links + age] = true;
             }
         }
@@ -342,7 +655,28 @@ impl Development {
     }
 
     pub(crate) fn fit_segment(&self, segment: &Segment) -> Result<DevelopmentFit> {
-        let cutoff = self.cutoff(segment)?;
+        self.fit_segment_by_age(segment, &[])
+    }
+
+    pub(crate) fn fit_segment_by_age(
+        &self,
+        segment: &Segment,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> Result<DevelopmentFit> {
+        Ok(self.fit_with_tail_scale(segment, by_age)?.0)
+    }
+
+    /// In a mixed fit, keep a second sigma series for extrapolating the tail.
+    /// These variances all use the last link's regression exponent.
+    pub(crate) fn fit_with_tail_scale(
+        &self,
+        segment: &Segment,
+        by_age: &[(Lag, AgeEstimator)],
+    ) -> Result<(DevelopmentFit, Option<Vec<f64>>)> {
+        let settings = self.settings(segment, by_age)?;
+        let first = settings.first().map_or(self.average, |s| s.0.average);
+        let mixed = settings.iter().any(|(e, _)| e.average != first);
+        let excluded_links = self.excluded_mask(segment)?;
         let n_links = segment.n_dev.saturating_sub(1);
         // The pattern is checked before the estimate, so that a bad pattern
         // is reported as such.
@@ -358,7 +692,8 @@ impl Development {
         let mut volume = Vec::with_capacity(n_links);
         let mut counts = Vec::with_capacity(n_links);
         let mut excluded = false;
-        for age in 0..n_links {
+        let mut mixed_pairs = if mixed { vec![vec![]; n_links] } else { vec![] };
+        for (age, &(estimator, cutoff)) in settings.iter().enumerate() {
             // At an age whose selected factor has weight 1 the triangle's
             // own factor is never used. Where it cannot be estimated (every
             // earlier value zero: a sparse excess layer's early ages,
@@ -375,10 +710,25 @@ impl Development {
                 volume.push(f64::NAN);
                 continue;
             }
-            let (pairs, observed) = self.kept_links(segment, age, cutoff)?;
+            let (pairs, observed) = match estimator.kept_at(segment, age, cutoff, &excluded_links) {
+                // A fully selected age whose every link ratio is excluded
+                // is missing, as one with no link ratio is (decision 40).
+                Err(Error::Factor {
+                    reason: ALL_EXCLUDED,
+                    ..
+                }) if fully_selected => {
+                    excluded = true;
+                    counts.push(0);
+                    ldf.push(f64::NAN);
+                    sigma.push(None);
+                    volume.push(f64::NAN);
+                    continue;
+                }
+                other => other?,
+            };
             excluded |= pairs.len() < observed;
             counts.push(pairs.len());
-            let (f, s, v) = match self.estimate_age(&pairs, age) {
+            let (f, s, v) = match estimator.estimate_age(&pairs, age) {
                 Ok(estimate) => estimate,
                 Err(Error::Factor { .. }) if fully_selected => (f64::NAN, None, f64::NAN),
                 Err(e) => return Err(e),
@@ -386,10 +736,48 @@ impl Development {
             ldf.push(f);
             sigma.push(s);
             volume.push(v);
+            if mixed {
+                mixed_pairs[age] = pairs;
+            }
         }
-        // The geometric average has no variance: every sigma is NaN, and
-        // there is nothing to interpolate.
-        let sigma = if self.average.alpha().is_some() {
+        let mut tail_scale = None;
+        let sigma = if mixed {
+            // Sigma has units of amount^(alpha/2). To fill an age with
+            // too few links, estimate its neighbours on that same scale,
+            // retaining their cutoffs and drops.
+            let mut filled = vec![f64::NAN; n_links];
+            for average in [Average::Volume, Average::Simple, Average::Regression] {
+                if !settings.iter().any(|(e, _)| e.average == average) {
+                    continue;
+                }
+                let series: Vec<_> = settings
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(mut e, _))| {
+                        if e.average == average {
+                            return sigma[k];
+                        }
+                        if mixed_pairs[k].len() < 2 {
+                            return None;
+                        }
+                        e.average = average;
+                        e.estimate_age(&mixed_pairs[k], k)
+                            .ok()
+                            .and_then(|(_, sd, _)| sd)
+                    })
+                    .collect();
+                let series = interpolate_sigma(&series, self.sigma_interpolation);
+                for (k, &sd) in series.iter().enumerate() {
+                    if settings[k].0.average == average {
+                        filled[k] = sd;
+                    }
+                }
+                if settings.last().is_some_and(|(e, _)| e.average == average) {
+                    tail_scale = Some(series);
+                }
+            }
+            filled
+        } else if first.alpha().is_some() {
             interpolate_sigma(&sigma, self.sigma_interpolation)
         } else {
             vec![f64::NAN; n_links]
@@ -399,20 +787,29 @@ impl Development {
             .zip(&volume)
             .map(|(s, v)| s / v.sqrt())
             .collect();
-        Ok(DevelopmentFit {
-            development: segment.ages.clone(),
-            ldf,
-            sigma,
-            std_err,
-            volume,
-            alpha: self.average.alpha().unwrap_or(f64::NAN),
-            n_links: counts,
-            excluded,
-            selected,
-            weight,
-        })
+        Ok((
+            DevelopmentFit {
+                development: segment.ages.clone(),
+                ldf,
+                sigma,
+                std_err,
+                volume,
+                alpha: if mixed {
+                    f64::NAN
+                } else {
+                    first.alpha().unwrap_or(f64::NAN)
+                },
+                n_links: counts,
+                excluded,
+                selected,
+                weight,
+            },
+            tail_scale,
+        ))
     }
+}
 
+impl AgeEstimator {
     /// The triangle's own factor at one age from its kept link ratios, with
     /// Mack's sigma (`None` unless two origins at a positive value inform
     /// it) and the regression volume (NaN for the geometric average).
@@ -493,14 +890,18 @@ impl Development {
     }
 
     /// The `(origin, from, to)` of the link ratios of one age that the
-    /// averages use: those starting at or after `cutoff`, less the
-    /// `drop_high` highest and `drop_low` lowest by value (ties by the
-    /// starting value) unless that would leave none. In origin order.
-    fn kept_links(
+    /// averages use: those `excluded` (from [`excluded_mask`], empty for
+    /// none) does not name, of them those starting at or after `cutoff`,
+    /// less the `drop_high` highest and `drop_low` lowest by value (ties by
+    /// the starting value) unless that would leave none. In origin order.
+    ///
+    /// [`excluded_mask`]: Development::excluded_mask
+    fn kept_at(
         &self,
         segment: &Segment,
         age: usize,
         cutoff: Option<Month>,
+        excluded: &[bool],
     ) -> Result<(Vec<KeptLink>, usize)> {
         let mut links = segment.link_pairs_indexed(age);
         if links.is_empty() {
@@ -510,6 +911,16 @@ impl Development {
             });
         }
         let observed = links.len();
+        if !excluded.is_empty() {
+            let n_links = segment.n_dev - 1;
+            links.retain(|&(o, _, _)| !excluded[o * n_links + age]);
+            if links.is_empty() {
+                return Err(Error::Factor {
+                    age,
+                    reason: ALL_EXCLUDED,
+                });
+            }
+        }
         if let Some(cutoff) = cutoff {
             links.retain(|&(o, _, _)| segment.valuation_of(o, age) >= cutoff);
             if links.is_empty() {
@@ -1174,7 +1585,7 @@ mod tests {
         assert!(matches!(
             err,
             Error::NotSupported {
-                setting: "n_periods, drop_high and drop_low",
+                setting: "n_periods, drop_high, drop_low and exclude",
                 ..
             }
         ));

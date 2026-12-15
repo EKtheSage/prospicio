@@ -96,6 +96,10 @@
 //! one-year standard deviation of an origin that takes it is its lifetime
 //! tail risk, an upper bound on its one-year risk.
 
+mod multi_year;
+pub use multi_year::MultiYearFit;
+
+use prospicio_core::RunObserver;
 use std::sync::Mutex;
 
 use prospicio_core::{Lag, Month, Period, StreamRng};
@@ -103,7 +107,8 @@ use prospicio_prob::{InputHasher, KeyValue, PredictiveDistribution, Provenance};
 
 use crate::bootstrap::{
     OdpBootstrap, OdpBootstrapSegment, ProcessDistribution, Simulation, TailDraw, component_sums,
-    hash_segment, origin_keys, pick_segment, pool_at, prepare_selected, push_moments, segment_sums,
+    hash_segment, origin_keys, pick_segment, pool_at, prepare_with_estimators, push_moments,
+    segment_sums,
 };
 use crate::chain_ladder::{ChainLadder, ChainLadderFit};
 use crate::dependence::{Resample, SegmentDependence, Shared, SharedPool, synchronize};
@@ -225,23 +230,30 @@ impl OneYearMethod {
         segment: &Segment,
         exposure: Option<&Segment>,
         valuation: Month,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
     ) -> Result<Vec<f64>> {
         let exposure = || exposure.expect("an exposure method gets its exposure segment");
         Ok(match self {
-            Self::ChainLadder(cl) => cl.fit_segment(segment, &segment.ages)?.ultimate,
+            Self::ChainLadder(cl) => {
+                cl.fit_segment_by_age(segment, &segment.ages, by_age)?
+                    .ultimate
+            }
             Self::ExpectedLoss(m, c) => {
                 m.as_benktander()
-                    .fit_segment(segment, exposure(), c)?
+                    .fit_segment_by_age(segment, exposure(), c, by_age)?
                     .ultimate
             }
             Self::BornhuetterFerguson(m, c) => {
                 m.as_benktander()
-                    .fit_segment(segment, exposure(), c)?
+                    .fit_segment_by_age(segment, exposure(), c, by_age)?
                     .ultimate
             }
-            Self::Benktander(m, c) => m.fit_segment(segment, exposure(), c)?.ultimate,
+            Self::Benktander(m, c) => {
+                m.fit_segment_by_age(segment, exposure(), c, by_age)?
+                    .ultimate
+            }
             Self::CapeCod(m, c) => {
-                m.fit_segment(segment, exposure(), c, valuation)?
+                m.fit_segment_by_age(segment, exposure(), c, valuation, by_age)?
                     .expected_loss
                     .ultimate
             }
@@ -480,6 +492,16 @@ impl YearCells {
             .map(|(o, &d)| valuation(o, d))
             .max()
             .expect("a segment has an origin");
+        Self::after(segment, latest, valuation, tail, opening)
+    }
+
+    fn after(
+        segment: &Segment,
+        latest: &[usize],
+        valuation: impl Fn(usize, usize) -> Month,
+        tail: bool,
+        opening: Month,
+    ) -> Vec<Self> {
         let closing = opening.add_months(12);
         let nd = segment.n_dev;
         // One development period past the last age; none with a single age.
@@ -542,20 +564,35 @@ pub(crate) trait NextYear: ReserveFit + Resample + Clone + Send + Sync {
         year: &[YearCells],
         picks: Option<&[usize]>,
         rng: &mut StreamRng,
-    ) -> Result<NextCells>;
+    ) -> Result<NextCells> {
+        let mut path = self.draw_path(draw, segment, &[year], picks, rng)?;
+        Ok(path.pop().expect("one year requested"))
+    }
+
+    /// Draw the parameters only once. Process draws follow calendar years
+    /// in order, so a longer horizon preserves every shorter prefix.
+    fn draw_path(
+        &self,
+        draw: &Self::Draw,
+        segment: &Segment,
+        years: &[&[YearCells]],
+        picks: Option<&[usize]>,
+        rng: &mut StreamRng,
+    ) -> Result<Vec<NextCells>>;
 }
 
 /// What the ODP bootstrap resamples in each simulation.
 pub(crate) struct OdpDraw {
     pool: Vec<f64>,
+    /// Effective average at each link, including the age overrides.
+    averages: Vec<crate::Average>,
     process: ProcessDistribution,
     /// The bootstrap's tail; `None` without one.
     tail: Option<TailDraw>,
     /// The bootstrap's selected pattern; `None` without one.
     blend: Option<Blend>,
-    /// The link ratios the pseudo factors average, as the observed
-    /// triangle's exclusions keep them ([`Exclusions::kept`]); `None`
-    /// keeps every observed one.
+    /// Links kept by the opening window, drops and named exclusions at
+    /// each age. `None` keeps every observed link.
     kept: Option<Vec<bool>>,
 }
 
@@ -574,17 +611,18 @@ impl NextYear for OdpBootstrapSegment {
     /// whose tail step is in the year, one more increment with mean the
     /// pseudo value at the last age times the tail factor less 1, as the
     /// lifetime view draws it.
-    fn year_cells(
+    fn draw_path(
         &self,
         draw: &OdpDraw,
         segment: &Segment,
-        year: &[YearCells],
+        years: &[&[YearCells]],
         picks: Option<&[usize]>,
         rng: &mut StreamRng,
-    ) -> Result<NextCells> {
+    ) -> Result<Vec<NextCells>> {
         let cl = &self.chain_ladder;
         let nd = segment.n_dev;
         let sim = Simulation {
+            averages: &draw.averages,
             segment,
             latest: &cl.latest_position,
             fitted: &self.fitted,
@@ -595,7 +633,7 @@ impl NextYear for OdpBootstrapSegment {
             blend: None,
             kept: draw.kept.as_deref(),
         };
-        let (pseudo, factors) = sim.resample(rng, picks);
+        let (pseudo, factors) = sim.resample(rng, picks)?;
         let factors = match &draw.blend {
             Some(blend) => blend.apply(&factors),
             None => factors,
@@ -609,30 +647,43 @@ impl NextYear for OdpBootstrapSegment {
         };
         // Every origin's cells, then the tail steps in origin order: without
         // a tail the draws are as they were before tails.
-        let mut next = NextCells::default();
-        let mut at_last_age = Vec::new();
-        for y in year {
-            let o = y.origin;
-            let (mut expected, mut value) = (pseudo[o * nd + y.latest], cl.latest[o]);
-            for (d, &f) in factors.iter().enumerate().take(y.last).skip(y.latest) {
-                value += sim.with_process(expected * (f - 1.0), rng);
-                expected *= f;
-                if d + 1 >= y.first {
-                    next.cells.push((o, d + 1, value));
+        let mut values = cl.latest.clone();
+        let mut expected_values: Vec<_> = cl
+            .latest_position
+            .iter()
+            .enumerate()
+            .map(|(o, &d)| pseudo[o * nd + d])
+            .collect();
+        let mut path = Vec::with_capacity(years.len());
+        for &year in years {
+            let mut next = NextCells::default();
+            let mut at_last_age = Vec::new();
+            for y in year {
+                let o = y.origin;
+                let (mut expected, mut value) = (expected_values[o], values[o]);
+                for (d, &f) in factors.iter().enumerate().take(y.last).skip(y.latest) {
+                    value += sim.with_process(expected * (f - 1.0), rng)?;
+                    expected *= f;
+                    if d + 1 >= y.first {
+                        next.cells.push((o, d + 1, value));
+                    }
+                }
+                values[o] = value;
+                expected_values[o] = expected;
+                if y.tail {
+                    at_last_age.push((o, expected, value));
                 }
             }
-            if y.tail {
-                at_last_age.push((o, expected, value));
+            if let Some(factor) = tail {
+                for (o, expected, value) in at_last_age {
+                    let ultimate = expected * factor;
+                    next.closed
+                        .push((o, value + sim.with_process(ultimate - expected, rng)?));
+                }
             }
+            path.push(next);
         }
-        if let Some(factor) = tail {
-            for (o, expected, value) in at_last_age {
-                let ultimate = expected * factor;
-                next.closed
-                    .push((o, value + sim.with_process(ultimate - expected, rng)));
-            }
-        }
-        Ok(next)
+        Ok(path)
     }
 }
 
@@ -675,25 +726,32 @@ struct Prepared<B: NextYear> {
     segment: Segment,
     exposure: Option<Segment>,
     year: Vec<YearCells>,
+    tailed: bool,
+    by_age: Vec<(Lag, crate::AgeEstimator)>,
 }
 
 impl<B: NextYear> Prepared<B> {
-    /// `model` fits the bootstrap model to the segment; `tail` is the
-    /// bootstrap's own tail, and `pattern` is the bootstrap's selected
-    /// pattern, which must select what the method's does.
-    #[allow(clippy::too_many_arguments)]
+    /// Fit the bootstrap to the segment and check that its selected
+    /// pattern and tail are compatible with the booking method.
     fn new(
         triangle: &Triangle,
         segment: &Segment,
         exposure: Option<&Segment>,
         method: &OneYearMethod,
         opening: Month,
-        tail: Tail,
-        pattern: Option<&SelectedPattern>,
+        sims: &Sims<'_>,
         model: &impl Fn(&Segment) -> Result<(B, B::Draw)>,
     ) -> Result<Self> {
         let (bootstrap, draw) = model(segment)?;
-        same_pattern(pattern, method, &segment.ages)?;
+        same_pattern(sims.pattern.as_ref(), method, &segment.ages)?;
+        let tail = sims.tail;
+        if !sims.by_age.is_empty() {
+            method.chain_ladder().development.regression_averages(
+                segment,
+                sims.by_age,
+                "the one-year bootstrap",
+            )?;
+        }
         // The tail the bootstrap develops past the oldest age with: its
         // own, or with none the constant one its pattern implies. The
         // method must use the same tail, its own or the one its pattern
@@ -715,7 +773,7 @@ impl<B: NextYear> Prepared<B> {
             |o, d| triangle.valuation_of(o + segment.origin_offset, d + segment.dev_offset),
             tail,
         );
-        let opening_ultimate = method.ultimate(segment, exposure, opening)?;
+        let opening_ultimate = method.ultimate(segment, exposure, opening, sims.by_age)?;
         let opening_reserve = opening_ultimate
             .iter()
             .zip(&bootstrap.chain_ladder().latest)
@@ -731,6 +789,8 @@ impl<B: NextYear> Prepared<B> {
             segment: segment.clone(),
             exposure: exposure.cloned(),
             year,
+            tailed,
+            by_age: sims.by_age.to_vec(),
         })
     }
 
@@ -771,19 +831,19 @@ impl<B: NextYear> Run<'_, B> {
             .fit
             .bootstrap
             .year_cells(&p.draw, &p.segment, &p.year, picks, rng)?;
-        self.rereserve(next, cdr)
+        self.rereserve(&next, cdr)
     }
 
     /// Appends `next`'s cells to the observed triangle, refits the method
     /// on it, closes the origins `next` closes at their simulated ultimates
     /// and fills `cdr` with each origin's opening less closing ultimate.
-    fn rereserve(&self, next: NextCells, cdr: &mut [f64]) -> Result<()> {
+    fn rereserve(&self, next: &NextCells, cdr: &mut [f64]) -> Result<()> {
         let p = self.prepared;
-        let closing = p.segment.with_values(next.cells);
-        let mut ultimate = self
-            .method
-            .ultimate(&closing, p.exposure.as_ref(), self.closing)?;
-        for (o, u) in next.closed {
+        let closing = p.segment.with_values(next.cells.iter().copied());
+        let mut ultimate =
+            self.method
+                .ultimate(&closing, p.exposure.as_ref(), self.closing, &p.by_age)?;
+        for &(o, u) in &next.closed {
             ultimate[o] = u;
         }
         for ((x, u0), u1) in cdr.iter_mut().zip(&p.fit.opening_ultimate).zip(&ultimate) {
@@ -880,9 +940,11 @@ fn same_pattern(
     }
 }
 
-/// The simulations of a one-year bootstrap: how many, from which seed.
+/// Simulation settings shared by the one-year and multi-year views.
 #[derive(Debug, Clone)]
-pub(crate) struct Sims {
+pub(crate) struct Sims<'a> {
+    pub(crate) by_age: &'a [(Lag, crate::AgeEstimator)],
+    pub(crate) bootstrap_average: crate::Average,
     pub(crate) n_sims: usize,
     pub(crate) seed: u64,
     /// The bootstrap's own tail, which must then be the method's
@@ -893,7 +955,18 @@ pub(crate) struct Sims {
     pub(crate) pattern: Option<SelectedPattern>,
 }
 
-impl Sims {
+impl Sims<'_> {
+    // Exclusions are shared, but the method and the simulation can have
+    // different baseline averages. Only omit a setting redundant for both.
+    fn record(&self, method: &OneYearMethod, record: Provenance) -> Provenance {
+        let booking = crate::AgeEstimator::of(&method.chain_ladder().development);
+        crate::development::record_estimators(
+            record,
+            self.by_age,
+            (booking.average == self.bootstrap_average).then_some(booking),
+        )
+    }
+
     /// Whether the bootstrap has a tail of its own.
     fn tailed(&self) -> bool {
         !self.tail.is_none()
@@ -913,7 +986,9 @@ impl Sims {
     /// bootstrap without one is allowed.
     fn check(&self, method: &OneYearMethod) -> Result<()> {
         let development = &method.chain_ladder().development;
-        development.reject_geometric("the one-year bootstrap")?;
+        if self.by_age.is_empty() {
+            development.reject_geometric("the one-year bootstrap")?;
+        }
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
         }
@@ -929,6 +1004,34 @@ impl Sims {
         Ok(())
     }
 
+    fn prepare_single<B: NextYear>(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
+    ) -> Result<(Prepared<B>, OneYearMethod, Month, InputHasher)> {
+        self.check(method)?;
+        let method = method.keyed(&triangle.origins())?;
+        let (opening, closing) = valuations(triangle)?;
+        let segment = triangle.segment(column)?;
+        let exposure = method.exposure().map(|e| triangle.segment(e)).transpose()?;
+        let prepared = Prepared::new(
+            triangle,
+            &segment,
+            exposure.as_ref(),
+            &method,
+            opening,
+            self,
+            &model,
+        )?;
+
+        let mut hasher = InputHasher::new();
+        hasher.str(column);
+        prepared.hash(&mut hasher);
+        Ok((prepared, method, closing, hasher))
+    }
+
     /// The one-year view of `column` of a single-segment triangle, the
     /// bootstrap model fitted by `model`; `provenance` names it, given the
     /// hash of the inputs.
@@ -938,27 +1041,13 @@ impl Sims {
         column: &str,
         method: &OneYearMethod,
         model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
+        observer: Option<&dyn RunObserver>,
         provenance: impl FnOnce(InputHasher) -> Provenance,
     ) -> Result<OneYearFit<B>> {
-        self.check(method)?;
-        let method = &method.keyed(&triangle.origins())?;
-        let (opening, closing) = valuations(triangle)?;
-        let segment = triangle.segment(column)?;
-        let exposure = method.exposure().map(|e| triangle.segment(e)).transpose()?;
-        let prepared = Prepared::new(
-            triangle,
-            &segment,
-            exposure.as_ref(),
-            method,
-            opening,
-            self.tail,
-            self.pattern.as_ref(),
-            &model,
-        )?;
-
-        let mut hasher = InputHasher::new();
-        hasher.str(column);
-        prepared.hash(&mut hasher);
+        let (prepared, method, closing, hasher) =
+            self.prepare_single(triangle, column, method, model)?;
+        let method = &method;
+        let segment = &prepared.segment;
         let run = Run {
             prepared: &prepared,
             method,
@@ -970,7 +1059,8 @@ impl Sims {
             segment.origins.iter().map(|&p| vec![p.into()]).collect(),
             &[run],
             None,
-            provenance(hasher),
+            observer,
+            self.record(method, provenance(hasher)),
         )?;
         let OneYearSegment {
             bootstrap,
@@ -989,6 +1079,7 @@ impl Sims {
     /// with its own bootstrap model fitted by `model`, into one joint
     /// distribution, the segments depending on each other as `dependence`
     /// says; `provenance` names it, given the hash of the inputs.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn one_year_segments<B: NextYear>(
         &self,
         triangle: &Triangle,
@@ -996,28 +1087,18 @@ impl Sims {
         method: &OneYearMethod,
         dependence: &SegmentDependence,
         model: impl Fn(&Segment) -> Result<(B, B::Draw)>,
+        observer: Option<&dyn RunObserver>,
         provenance: impl FnOnce(InputHasher) -> Provenance,
     ) -> Result<OneYearFits<B>> {
         self.check(method)?;
         let method = &method.keyed(&triangle.origins())?;
         let (opening, closing) = valuations(triangle)?;
-        let tailed = self.tail;
-        let pattern = self.pattern.as_ref();
         let mut prepared = match method.exposure() {
             None => fit_each(triangle, column, |s| {
-                Prepared::new(triangle, s, None, method, opening, tailed, pattern, &model)
+                Prepared::new(triangle, s, None, method, opening, self, &model)
             })?,
             Some(exposure) => fit_each_with_exposure(triangle, column, exposure, |s, e| {
-                Prepared::new(
-                    triangle,
-                    s,
-                    Some(e),
-                    method,
-                    opening,
-                    tailed,
-                    pattern,
-                    &model,
-                )
+                Prepared::new(triangle, s, Some(e), method, opening, self, &model)
             })?,
         };
         let shared = match dependence {
@@ -1055,7 +1136,8 @@ impl Sims {
             components,
             &runs,
             shared,
-            provenance(hasher)
+            observer,
+            self.record(method, provenance(hasher))
                 .param("segments", prepared.len())
                 .param("dependence", format!("{dependence:?}")),
         )?;
@@ -1075,15 +1157,18 @@ impl Sims {
         components: Vec<Vec<KeyValue>>,
         runs: &[Run<'_, B>],
         shared: Option<Shared>,
+        observer: Option<&dyn RunObserver>,
         provenance: Provenance,
     ) -> Result<PredictiveDistribution> {
         let failures = Mutex::new(Failures::default());
-        let cdr = PredictiveDistribution::simulate(
+        let cdr = PredictiveDistribution::simulate_observed(
+            true,
             dims,
             components,
             self.n_sims,
             self.seed,
             provenance,
+            observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
                 let mut start = 0;
@@ -1146,12 +1231,112 @@ impl OdpBootstrap {
         column: &str,
         method: &OneYearMethod,
     ) -> Result<OneYearFit> {
+        self.one_year_observed(triangle, column, method, None)
+    }
+
+    /// [`Self::one_year`] with progress in blocks of up to 256 simulations.
+    pub fn one_year_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFit> {
+        self.one_year_by_age_observed(triangle, column, method, &[], observer)
+    }
+
+    /// The one-year view with the same age overrides on the
+    /// bootstrap, opening estimate and every subsequent refit. Unlisted
+    /// ages retain each model's own settings.
+    pub fn one_year_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OneYearFit> {
+        self.one_year_by_age_observed(triangle, column, method, by_age, None)
+    }
+
+    /// [`Self::one_year_by_age`] with progress reporting and cancellation.
+    pub fn one_year_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFit> {
         let (boot, level_free) = self.for_method(method)?;
-        boot.sims().one_year(
+        boot.sims(by_age).one_year(
             triangle,
             column,
             method,
-            |s| boot.one_year_model(s, level_free),
+            |s| boot.one_year_model(s, level_free, by_age),
+            observer,
+            |hasher| boot.one_year_provenance(column, method, hasher),
+        )
+    }
+
+    /// Simulate the annual and cumulative claims development result by
+    /// origin for `years` successive twelve-month periods. The first year
+    /// exactly reproduces [`Self::one_year`] for the same inputs. See
+    /// [`crate::MultiYearFit`] for the sign, alignment and exposure rules.
+    pub fn multi_year(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+    ) -> Result<crate::MultiYearFit> {
+        self.multi_year_observed(triangle, column, method, years, None)
+    }
+
+    /// As [`Self::multi_year`], with progress and cancellation between
+    /// blocks of 256 complete simulation paths.
+    pub fn multi_year_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<crate::MultiYearFit> {
+        self.multi_year_by_age_observed(triangle, column, method, years, &[], observer)
+    }
+
+    /// The annual and cumulative views with the same age overrides on the
+    /// bootstrap, opening estimate and every subsequent refit. Unlisted
+    /// ages retain each model's own settings.
+    pub fn multi_year_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<crate::MultiYearFit> {
+        self.multi_year_by_age_observed(triangle, column, method, years, by_age, None)
+    }
+
+    /// [`Self::multi_year_by_age`] with progress reporting and cancellation.
+    pub fn multi_year_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        years: usize,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<crate::MultiYearFit> {
+        let (boot, level_free) = self.for_method(method)?;
+        boot.sims(by_age).multi_year(
+            triangle,
+            column,
+            method,
+            years,
+            observer,
+            |s| boot.one_year_model(s, level_free, by_age),
             |hasher| boot.one_year_provenance(column, method, hasher),
         )
     }
@@ -1168,13 +1353,50 @@ impl OdpBootstrap {
         column: &str,
         method: &OneYearMethod,
     ) -> Result<OneYearFits> {
+        self.one_year_segments_observed(triangle, column, method, None)
+    }
+
+    /// [`Self::one_year_segments`] with progress in blocks of up to 256 simulations.
+    pub fn one_year_segments_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFits> {
+        self.one_year_segments_by_age_observed(triangle, column, method, &[], observer)
+    }
+
+    /// The one-year view of every segment with the same age overrides on the
+    /// bootstrap, opening estimate and every subsequent refit. Unlisted
+    /// ages retain each model's own settings.
+    pub fn one_year_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OneYearFits> {
+        self.one_year_segments_by_age_observed(triangle, column, method, by_age, None)
+    }
+
+    /// [`Self::one_year_segments_by_age`] with progress reporting and cancellation.
+    pub fn one_year_segments_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        method: &OneYearMethod,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OneYearFits> {
         let (boot, level_free) = self.for_method(method)?;
-        boot.sims().one_year_segments(
+        boot.sims(by_age).one_year_segments(
             triangle,
             column,
             method,
             &boot.dependence,
-            |s| boot.one_year_model(s, level_free),
+            |s| boot.one_year_model(s, level_free, by_age),
+            observer,
             |hasher| boot.one_year_provenance(column, method, hasher),
         )
     }
@@ -1199,31 +1421,35 @@ impl OdpBootstrap {
                 n_periods: exclusions.n_periods,
                 drop_high: exclusions.drop_high,
                 drop_low: exclusions.drop_low,
+                exclude: exclusions.exclude,
                 ..self.clone()
             },
             level_free,
         ))
     }
 
-    /// [`model`](Self::model), with the pattern read without its level
+    /// [`Self::model_by_age`], with the pattern read without its level
     /// when `level_free`.
     fn one_year_model(
         &self,
         segment: &Segment,
         level_free: bool,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
     ) -> Result<(OdpBootstrapSegment, OdpDraw)> {
         match (&self.pattern, level_free) {
             (Some(p), true) => Self {
                 pattern: Some(p.without_level(&segment.ages)?),
                 ..self.clone()
             }
-            .model(segment),
-            _ => self.model(segment),
+            .model_by_age(segment, by_age),
+            _ => self.model_by_age(segment, by_age),
         }
     }
 
-    fn sims(&self) -> Sims {
+    fn sims<'a>(&self, by_age: &'a [(crate::Lag, crate::AgeEstimator)]) -> Sims<'a> {
         Sims {
+            by_age,
+            bootstrap_average: crate::Average::Volume,
             n_sims: self.n_sims,
             seed: self.seed,
             tail: self.tail,
@@ -1231,19 +1457,33 @@ impl OdpBootstrap {
         }
     }
 
+    #[cfg(test)]
+    fn model(&self, segment: &Segment) -> Result<(OdpBootstrapSegment, OdpDraw)> {
+        self.model_by_age(segment, &[])
+    }
+
     /// The bootstrap of one segment with its tail and pattern, the
     /// residuals it resamples, the tail each simulation draws and the
     /// pattern it blends with.
-    fn model(&self, segment: &Segment) -> Result<(OdpBootstrapSegment, OdpDraw)> {
+    fn model_by_age(
+        &self,
+        segment: &Segment,
+        by_age: &[(Lag, crate::AgeEstimator)],
+    ) -> Result<(OdpBootstrapSegment, OdpDraw)> {
         let exclusions = self.exclusions();
-        let (fit, pool) = prepare_selected(
+        let development = exclusions.development(None);
+        let averages = development.regression_averages(segment, by_age, "the ODP bootstrap")?;
+        let (fit, pool) = prepare_with_estimators(
             segment,
             &segment.ages,
             self.tail,
-            self.pattern.as_ref(),
-            exclusions,
+            exclusions.development(self.pattern.as_ref()),
+            by_age,
         )?;
-        let kept = if exclusions.is_none() {
+        let default = crate::AgeEstimator::of(&development);
+        let kept = if by_age.iter().any(|(_, e)| *e != default) {
+            Some(development.kept_mask_by_age(segment, by_age)?)
+        } else if exclusions.is_none() {
             None
         } else {
             Some(exclusions.kept(segment)?)
@@ -1254,6 +1494,7 @@ impl OdpBootstrap {
             fit,
             OdpDraw {
                 pool,
+                averages,
                 process: self.process,
                 tail,
                 blend,
@@ -2052,8 +2293,7 @@ mod tests {
             None,
             &method,
             opening,
-            Tail::default(),
-            None,
+            &odp.sims(&[]),
             &|s| odp.model(s),
         )
         .unwrap();
@@ -2125,7 +2365,7 @@ mod tests {
                     cells: next,
                     closed: vec![],
                 };
-                run.rereserve(next, row).unwrap();
+                run.rereserve(&next, row).unwrap();
             },
         )
         .unwrap();
@@ -2400,6 +2640,7 @@ mod tests {
                 .unwrap();
             let (model, draw) = b.model(&segment).unwrap();
             let sim = Simulation {
+                averages: &[],
                 segment: &segment,
                 latest: &model.chain_ladder.latest_position,
                 fitted: &model.fitted,
@@ -2415,7 +2656,7 @@ mod tests {
             let c = model.chain_ladder.latest[0];
             for i in [0, 7, 49] {
                 let mut rng = StreamRng::new(3, i);
-                let (pseudo, _) = sim.resample(&mut rng, None);
+                let (pseudo, _) = sim.resample(&mut rng, None).unwrap();
                 let factor = match std_err {
                     None => f,
                     Some(_) => lognormal.sample_one(&mut rng),

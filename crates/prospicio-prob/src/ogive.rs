@@ -208,6 +208,11 @@ impl Distribution for Ogive {
 }
 
 impl Severity for Ogive {
+    /// The band boundaries, where the slope of `F` changes.
+    fn breaks(&self) -> Vec<f64> {
+        self.x.clone()
+    }
+
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {
             return f64::NAN;
@@ -273,6 +278,45 @@ mod tests {
         assert!((o.layer_second_moment(f64::INFINITY, 0.0) / m2 - 1.0).abs() < 1e-12);
         let m3 = o.third_moment().unwrap();
         assert!((o.layer_third_moment(f64::INFINITY, 0.0) / m3 - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_limited_third_moment_is_split_at_the_band_boundaries() {
+        // Under a finite limit the third moment is a quadrature of the
+        // survival function, whose slope changes at every boundary. A band
+        // (a, b) with probability p is uniform, so the layer l xs d takes
+        // from it p / (b - a) times ∫ min((x - d)+, l)³ dx over the band:
+        // ((h - d)⁴ - (g - d)⁴) / 4 + (b - h) l³, with g and h the ends of
+        // the part of the band inside the layer. With 18% of the claims
+        // between 1000 and 1001, nearly an atom, the limited moment at
+        // 3000 was 1.2e-4 off when integrated across the boundaries.
+        let bounds = [0.0, 10.0, 1000.0, 1001.0, 90_000.0];
+        let counts = [1.0, 80.0, 18.0, 1.0];
+        let o = Ogive::from_counts(&bounds, &counts).unwrap();
+        assert_eq!(o.breaks(), bounds);
+        let closed = |l: f64, d: f64| -> f64 {
+            let bands = bounds.windows(2).zip(counts);
+            bands
+                .map(|(w, n)| {
+                    let (a, b) = (w[0], w[1]);
+                    let g = d.clamp(a, b);
+                    let h = (d + l).clamp(g, b);
+                    let inside = ((h - d).powi(4) - (g - d).powi(4)) / 4.0;
+                    0.01 * n * (inside + (b - h) * l.powi(3)) / (b - a)
+                })
+                .sum()
+        };
+        let third = o.third_moment().unwrap();
+        assert!((third / closed(90_000.0, 0.0) - 1.0).abs() < 1e-14);
+        for (l, d) in [
+            (3000.0, 0.0),
+            (3000.0, 130.0),
+            (90_000.0, 0.0),
+            (700.0, 999.0),
+        ] {
+            let (got, want) = (o.layer_third_moment(l, d), closed(l, d));
+            assert!((got / want - 1.0).abs() < 1e-12, "{l} xs {d}: {got}");
+        }
     }
 
     #[test]

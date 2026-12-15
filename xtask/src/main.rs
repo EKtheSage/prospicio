@@ -14,7 +14,7 @@
 //! - `docs`: all three, collected into one site under `target/docs-site`.
 //! - `generated`: only what writes the committed generated files (the
 //!   Python stub; R's `man/`, `NAMESPACE` and `R/extendr-wrappers.R`), the
-//!   R package's install with its `undoc`/`codoc` check and pkgdown's index
+//!   R package's install with its help checks and pkgdown's index
 //!   check, without rendering either site (#823). With `--check`, what a
 //!   pull request runs.
 //! - `xll`: build the 64-bit Excel add-in as `target/xll/prospicio.xll`
@@ -202,6 +202,13 @@ fn python(opts: Options) -> Result {
         .args(["run", "great-docs", "build"])
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1"))?;
+    step("python: resolve API links against the rendered sections");
+    run(uv().args([
+        "run",
+        "python",
+        "../xtask/site/python_links.py",
+        "great-docs/_site",
+    ]))?;
     if opts.check {
         unchanged(PYTHON_GENERATED)?;
     }
@@ -925,7 +932,8 @@ fn extendr_wrappers(raw: &str, fallible: &std::collections::BTreeSet<String>) ->
     Ok(out)
 }
 
-/// `tools::undoc` and `tools::codoc` on the installed package.
+/// Check help coverage, code signatures and the arguments in each usage
+/// section. A constructor can match the code yet omit a parameter (#1276).
 fn r_doc_check(root: &Path) -> Result {
     step("r: check that every export is documented and usage matches code");
     rscript(
@@ -933,14 +941,16 @@ fn r_doc_check(root: &Path) -> Result {
         concat!(
             r#"u <- tools::undoc(package = "prospicio"); "#,
             r#"c <- tools::codoc(package = "prospicio"); "#,
-            r#"if (length(unlist(u)) || length(c)) { print(u); print(c); quit(status = 1) }"#,
+            r#"d <- tools::checkDocFiles(package = "prospicio"); "#,
+            r#"if (length(unlist(u)) || length(c) || length(d)) { "#,
+            r#"print(u); print(c); print(d); quit(status = 1) }"#,
         ),
     )
 }
 
 /// The committed generated files and the checks that need no rendered site
 /// (#823): the Python extension and its stub; roxygen2, the install with
-/// the extendr wrappers, `undoc`/`codoc`, and pkgdown's check that every
+/// the extendr wrappers, the R help checks, and pkgdown's check that every
 /// export is in the reference index. With `--check`, fails if a committed
 /// generated file changed.
 fn generated(opts: Options) -> Result {
@@ -1316,6 +1326,17 @@ fn docs(opts: Options) -> Result {
         copy_dir(&root.join(from), &site.join(to))
             .map_err(|e| format!("copying {from} into the site: {e}"))?;
     }
+    step("docs: resolve links from R articles to Python guide sections");
+    run(Command::new("uv")
+        .args([
+            "run",
+            "--no-sync",
+            "python",
+            "../xtask/site/python_links.py",
+            "--articles",
+        ])
+        .arg(&site)
+        .current_dir(root.join("python")))?;
     let index = INDEX;
     fs::write(site.join("index.html"), index)
         .map_err(|e| format!("writing the site index: {e}"))?;
@@ -1414,7 +1435,7 @@ fn missing_smoke_tools() -> Vec<&'static str> {
 
 fn xll(thin_lto: bool, strict: bool) -> Result {
     let root = root();
-    // A build that ships must have been smoke-tested (xll.md, decision 70):
+    // A build that ships must have been smoke-tested (xll.md, decision 72):
     // `--strict` refuses to build an add-in it could not test, and says so
     // before the minutes of link-time optimization.
     let missing = missing_smoke_tools();
@@ -1505,7 +1526,7 @@ fn sha256_line(digest: &str) -> Result<String> {
 }
 
 /// The bundle that CI keeps and a release carries (xll.md, decisions 15 and
-/// 70): the add-in that `cargo xtask xll` built, signed or not, the test
+/// 72): the add-in that `cargo xtask xll` built, signed or not, the test
 /// workbook, the README and the add-in's SHA-256, in
 /// `target/xll/prospicio-xll`. A task of its own, since signing comes
 /// between the build and the hash.
@@ -1716,6 +1737,7 @@ fn wasm(opts: Options) -> Result {
         .arg("--test")
         .arg("crates/prospicio-wasm/js/package.test.mjs")
         .arg("crates/prospicio-wasm/js/completed.test.mjs")
+        .arg("crates/prospicio-wasm/js/occurrence-ids.test.mjs")
         .env("PROSPICIO_WASM_PKG", &pkg))
 }
 
@@ -2017,12 +2039,16 @@ Zed$a <- function(y) .Call(wrap__Zed__a, self, y)
     }
 
     /// The committed file wraps every fallible native function as the
-    /// generator would, so a new one is caught without installing R.
+    /// generator would, so a new one is caught without installing R. A
+    /// checkout under `core.autocrlf` holds the file with CRLF, which the
+    /// generator never writes.
     #[test]
     fn committed_wrappers_raise_rust_errors() {
         let root = super::root();
         let fallible = super::fallible_natives(&root.join("crates/prospicio-r/src")).unwrap();
-        let text = std::fs::read_to_string(root.join("R/prospicio/R/extendr-wrappers.R")).unwrap();
+        let text = std::fs::read_to_string(root.join("R/prospicio/R/extendr-wrappers.R"))
+            .unwrap()
+            .replace("\r\n", "\n");
         assert_eq!(
             extendr_wrappers(&text, &fallible).unwrap(),
             text,

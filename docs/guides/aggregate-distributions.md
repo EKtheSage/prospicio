@@ -15,7 +15,7 @@ millions. CI runs the code and checks every printed number.
 
 | Situation | Method | prospicio call | Why |
 |---|---|---|---|
-| Mean, standard deviation and skewness of the year, or a sanity check | Moments | `compound_moments` | Closed form, no grid, no sampling error. Its fitted distributions are rough in the tail |
+| Mean, standard deviation and skewness of the year, or a quick check | Moments | `compound_moments` | Closed form, no grid, no sampling error. Its fitted distributions are rough in the tail |
 | Quantiles, stop-loss prices or any tail number for one book | FFT, grid sized for you | `fft_auto` | Exact for the discretized problem, error reported |
 | The same, with a bucket you must use (a policy limit, a market convention) | FFT on your grid | `Grid.local_moment` then `fft` | You control the step. `local_moment` keeps the mean |
 | An independent exact check of an FFT result | Panjer | `panjer` | Same answer by a different algorithm. No aliasing |
@@ -496,10 +496,11 @@ severity that exists only as simulated losses. **Do not use it** for a tail
 quantile of a single book when FFT applies: the error is large and shrinks
 slowly.
 
-### 5.1 Sampling error and seeds
+### 5.1 Sampling error across runs
 
-A simulated number is random, and its error shrinks with the square root of the
-years. Ten seeds at two sizes, as average and standard deviation across seeds:
+The table shows the mean and standard deviation across ten independent runs at
+each simulation size. For the mean, the standard error decreases in proportion
+to the inverse square root of the number of years simulated.
 
 ```python
 import statistics
@@ -526,8 +527,9 @@ for n in (10_000, 100_000):
 100,000    31.68  0.51    6.004  0.016
 ```
 
-Ten times the years cut the error about threefold, not tenfold. A tail quantile
-is the noisiest number there is.
+Multiplying the simulation count by ten cuts the standard error by about a
+factor of three (the square root of ten). Tail quantiles carry the largest
+sampling error.
 
 ```python
 import matplotlib.pyplot as plt
@@ -550,9 +552,8 @@ A standard error from the sample variance (section 6) assumes a finite
 variance. For the Pareto of section 3.5 the variance is infinite, the error bar
 understates the noise and the mean settles slowly. Prefer the grid there.
 
-The **seed** fixes the draws, for any number of threads
-(`docs/design/aggregate.md`, tested in the Rust crate). Each year has its own
-stream, so you can replay year `i` alone. Record the seed with every result.
+The `seed` argument sets the random-number sequence. Each simulated year has
+its own sequence, so you can reproduce a single year with any number of threads.
 
 ```python
 a = simulate_events(freq, sev, 1000, 5)
@@ -677,7 +678,7 @@ run on the grid. `on_grid` refuses the first three "No" rows with an error.
 | Annual terms in a layer that inures to a later one | No | The later layer sees each loss net of the earlier one, which depends on event order |
 | Reinstatement premium pro rata as to time | No | Needs the date of each loss |
 | Surplus treaty | No | Cedes a share set by the sum insured of each risk |
-| Joint distribution across layers or lines | No (a limit, not an error) | A grid is one marginal distribution |
+| Joint distribution across layers or lines | No (outside grid scope) | A grid is one marginal distribution |
 
 ```python
 timed = Layer("5x5", 5.0, 5.0, premium=1.0, reinstatement_rates=[1.0], pro_rata_time=True)
@@ -773,8 +774,8 @@ lines use `SegmentDependence` ([Reserving methods](reserving-methods.md)).
 
 ## 7. The occurrence view
 
-Many covers pay per occurrence: a catastrophe layer pays on each event, not on
-the sum of the year. Their curve is the **occurrence exceedance
+Many covers pay per occurrence: a catastrophe layer pays on each event rather
+than on the annual total. Their curve is the **occurrence exceedance
 probability** (OEP): the probability that the *largest* loss of the year
 exceeds `x`. It is `1 - G_N(F(x))`, with `G_N` the generating function of the
 count. The **annual aggregate** curve is the probability that the *total*
@@ -885,9 +886,9 @@ severity, 0.1557 on the grid.
 |---|---|---|
 | Layer pricing (expected loss, loss on line, a risk load) | `CollectiveModel.layer_mean`, `occurrence_layer_statistics`, `Tower.on_grid` | Closed form or FFT. Use `local_moment` so means are right. A distortion price needs the grid (`TowerGrids.price(distortion)` for the stand-alone price of each layer, or `price(grid, Distortion.tvar(p), cost_of_capital=r)` for any grid at a chosen capital standard). See [What a reinsurance price is](reinsurance-price.md) |
 | Capital on one book (99% or 99.5% VaR or TVaR) | `fft_auto`, then the halving check | The grid is exact where simulation is noisy in the tail. Report `tail_mass` and `aliasing_error` |
-| Capital with dependence between lines or across treaties | Simulation, `PredictiveDistribution`, a copula | Needs joint draws ([Choosing a method](choosing-a-method.md#8-capital-risk-measures-and-allocation)). Fix the seed, use many years, report the standard error (section 5.1) |
-| Reporting a result others must reproduce | FFT, with its report stored beside it | Deterministic. If you simulate, record the seed and `n_sims` |
-| Sizing a catastrophe or per-risk limit | `occurrence_pml`, `occurrence_layer_statistics` | The occurrence curve, not the annual total |
+| Capital with dependence between lines or across treaties | Simulation, `PredictiveDistribution`, a copula | Needs joint draws ([Choosing a method](choosing-a-method.md#8-capital-risk-measures-and-allocation)). Use the same simulated years for each treaty and report the standard error (section 5.1) |
+| Reporting a result others must reproduce | FFT, with its report stored beside it | Deterministic. If you simulate, record the simulation settings (`seed` and `n_sims`) |
+| Sizing a catastrophe or per-risk limit | `occurrence_pml`, `occurrence_layer_statistics` | Use the occurrence curve rather than the annual total |
 
 A grid gives both capital measures. TVaR at `p` is the mean of the worst
 `1 - p` of years: the `p` quantile plus `E[(S - q)+] / (1 - p)`. Solvency II
@@ -905,7 +906,7 @@ print(f"99.5% VaR {annual.quantile(0.995):.2f}, 99.5% TVaR {annual.tvar(0.995):.
 TVaR reaches further into the tail than a VaR, so `tail_mass` must be small
 beside `1 - p`. Run the halving check (section 3.4) on the TVaR itself.
 
-## 9. Pitfalls
+## 9. Common mistakes
 
 - **Reading `tail_mass` before `aliasing_error`.** Large aliasing hides wrapped
   mass in the grid, so `tail_mass` looks small.
@@ -915,8 +916,8 @@ beside `1 - p`. Run the halving check (section 3.4) on the TVaR itself.
 - **Trusting a quantile to the step.** A grid quantile is a grid point. Halve the
   step and judge a smooth number as well.
 - **Moment fits in the tail.** They match three numbers and no more (section 2).
-- **Comparing simulations on different seeds.** Keep the seed fixed when you
-  compare two versions of a treaty, so the years differ only by your change.
+- **Comparing two versions of a treaty.** Apply both treaties to the same
+  simulated years so the difference reflects the contract terms.
 - **Pricing a per-occurrence layer on the OEP.** The OEP gives the probability of
   a loss to the layer. The annual loss comes from the compound.
 - **Adding layer grids.** You can add means, but not get the distribution of the
@@ -946,5 +947,4 @@ beside `1 - p`. Run the halving check (section 3.4) on the TVaR itself.
 - **Aliasing**: an FFT is circular, so probability beyond the end of its buffer
   wraps onto the start. **Tail mass** is the probability beyond the last grid
   point, which the grid puts on that point.
-- **Seed**: the number that fixes the random draws of a simulation, so you can
-  repeat a run.
+- **Random-number setting** (`seed`): the value that lets you repeat a simulation.

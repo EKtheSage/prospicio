@@ -5,6 +5,8 @@ use extendr_api::{Error, Result};
 use prospicio_core::StreamRng;
 use prospicio_prob::capital::{AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
+use prospicio_prob::copula_serial::AnyCopula as SavedCopula;
+use prospicio_prob::correlation::{expand_correlation, nearest_correlation_with};
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -292,17 +294,22 @@ pub(crate) fn tvar_method(name: &str) -> Result<TvarMethod> {
 
 /// A statistics table of draws: `names` and `values`, levels in percent.
 #[extendr]
+#[allow(clippy::too_many_arguments)]
 fn statistics_rust(
     draws: &[f64],
     percentiles: &[f64],
     tvar_levels: &[f64],
     sd_multiples: &[f64],
+    var_excess_levels: &[f64],
+    tvar_excess_levels: &[f64],
     quantile: &str,
     tvar: &str,
 ) -> Result<List> {
     let grid = StatisticsGrid::new(percentiles.to_vec())
         .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
         .and_then(|g| g.sd_multiples(sd_multiples.to_vec()))
+        .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+        .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
         .map_err(to_r)?
         .quantile_method(quantile_method(quantile)?)
         .tvar_method(tvar_method(tvar)?);
@@ -324,6 +331,8 @@ fn bootstrap_se_rust(
     percentiles: &[f64],
     tvar_levels: &[f64],
     sd_multiples: &[f64],
+    var_excess_levels: &[f64],
+    tvar_excess_levels: &[f64],
     quantile: &str,
     tvar: &str,
     replicates: f64,
@@ -332,6 +341,8 @@ fn bootstrap_se_rust(
     let grid = StatisticsGrid::new(percentiles.to_vec())
         .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
         .and_then(|g| g.sd_multiples(sd_multiples.to_vec()))
+        .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+        .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
         .map_err(to_r)?
         .quantile_method(quantile_method(quantile)?)
         .tvar_method(tvar_method(tvar)?);
@@ -369,13 +380,16 @@ fn bootstrap_se_rust(
 }
 
 /// Items (an `n × k` matrix, column-major) read at the driver's mean,
-/// percentiles and TVaRs: `names` and `values`, item by item.
+/// percentiles and TVaRs, and their excesses over that mean: `names` and
+/// `values`, item by item.
 #[extendr]
 fn co_statistics_rust(
     driver: &[f64],
     items: &[f64],
     percentiles: &[f64],
     tvar_levels: &[f64],
+    var_excess_levels: &[f64],
+    tvar_excess_levels: &[f64],
     rule: &str,
 ) -> Result<List> {
     use prospicio_prob::statistics::IndexRule;
@@ -397,6 +411,8 @@ fn co_statistics_rust(
     }
     let grid = StatisticsGrid::new(percentiles.to_vec())
         .and_then(|g| g.tvar_levels(tvar_levels.to_vec()))
+        .and_then(|g| g.var_excess_levels(var_excess_levels.to_vec()))
+        .and_then(|g| g.tvar_excess_levels(tvar_excess_levels.to_vec()))
         .map_err(to_r)?;
     let columns: Vec<&[f64]> = items.chunks(n).collect();
     let stats = grid.co_statistics(driver, &columns, rule).map_err(to_r)?;
@@ -996,6 +1012,34 @@ impl RiskCopula {
         })
     }
 
+    /// The copula as a JSON document (`copula_serial::AnyCopula::to_json`).
+    /// A nested tree deeper than `from_json` reads is refused by the core.
+    fn to_json(&self) -> Result<String> {
+        let saved: SavedCopula = match &self.inner {
+            AnyCopula::Gaussian(c) => c.clone().into(),
+            AnyCopula::StudentT(c) => c.clone().into(),
+            AnyCopula::Archimedean(c) => c.clone().into(),
+            AnyCopula::Nested(c) => c.clone().into(),
+            AnyCopula::Vine(c) => c.clone().into(),
+            AnyCopula::RVine(c) => c.clone().into(),
+        };
+        saved.to_json().map_err(to_r)
+    }
+
+    /// A copula from a JSON document (`copula_serial::AnyCopula::from_json`).
+    fn from_json(text: &str) -> Result<Self> {
+        let inner = match SavedCopula::from_json(text).map_err(to_r)? {
+            SavedCopula::Gaussian(c) => AnyCopula::Gaussian(c),
+            SavedCopula::StudentT(c) => AnyCopula::StudentT(c),
+            SavedCopula::Archimedean(c) => AnyCopula::Archimedean(c),
+            SavedCopula::NestedArchimedean(c) => AnyCopula::Nested(c),
+            SavedCopula::Vine(c) => AnyCopula::Vine(c),
+            SavedCopula::RVine(c) => AnyCopula::RVine(c),
+            _ => return Err(Error::Other("an unsupported copula family".into())),
+        };
+        Ok(Self { inner })
+    }
+
     /// A vine's R-vine matrix and pair copulas, `list(matrix, pairs)`.
     fn rvine_structure(&self) -> Result<List> {
         let v = match &self.inner {
@@ -1311,6 +1355,69 @@ fn column_major(rows: &[f64], n: usize, d: usize) -> Vec<f64> {
     out
 }
 
+/// The nearest correlation matrix to a row-major `dim × dim` matrix:
+/// `list(matrix, distance, max_change, min_eigenvalue_before,
+/// min_eigenvalue_after, iterations, converged, changed)`. The result is
+/// symmetric, so its row-major order is R's order too.
+#[extendr]
+fn nearest_correlation_rust(
+    matrix: &[f64],
+    dim: f64,
+    min_eigenvalue: f64,
+    tolerance: f64,
+    max_iterations: f64,
+) -> Result<List> {
+    let near = nearest_correlation_with(
+        matrix,
+        whole(dim, "dim")? as usize,
+        min_eigenvalue,
+        tolerance,
+        whole(max_iterations, "max_iterations")? as usize,
+    )
+    .map_err(to_r)?;
+    Ok(list!(
+        matrix = near.matrix().to_vec(),
+        distance = near.distance(),
+        max_change = near.max_change(),
+        min_eigenvalue_before = near.min_eigenvalue_before(),
+        min_eigenvalue_after = near.min_eigenvalue_after(),
+        iterations = near.iterations() as f64,
+        converged = near.converged(),
+        changed = near.changed()
+    ))
+}
+
+/// The correlation matrix between the members of classes, from the
+/// row-major `n_classes × n_classes` matrix between the classes, the class
+/// index of each member (counting from zero) and one within-class
+/// correlation per class: `list(matrix, is_positive_definite, defect)`,
+/// with `defect` `NA` when the matrix is positive definite. The result is
+/// symmetric, so its row-major order is R's order too.
+#[extendr]
+fn expand_correlation_rust(
+    classes: &[f64],
+    n_classes: f64,
+    class_of: &[f64],
+    within: &[f64],
+) -> Result<List> {
+    let class_of: Vec<usize> = class_of
+        .iter()
+        .map(|&c| whole(c, "class_of").map(|c| c as usize))
+        .collect::<Result<_>>()?;
+    let expanded = expand_correlation(
+        classes,
+        whole(n_classes, "n_classes")? as usize,
+        &class_of,
+        within,
+    )
+    .map_err(to_r)?;
+    Ok(list!(
+        matrix = expanded.matrix().to_vec(),
+        is_positive_definite = expanded.is_positive_definite(),
+        defect = expanded.defect()
+    ))
+}
+
 /// `P(lower < X < upper)` for `X ~ N(0, R)`: `c(value, error, points,
 /// converged)`. `correlation` is symmetric, so R's order is row-major too.
 #[extendr]
@@ -1391,6 +1498,8 @@ extendr_module! {
     fn pseudo_observations_rust;
     fn weighted_tail_rust;
     fn mvn_cdf_rust;
+    fn expand_correlation_rust;
+    fn nearest_correlation_rust;
     fn sobol_rust;
     fn statistics_rust;
     fn bootstrap_se_rust;

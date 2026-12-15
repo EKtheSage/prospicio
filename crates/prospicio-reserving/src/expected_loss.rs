@@ -529,8 +529,9 @@ fn prepare(
     segment: &Segment,
     exposure: &Segment,
     column: &str,
+    by_age: &[(crate::Lag, crate::AgeEstimator)],
 ) -> Result<(ChainLadderFit, Vec<f64>)> {
-    let fit = chain_ladder.fit_segment(segment, &segment.ages)?;
+    let fit = chain_ladder.fit_segment_by_age(segment, &segment.ages, by_age)?;
     let exposure = origin_exposure(segment, exposure, column)?;
     Ok((fit, exposure))
 }
@@ -687,10 +688,21 @@ impl Benktander {
         exposure: &Segment,
         column: &str,
     ) -> Result<ExpectedLossFit> {
+        self.fit_segment_by_age(segment, exposure, column, &[])
+    }
+
+    pub(crate) fn fit_segment_by_age(
+        &self,
+        segment: &Segment,
+        exposure: &Segment,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<ExpectedLossFit> {
         if let Apriori::All(a) = self.apriori {
             check_apriori(a)?;
         }
-        let (chain_ladder, exposure) = prepare(&self.chain_ladder, segment, exposure, column)?;
+        let (chain_ladder, exposure) =
+            prepare(&self.chain_ladder, segment, exposure, column, by_age)?;
         let apriori = self.apriori.values(&chain_ladder.origins)?;
         let expected: Vec<f64> = exposure.iter().zip(&apriori).map(|(e, a)| e * a).collect();
         let ultimate = benktander(&chain_ladder, &expected, self.n_iters);
@@ -735,6 +747,17 @@ impl CapeCod {
         column: &str,
         valuation: Month,
     ) -> Result<CapeCodFit> {
+        self.fit_segment_by_age(segment, exposure, column, valuation, &[])
+    }
+
+    pub(crate) fn fit_segment_by_age(
+        &self,
+        segment: &Segment,
+        exposure: &Segment,
+        column: &str,
+        valuation: Month,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<CapeCodFit> {
         if !self.trend.is_finite() || self.trend <= -1.0 {
             return Err(Error::InvalidSetting {
                 name: "trend",
@@ -749,7 +772,8 @@ impl CapeCod {
                 expected: "a weight from 0 to 1",
             });
         }
-        let (chain_ladder, exposure) = prepare(&self.chain_ladder, segment, exposure, column)?;
+        let (chain_ladder, exposure) =
+            prepare(&self.chain_ladder, segment, exposure, column, by_age)?;
 
         // chainladder-python's `_get_capecod_aprioris`, without on-leveling.
         let used_up: Vec<f64> = exposure

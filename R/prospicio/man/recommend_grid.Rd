@@ -11,7 +11,8 @@ recommend_grid(
   severity,
   log2 = 16,
   p = 1 - 1e-05,
-  p_star = 1 - 1e-12
+  p_star = 1 - 1e-12,
+  signed = FALSE
 )
 
 compound_auto(
@@ -19,7 +20,8 @@ compound_auto(
   severity,
   log2 = 16,
   p = 1 - 1e-05,
-  p_star = 1 - 1e-12
+  p_star = 1 - 1e-12,
+  signed = FALSE
 )
 
 round_bucket(bs)
@@ -35,15 +37,22 @@ round_bucket(bs)
 
 \item{p_star}{Aggregate probability the single big jump covers.}
 
+\item{signed}{Use a two-sided window around zero. The result reports
+the \code{zero_index} and \code{origin} of the recommended grid. The compound
+report separates \code{lower_tail_mass} and the upper \code{tail_mass}.}
+
 \item{bs}{Positive bucket sizes.}
 }
 \value{
 \code{recommend_grid()}: a list with \code{step}, \code{points}, \code{extent},
 \code{method} (\code{"moments"} or \code{"single_big_jump"}), \code{moment_extent} (\code{NaN}
-with an infinite variance), \code{jump_extent} and \code{tail_estimate} (roughly
-the probability beyond the grid from one claim; raise \code{log2} when it is
-not small). \code{compound_auto()}: a \link{grid_distribution} whose \code{report}
-also holds that list as \code{sizing}. \code{round_bucket()}: a numeric vector.
+with an infinite variance), \code{jump_extent}, \code{tail_estimate} (roughly
+the probability beyond the grid from one claim), \code{zero_index} and
+\code{origin}. Raise \code{log2} when \code{tail_estimate} is large.
+\code{compound_auto()} returns a \link{grid_distribution}. Its \code{report} includes
+that list as \code{sizing} in position 8, followed by \code{lower_tail_mass} and
+\code{validation} against the original severity. \code{round_bucket()} returns a
+numeric vector.
 }
 \description{
 \code{recommend_grid()} chooses a grid (bucket size and number of points) for

@@ -689,7 +689,7 @@ fn read_company(segment: &Segment, premium: &[f64]) -> Result<Company> {
         &segment.ages,
         Tail::default(),
         None,
-        Exclusions::default(),
+        &Exclusions::default(),
     )?;
     let cl = &odp.chain_ladder;
     let phi = odp.scale;

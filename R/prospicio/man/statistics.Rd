@@ -10,7 +10,9 @@ statistics(
   tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
   sd_multiples = c(1, 2, 3),
   quantile = "inverted_cdf",
-  tvar = "exact"
+  tvar = "exact",
+  var_excess_levels = double(),
+  tvar_excess_levels = double()
 )
 }
 \arguments{
@@ -30,6 +32,13 @@ statistics(
 \item{tvar}{\code{"exact"} (the default, \code{\link[=TVaR]{TVaR()}}'s, mass \code{1/n} per draw),
 \code{"linear"} (the mean of the linear quantile function over \verb{[p, 1]}) or
 \code{"whole_years"} (the mean of the \code{k} largest draws).}
+
+\item{var_excess_levels}{The levels, in percent, of the percentiles
+reported less the mean; none by default. They need not be among
+\code{percentiles}.}
+
+\item{tvar_excess_levels}{The levels, in percent, of the TVaRs reported
+less the mean; none by default. They need not be among \code{tvar_levels}.}
 }
 \value{
 For draws or a \link{sampled}, a named numeric vector. For a
@@ -45,8 +54,19 @@ conventions: \code{"Mean"}, \code{"SD"} (population, dividing by \code{n}), \cod
 for each multiple, with levels in percent as given, so the names are
 stable keys to join on.
 }
+\details{
+The excess of a percentile or of a TVaR over the mean (the 99.5th
+percentile less the expected loss, say) is a cell too:
+\code{"Percentile <q> - Mean"} for each of \code{var_excess_levels}, after the
+percentiles, and \code{"TVaR <q> - Mean"} for each of \code{tvar_excess_levels},
+after the TVaRs, read under \code{quantile} and \code{tvar} as \code{\link[=var_excess]{var_excess()}} and
+\code{\link[=tvar_excess]{tvar_excess()}} read them.
+}
 \examples{
 st <- statistics(c(1, 2, 3, 4), 50, tvar_levels = 50,
                  quantile = "linear", tvar = "linear")
 st[c("Percentile 50", "TVaR 50")]
+st <- statistics(c(1, 2, 3, 10), 75, tvar_levels = 50,
+                 var_excess_levels = 75, tvar_excess_levels = 50)
+st[c("Mean", "Percentile 75 - Mean", "TVaR 50 - Mean")]
 }

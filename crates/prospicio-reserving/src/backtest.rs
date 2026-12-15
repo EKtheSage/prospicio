@@ -4,7 +4,8 @@
 //! refitting it with the latest diagonals held out, one at a time, and
 //! forecasting each held-out diagonal (`docs/design/models.md`, "Fitting a
 //! triangle with several models"). Any model takes part through
-//! [`TriangleModel`]; [`GlmCandidate`] wraps an `prospicio-glm` GLM.
+//! [`TriangleModel`]. [`GlmCandidate`] wraps a `prospicio-glm` GLM, and
+//! [`crate::OneYearMethod`] supplies deterministic point forecasts.
 //!
 //! The scores ([`METRICS`]) are the mean cell CRPS, the coverage of a central
 //! interval, actual vs expected on the diagonal total, the CRPS of the
@@ -14,6 +15,9 @@
 //! ([`Backtest::diagnostics`]); a fit with warnings is still scored. The pointwise held-out log densities feed
 //! [`prospicio_models::stack::stacking_weights`].
 
+mod point;
+
+use prospicio_core::RunObserver;
 use prospicio_core::{Error as CoreError, StreamRng};
 use prospicio_glm::{Glm, GlmFit, ParameterDraws};
 use prospicio_math::linalg::{cholesky, lower_mul};
@@ -47,6 +51,12 @@ pub struct CellForecast {
 /// A model of the cells of a triangle that can be refitted and forecast:
 /// a GLM, a GAM, a Bayesian model, a Chain Ladder wrapper.
 pub trait TriangleModel: Sync {
+    /// Whether this candidate supplies only point estimates. Their CRPS
+    /// is absolute error. Coverage, log density and percentile are undefined.
+    fn is_point(&self) -> bool {
+        false
+    }
+
     /// The model's name in the backtest.
     fn name(&self) -> &str;
 
@@ -267,6 +277,10 @@ impl std::fmt::Debug for NamedModel {
 }
 
 impl TriangleModel for NamedModel {
+    fn is_point(&self) -> bool {
+        self.model.is_point()
+    }
+
     fn name(&self) -> &str {
         &self.name
     }
@@ -318,6 +332,7 @@ pub struct Backtest {
     /// Model-major, then split.
     pub(crate) diagnostics: Vec<Option<Diagnostics>>,
     pub(crate) diagonals: Vec<i64>,
+    pub(crate) failures: Vec<(usize, usize, String)>,
 }
 
 impl Backtest {
@@ -378,11 +393,12 @@ impl Backtest {
         &self.diagnostics[model * k..(model + 1) * k]
     }
 
-    /// Every diagnostics warning as `(model, split, message)`, indices into
+    /// Every diagnostics warning and failed fit as `(model, split, message)`, indices into
     /// [`models`](Self::models) and the splits, in model then split order.
     pub fn warnings(&self) -> Vec<(usize, usize, String)> {
         let k = self.n_splits;
-        self.diagnostics
+        let mut warnings: Vec<_> = self
+            .diagnostics
             .iter()
             .enumerate()
             .flat_map(|(i, d)| {
@@ -390,7 +406,17 @@ impl Backtest {
                     .flat_map(|d| d.warnings.iter())
                     .map(move |w| (i / k, i % k, w.clone()))
             })
-            .collect()
+            .chain(self.failures.iter().cloned())
+            .collect();
+        warnings.sort_by_key(|&(m, k, _)| (m, k));
+        warnings
+    }
+
+    /// Failed forecasts as (model index, split index, message). Also
+    /// included in [`Self::warnings`]. A failed split has NaN scores, so
+    /// a model cannot gain a better mean by failing on a difficult diagonal.
+    pub fn failures(&self) -> &[(usize, usize, String)] {
+        &self.failures
     }
 
     /// The calendar period index of each split's held-out diagonal
@@ -422,9 +448,15 @@ impl Backtest {
 /// actual one.
 ///
 /// Two models with the same [`TriangleModel::name`] are an error, checked
-/// before any fit ([`NamedModel`] renames one). A model that fails to fit is
-/// an error naming it; a fit that merely has diagnostics warnings is scored
-/// and reported in [`Backtest::warnings`].
+/// before any fit ([`NamedModel`] renames one). A failed fit leaves NaN scores
+/// on that split and is reported in [`Backtest::failures`]. If no forecast
+/// succeeds the run returns an error. Diagnostics warnings do not prevent
+/// scoring. Cancellation and invalid forecast shapes stop the run.
+///
+/// [`crate::OneYearMethod`] refits a point method on each earlier triangle,
+/// including the exposure column as of the training date. Cell and total
+/// CRPS are absolute errors. Actual over expected is available. Coverage,
+/// log density and total percentile are NaN for these candidates.
 ///
 /// ```
 /// use prospicio_glm::Glm;
@@ -467,6 +499,19 @@ pub fn diagonal_backtest(
     seed: u64,
     interval: f64,
 ) -> Result<Backtest> {
+    diagonal_backtest_observed(cells, models, n_diagonals, n_sims, seed, interval, None)
+}
+
+/// [`diagonal_backtest`] with progress before and after each model and split.
+pub fn diagonal_backtest_observed(
+    cells: &TriangleFrame,
+    models: &[&dyn TriangleModel],
+    n_diagonals: usize,
+    n_sims: usize,
+    seed: u64,
+    interval: f64,
+    observer: Option<&dyn RunObserver>,
+) -> Result<Backtest> {
     if models.is_empty() {
         return Err(data("the backtest needs at least one model".into()));
     }
@@ -479,18 +524,41 @@ pub fn diagonal_backtest(
     } = scored_splits(cells, models, n_diagonals)?;
     let n_splits = splits.len();
 
+    let report = |done| -> Result<()> {
+        if let Some(observer) = observer {
+            observer.progress(done, models.len() * n_splits);
+            if observer.cancelled() {
+                return Err(CoreError::Cancelled.into());
+            }
+        }
+        Ok(())
+    };
+    report(0)?;
     let n_metrics = METRICS.len();
     let mut scores = vec![f64::NAN; models.len() * n_metrics * n_splits];
     let mut log_densities: Vec<Option<Vec<f64>>> = vec![Some(Vec::new()); models.len()];
     let mut diagnostics: Vec<Option<Diagnostics>> = vec![None; models.len() * n_splits];
+    let mut failures = Vec::new();
     for (k, (s, test)) in splits.iter().zip(&scored).enumerate() {
         let y = cells.response_of(test);
         for (m, model) in models.iter().enumerate() {
             let named = |e: Error| data(format!("{}: {e}", model.name()));
-            let f = model
-                .forecast(cells, &s.train, test, n_sims, seed)
-                .map_err(named)?;
-            let split_scores = score(&f, &y, interval).map_err(named)?;
+            let f = match model.forecast(cells, &s.train, test, n_sims, seed) {
+                Ok(forecast) => forecast,
+                Err(e @ Error::Core(CoreError::Cancelled)) => return Err(e),
+                Err(e) => {
+                    failures.push((m, k, format!("{}: {e}", model.name())));
+                    log_densities[m] = None;
+                    report(k * models.len() + m + 1)?;
+                    continue;
+                }
+            };
+            let mut split_scores = score(&f, &y, interval).map_err(named)?;
+            if model.is_point() {
+                for metric in [1, 4, 5] {
+                    split_scores[metric] = f64::NAN;
+                }
+            }
             for (metric, value) in split_scores.into_iter().enumerate() {
                 scores[(m * n_metrics + metric) * n_splits + k] = value;
             }
@@ -509,9 +577,17 @@ pub fn diagonal_backtest(
                 }
                 _ => None,
             };
+            report(k * models.len() + m + 1)?;
         }
     }
+    if !failures.is_empty() && failures.len() == models.len() * n_splits {
+        return Err(data(format!(
+            "no candidate produced a forecast: {}",
+            failures[0].2
+        )));
+    }
     Ok(Backtest {
+        failures,
         models: models.iter().map(|m| m.name().to_string()).collect(),
         n_splits,
         scores,

@@ -1034,7 +1034,6 @@ fn select_and_group_by_on_lob_and_coverage() {
 
     // Fitting needs one segment.
     assert!(ChainLadder::default().fit(&tri, "paid").is_err());
-    // Errors by name.
     assert!(tri.select(&[("line", &["Auto"])]).is_err());
     assert!(tri.select(&[("coverage", &["GL"])]).is_err());
     assert!(tri.select_columns(&["reported"]).is_err());

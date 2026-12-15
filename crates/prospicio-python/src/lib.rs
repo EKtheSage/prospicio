@@ -44,6 +44,7 @@ mod pareto;
 mod payout;
 mod pnl;
 mod pricing;
+mod progress;
 mod ratemaking;
 mod reinsurance;
 mod reserving;
@@ -57,6 +58,7 @@ mod reserving_inflation_draws;
 mod reserving_separation;
 mod retro;
 mod risk;
+mod target_fit;
 
 fn to_py(e: prospicio_core::Error) -> PyErr {
     PyValueError::new_err(e.to_string())
@@ -87,12 +89,13 @@ mod prospicio_native {
         PyApproximation, PyBivariateReport, PyClash, PyCompoundMoments, PyCompoundReport,
         PyEventLossTable, PyEventSet, PyExposure, PyFiniteRuin, PyGridAudit, PyGridSize, PyHawkes,
         PyHawkesFit, PyJointGrid, PyLatticeBucket, PyOccurrencePml, PyPicks, PyRenewalRuin, PyRuin,
-        PyTimeline, PyUnitEventLossTables, PyValidation, audit_grid, audit_portfolio_grid,
-        compound_moments, day_hour_times, dyadic_lattice_step, eventual_ruin, fft, fft_auto,
-        fft_bivariate, finite_horizon_ruin, lattice_bucket, lattice_candidates, layer_loss_picks,
-        occurrence_exceedance, occurrence_pml, panjer, recommend_grid, recommend_portfolio_grid,
-        round_bucket, simulate_events, simulate_events_weighted, validate_grid, wiener_hopf,
-        year_correlation_for_ratio, ylt_hash,
+        PyTimeline, PyUnitEventLossTables, PyValidation, attritional_losses, audit_grid,
+        audit_portfolio_grid, compound_moments, day_hour_times, dyadic_lattice_step, eventual_ruin,
+        fft, fft_auto, fft_bivariate, finite_horizon_ruin, lattice_bucket, lattice_candidates,
+        layer_loss_picks, occurrence_exceedance, occurrence_pml, panjer, recommend_grid,
+        recommend_portfolio_grid, round_bucket, simulate_events, simulate_events_weighted,
+        validate_grid, wiener_hopf, year_correlation_for_ratio, ylt_from_json, ylt_hash,
+        ylt_to_json,
     };
     #[pymodule_export]
     use super::bayes_logistic_credibility::{
@@ -110,7 +113,8 @@ mod prospicio_native {
     #[pymodule_export]
     use super::cashflow::{
         PyCashflowTerms, PyCashflows, PyCollateralRequirement, PyForward, PyPremiumAdjustment,
-        PyValuation, condition_on_paid, deal_ave,
+        PyValuation, condition_on_paid, deal_ave, paid_patterns_by_class,
+        premium_patterns_by_class,
     };
     #[pymodule_export]
     use super::casualty::{
@@ -122,7 +126,7 @@ mod prospicio_native {
         PyVarianceGamma, invert_chf,
     };
     #[pymodule_export]
-    use super::counts::PyCount;
+    use super::counts::{PyCount, count_from_json, count_to_json};
     #[pymodule_export]
     use super::credibility::{
         PyBuhlmannStraubFit, PyHachemeisterFit, PyHierarchicalCredibilityFit, PyLimitedFluctuation,
@@ -133,7 +137,7 @@ mod prospicio_native {
     #[pymodule_export]
     use super::distributions::{
         PyDiscretizationReport, PyGrid, PyLognormal, PyNegativeBinomial, PyPoisson,
-        PyPredictiveDistribution, PySampled, from_json, to_json,
+        PyPredictiveDistribution, PySampled, from_json, provenance_from_json, to_json,
     };
     #[pymodule_export]
     use super::earned::{
@@ -182,7 +186,7 @@ mod prospicio_native {
         permutation, pinball_loss, pit, pit_from_draws, pit_histogram, ppc_check,
         pseudo_bma_weights, quantile_residuals, recalibrate, reliability, roc, shap_exact,
         simulate_from_means, stacking_weights, target_encode, time_ordered, time_splits,
-        tweedie_profile, vif, vuong,
+        tweedie_profile, vif, vuong, weighted_rmse,
     };
     #[pymodule_export]
     use super::multivariate::{PyMultivariateLognormal, PyMultivariateNormal};
@@ -204,14 +208,15 @@ mod prospicio_native {
     #[pymodule_export]
     use super::pareto::{
         PyAffine, PyBeta, PyBinomial, PyBurr, PyCustom, PyExponential, PyGamma,
-        PyGeneralizedPareto, PyInverseGamma, PyInverseGaussian, PyLogAffinePareto, PyLoglogistic,
-        PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits, PySeverityFit, PySizeOfLoss,
-        PyTruncated, PyTweedie, PyWeibull, claim_count, fit_curves, fit_severity, goodness_of_fit,
-        ks_bootstrap, local_pareto_to_piecewise, product_limit,
+        PyGeneralizedPareto, PyInverseGamma, PyInverseGaussian, PyKappa, PyKumaraswamy,
+        PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits,
+        PySeverityFit, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull, claim_count, fit_curves,
+        fit_severity, goodness_of_fit, ks_bootstrap, local_pareto_to_piecewise, product_limit,
     };
     #[pymodule_export]
     use super::payout::{
-        PyIrrResult, PyPaymentPattern, PyPayoutPrice, irr, leverage, moic, monthly_patterns, npv,
+        PyIrrResult, PyPaymentPattern, PyPayoutPrice, irr, leverage, moic, monthly_patterns,
+        monthly_patterns_from_json, monthly_patterns_to_json, npv, npv_deflated, npv_with,
         price_over_payout, tiered_fee,
     };
     #[pymodule_export]
@@ -236,12 +241,13 @@ mod prospicio_native {
     };
     #[pymodule_export]
     use super::reinsurance::{
-        PyAggregateLayerStatistics, PyAnnualGrids, PyCessionStatistics, PyDefaultFactor, PyLayer,
-        PyLayerStatistics, PyLossSensitivePremium, PyPanel, PyPayout, PyReinsurer, PySetoff,
-        PySolvency2Type1, PyStructuralPanel, PyStructuralReinsurer, PyTower, PyTowerGrids,
-        PyTowerPrice, PyViewPrice, aggregate_layer_statistics, occurrence_cession_statistics,
-        occurrence_layer_statistics, per_risk_inuring, solvency2_probability_by_ratio,
-        solvency2_probability_by_step, solvency2_reinsurance_lgd, solvency2_type1,
+        PyAggregateLayerStatistics, PyAnnualGrids, PyCessionStatistics, PyDefaultFactor,
+        PyJointLosses, PyLayer, PyLayerStatistics, PyLossSensitivePremium, PyPanel, PyPayout,
+        PyReinsurer, PySetoff, PySolvency2Type1, PyStructuralPanel, PyStructuralReinsurer, PyTower,
+        PyTowerGrids, PyTowerPrice, PyViewPrice, aggregate_layer_statistics,
+        occurrence_cession_statistics, occurrence_layer_statistics, per_risk_inuring,
+        per_risk_inuring_events, solvency2_probability_by_ratio, solvency2_probability_by_step,
+        solvency2_reinsurance_lgd, solvency2_type1,
     };
     #[pymodule_export]
     use super::reserving::NotSupportedError;
@@ -255,15 +261,16 @@ mod prospicio_native {
         PyCompartmentalCandidate, PyCompartmentalFit, PyCompartmentalFits,
         PyCompartmentalOneYearFit, PyCompartmentalOneYearFits, PyCompartmentalPriors,
         PyCompletedTriangle, PyDevelopmentCorrelationTest, PyDevelopmentCurve,
-        PyDevelopmentCurveFit, PyDevelopmentExhibit, PyDevelopmentPatterns, PyExpectedLoss,
-        PyExpectedLossFit, PyGlmCandidate, PyHierarchicalBf, PyHierarchicalBfFit,
+        PyDevelopmentCurveFit, PyDevelopmentExhibit, PyDevelopmentPatterns, PyDiagonalOutcome,
+        PyExpectedLoss, PyExpectedLossFit, PyGlmCandidate, PyHierarchicalBf, PyHierarchicalBfFit,
         PyHierarchicalBfOneYearFit, PyHierarchicalBfProgram, PyIndustryPrior, PyLatestDiagonal,
         PyLayerSharePrior, PyMack, PyMackBootstrap, PyMackBootstrapFit, PyMackFit, PyMeyers,
-        PyMeyersFit, PyMeyersFits, PyMunichBootstrap, PyMunichBootstrapFit, PyMunichChainLadder,
-        PyMunichFit, PyNewYear, PyOdpBootstrap, PyOdpBootstrapFit, PyOneYearFit,
-        PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates, PyTailBondy,
-        PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
+        PyMeyersFit, PyMeyersFits, PyMultiYearFit, PyMunichBootstrap, PyMunichBootstrapFit,
+        PyMunichChainLadder, PyMunichFit, PyNewYear, PyOdpBootstrap, PyOdpBootstrapFit,
+        PyOneYearFit, PyPaidIncurredChain, PyPaidIncurredFit, PyPatternPrior, PySelectedUltimates,
+        PyTailBondy, PyTailConstant, PyTailCurve, PyTailLogLinear, PyTriangle, PyUltimateExhibit,
         PyUnderwritingBasis, calendar_year_effect, development_correlation, diagonal_backtest,
+        reserving_versions,
     };
     #[pymodule_export]
     use super::reserving_apc::{PyApcGlm, PyApcGlmFit};
@@ -301,10 +308,31 @@ mod prospicio_native {
         PyAllocation, PyArchimedeanCopula, PyDistortion, PyGaussianCopula, PyGpd,
         PyLevelAllocation, PyMvnEstimate, PyNestedArchimedeanCopula, PyPairCopula, PyPairFit,
         PyPotTail, PyRVineCopula, PyStudentTCopula, PyVineCopula, PyVineFit, PyWeightedSample,
-        allocate, bootstrap_se, calibrate, calibrate_distortions, capital, co_statistics, covar,
-        entropic, equal_risk, esscher, esscher_allocation, fit_pair, fit_vine, haircut, hill,
-        iman_conover, kendall_tau, marginal_expected_shortfall, mean_excess, mvn_cdf,
+        allocate, bootstrap_se, calibrate, calibrate_distortions, capital, co_statistics,
+        copula_from_json, covar, entropic, equal_risk, esscher, esscher_allocation,
+        expand_correlation, fit_pair, fit_vine, haircut, hill, iman_conover, kendall_tau,
+        marginal_expected_shortfall, mean_excess, mvn_cdf, nearest_correlation,
         pseudo_observations, rearrange, risk_ratios, select_pair, select_vine, shapley, simulate,
         sobol, statistics, threshold_diagnostics, worst_var,
     };
+    #[pymodule_export]
+    use super::target_fit::{PyTargetFit, fit_targets};
+
+    /// Registers the build this module was compiled from (`build.rs`,
+    /// #1323), so that every provenance record made in the process carries
+    /// it. A release build, or one without git, has none. The private
+    /// attribute `_build` holds the compiled id (empty when none), so a test
+    /// can check that the records carry it.
+    #[pymodule_init]
+    fn init(m: &pyo3::Bound<'_, pyo3::types::PyModule>) -> pyo3::PyResult<()> {
+        use pyo3::types::PyModuleMethods;
+        let id = env!("PROSPICIO_BUILD");
+        m.add("_build", id)?;
+        if !id.is_empty() {
+            // The id is the same on every load of this library, so a second
+            // registration is `Ok`.
+            prospicio_prob::provenance::set_build(id).map_err(super::to_py)?;
+        }
+        Ok(())
+    }
 }

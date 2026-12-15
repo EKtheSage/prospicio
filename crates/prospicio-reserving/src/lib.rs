@@ -106,6 +106,7 @@ pub use assumptions::{
 };
 pub use backtest::{
     Backtest, CellForecast, GlmCandidate, METRICS, NamedModel, TriangleModel, diagonal_backtest,
+    diagonal_backtest_observed,
 };
 #[cfg(feature = "bayes")]
 pub use bayes::{
@@ -122,10 +123,12 @@ pub use bootstrap::{
 };
 pub use chain_ladder::{ChainLadder, ChainLadderFit};
 pub use clark::{ClarkCapeCod, ClarkFit, ClarkLdf, GrowthCurve};
-pub use completed::{CellSpread, CellStatus, CellSummary, CompletedTriangle};
+pub use completed::{CellSpread, CellStatus, CellSummary, CompletedTriangle, DiagonalOutcome};
 pub use curve::{DevelopmentCurve, DevelopmentCurveFit};
 pub use dependence::SegmentDependence;
-pub use development::{Average, Development, DevelopmentFit, SigmaInterpolation};
+pub use development::{
+    AgeEstimator, Average, Development, DevelopmentFit, LinkExclusion, SigmaInterpolation,
+};
 pub use diagnostics::Diagnostics;
 pub use discount::{
     Capital, CapitalCharge, DiscountCurve, Discountable, DiscountedReserves, Discounting,
@@ -156,7 +159,7 @@ pub use industry_prior::{IndustryPrior, IndustryPriorSettings, PatternPrior, Pri
 pub use inflation::{CalendarIndex, FutureCell, FutureCells, Indexation, Reinflated};
 pub use inflation_draws::IndexPaths;
 #[cfg(feature = "io")]
-pub use io::FileLayout;
+pub use io::{Cell, FileLayout};
 pub use latest_diagonal::{
     DiagonalAge, LatestDiagonal, LatestDiagonals, LongDiagonal, PastPatternEnd, SegmentMap,
 };
@@ -172,7 +175,9 @@ pub use odp_glm::{
     SumPredictionError,
 };
 pub use one_year::ClaimsDevelopmentResult;
-pub use one_year_bootstrap::{OneYearFit, OneYearFits, OneYearMethod, OneYearSegment};
+pub use one_year_bootstrap::{
+    MultiYearFit, OneYearFit, OneYearFits, OneYearMethod, OneYearSegment,
+};
 pub use paid_incurred::{
     PaidIncurredChain, PicConvention, PicFit, PicPriors, VarianceExtrapolation,
 };
@@ -184,5 +189,27 @@ pub use separation::{
     FutureInflation, Retransformation, Separation, SeparationFit, SeparationKind,
 };
 pub use tail::{CurveShape, Tail, TailBondy, TailConstant, TailCurve, TailFit};
+pub use triangle::intake::{Finding, FindingKind, FindingSeverity};
 pub use triangle::{CalendarView, DevelopmentColumn, Diagonal, Label, Long, LongTable, Triangle};
 pub use view::{SummaryRow, TriangleSummary, TriangleView};
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Crate versions to record alongside a deterministic reserving result.
+///
+/// This reports the running engine. Save the pairs at fit time to keep
+/// the original versions when a result is read by a later release.
+/// [`ReserveFit::versions`] returns the same record.
+pub fn versions() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("prospicio-reserving", VERSION),
+        ("prospicio-core", prospicio_core::VERSION),
+        ("prospicio-math", prospicio_math::VERSION),
+        ("prospicio-prob", prospicio_prob::VERSION),
+        ("prospicio-models", prospicio_models::VERSION),
+        ("prospicio-glm", prospicio_glm::VERSION),
+        #[cfg(feature = "bayes")]
+        ("prospicio-bayes", prospicio_bayes::VERSION),
+    ]
+}

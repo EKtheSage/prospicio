@@ -1,11 +1,30 @@
 //! Monte Carlo frequency-severity: simulated years of individual losses.
 
 use prospicio_core::{Error, Result, StreamRng};
+use prospicio_core::{RunObserver, observe::run_blocks};
 use prospicio_prob::provenance::{SIM_INDEX_SCHEME, current_samplers};
 use prospicio_prob::{Counting, Distribution, PredictiveDistribution, Provenance};
 use rayon::prelude::*;
 
+#[cfg(feature = "arrow")]
+mod ipc;
 mod json;
+mod occurrences;
+
+pub use occurrences::OCCURRENCE_ID_BOUND;
+pub(crate) use occurrences::{NO_ID, OccurrenceView, Occurrences};
+
+/// `p` with this crate's version after `prospicio-prob`'s, as every result
+/// on an event set records them.
+fn with_aggregate_version(p: Provenance) -> Provenance {
+    p.version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
+}
+
+/// The crate versions a set drawn by this build records: those its
+/// results' provenance records.
+fn drawn_versions() -> Vec<(String, String)> {
+    with_aggregate_version(Provenance::new("events")).versions
+}
 
 /// The years a parallel task of [`flat_years`] simulates at least: enough
 /// that a year of one or two draws is not swamped by the scheduling, and
@@ -36,6 +55,15 @@ pub(crate) fn flat_years<T: Send>(
     parallel: bool,
     year: impl Fn(u64, &mut Vec<f64>, &mut Vec<f64>) -> Result<T> + Sync,
 ) -> Result<FlatYears<T>> {
+    flat_years_observed(n, parallel, None, year)
+}
+
+fn flat_years_observed<T: Send>(
+    n: usize,
+    parallel: bool,
+    observer: Option<&dyn RunObserver>,
+    year: impl Fn(u64, &mut Vec<f64>, &mut Vec<f64>) -> Result<T> + Sync,
+) -> Result<FlatYears<T>> {
     struct Block<T> {
         lens: Vec<usize>,
         losses: Vec<f64>,
@@ -58,14 +86,26 @@ pub(crate) fn flat_years<T: Send>(
         }
         Ok(b)
     };
-    let firsts: Vec<usize> = (0..n).step_by(MIN_YEARS_PER_TASK).collect();
-    let blocks: Vec<Block<T>> = if parallel {
-        // Collected in order, so the first error in year order wins.
-        let blocks: Vec<Result<Block<T>>> = firsts.into_par_iter().map(block).collect();
-        blocks.into_iter().collect::<Result<_>>()?
-    } else {
-        firsts.into_iter().map(block).collect::<Result<_>>()?
-    };
+    let mut blocks = Vec::with_capacity(n.div_ceil(MIN_YEARS_PER_TASK));
+    // Each progress block contains whole parallel tasks. The absolute
+    // year and the order of the results do not depend on the block size.
+    run_blocks(n, 16 * MIN_YEARS_PER_TASK, observer, |years| {
+        if parallel {
+            let results: Vec<_> = years
+                .into_par_iter()
+                .step_by(MIN_YEARS_PER_TASK)
+                .map(block)
+                .collect();
+            for result in results {
+                blocks.push(result?);
+            }
+        } else {
+            for first in years.step_by(MIN_YEARS_PER_TASK) {
+                blocks.push(block(first)?);
+            }
+        }
+        Ok(())
+    })?;
     let total: usize = blocks.iter().map(|b| b.losses.len()).sum();
     let timed: usize = blocks.iter().map(|b| b.times.len()).sum();
     let mut out = FlatYears {
@@ -116,7 +156,10 @@ pub enum PartialYears {
 /// [`EventSet::with_seasonal_times`]), which reinstatement premiums pro
 /// rata as to time need. Losses may carry labels too, a peril or a class
 /// ([`EventSet::with_labels`]), by which [`crate::Tower::apply`] splits
-/// its result.
+/// its result, and occurrence ids ([`EventSet::with_occurrence_ids`]):
+/// losses of one year with the same id are one occurrence, a catastrophe
+/// event across several classes, whose total a per-occurrence layer reads
+/// (#1383).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EventSet {
     /// `offsets[i]..offsets[i + 1]` indexes year `i`'s losses.
@@ -134,12 +177,29 @@ pub struct EventSet {
     /// per-occurrence terms see.
     aggregate: Option<AggregatePart>,
     seed: u64,
+    /// Original event sets in merge order, then aggregate inputs in merge order.
+    /// Empty on a set from a single source.
+    sources: Vec<Provenance>,
+    /// Number of trailing records to remove if the aggregate part is replaced.
+    aggregate_sources: usize,
     /// The samplers the losses were drawn with, for results' provenance:
     /// this build's when it drew them, `None` for years from elsewhere.
     samplers: Option<Vec<(String, String)>>,
+    /// The rule from the random number seed to each year's stream
+    /// ([`Provenance::stream_scheme`]), recorded with the samplers: this
+    /// build's when it drew the years, `None` for years from elsewhere and
+    /// for a version 1 document.
+    stream_scheme: Option<String>,
+    /// The crate versions that drew the years, as results' provenance
+    /// records them ([`Provenance::versions`]); `None` as for
+    /// `stream_scheme`.
+    versions: Option<Vec<(String, String)>>,
     /// A hash of the years' source, a year loss table's file say, kept as
     /// results' input hash.
     input_hash: Option<String>,
+    /// Each loss's occurrence id, when given (#1383): losses of one year
+    /// with the same id are one occurrence.
+    occurrences: Option<Occurrences>,
 }
 
 /// Each loss's value in every label dimension, stored as an index into the
@@ -318,6 +378,22 @@ where
     N: Counting + Sync + ?Sized,
     X: Distribution + Sync + ?Sized,
 {
+    simulate_events_observed(frequency, severity, n_sims, seed, None)
+}
+
+/// [`simulate_events`] with progress before drawing and after each block
+/// of at most 4,096 years. Cancellation discards the incomplete event set.
+pub fn simulate_events_observed<N, X>(
+    frequency: &N,
+    severity: &X,
+    n_sims: usize,
+    seed: u64,
+    observer: Option<&dyn RunObserver>,
+) -> Result<EventSet>
+where
+    N: Counting + Sync + ?Sized,
+    X: Distribution + Sync + ?Sized,
+{
     if n_sims == 0 {
         return Err(Error::InvalidParameter {
             name: "n_sims",
@@ -327,18 +403,23 @@ where
     }
     // A severity whose callbacks must stay on this thread (an R function)
     // runs the years in order; the draws are the same either way.
-    let years = flat_years(n_sims, severity.is_parallel_safe(), |i, losses, _| {
-        let mut rng = StreamRng::new(seed, i);
-        let count = frequency
-            .quantile(rng.next_open01())
-            .expect("next_open01 is always in (0, 1)");
-        losses.extend((0..count).map(|_| {
-            severity
+    let years = flat_years_observed(
+        n_sims,
+        severity.is_parallel_safe(),
+        observer,
+        |i, losses, _| {
+            let mut rng = StreamRng::new(seed, i);
+            let count = frequency
                 .quantile(rng.next_open01())
-                .expect("next_open01 is always in (0, 1)")
-        }));
-        Ok(())
-    })?;
+                .expect("next_open01 is always in (0, 1)");
+            losses.extend((0..count).map(|_| {
+                severity
+                    .quantile(rng.next_open01())
+                    .expect("next_open01 is always in (0, 1)")
+            }));
+            Ok(())
+        },
+    )?;
     let FlatYears {
         offsets, losses, ..
     } = years;
@@ -350,8 +431,13 @@ where
         labels: None,
         aggregate: None,
         seed,
+        sources: Vec::new(),
+        aggregate_sources: 0,
         samplers: Some(current_samplers()),
+        stream_scheme: Some(SIM_INDEX_SCHEME.into()),
+        versions: Some(drawn_versions()),
         input_hash: None,
+        occurrences: None,
     })
 }
 
@@ -499,8 +585,13 @@ where
         labels: None,
         aggregate: None,
         seed,
+        sources: Vec::new(),
+        aggregate_sources: 0,
         samplers: Some(current_samplers()),
+        stream_scheme: Some(SIM_INDEX_SCHEME.into()),
+        versions: Some(drawn_versions()),
         input_hash: None,
+        occurrences: None,
     };
     Ok((events, weights))
 }
@@ -512,8 +603,9 @@ impl EventSet {
     /// of [`EventSet::with_uniform_times`]; give the one your simulation
     /// used, or 0. The samplers are not recorded (`None` in results'
     /// provenance), since the losses were not drawn here; a simulation in
-    /// this build that builds its years by hand records them with
-    /// [`EventSet::with_samplers`].
+    /// this build that builds its years by hand records them, with its
+    /// stream scheme and crate versions, by
+    /// [`EventSet::drawn_by_this_build`].
     ///
     /// ```
     /// use prospicio_aggregate::EventSet;
@@ -557,8 +649,13 @@ impl EventSet {
             labels: None,
             aggregate: None,
             seed,
+            sources: Vec::new(),
+            aggregate_sources: 0,
             samplers: None,
+            stream_scheme: None,
+            versions: None,
             input_hash: None,
+            occurrences: None,
         })
     }
 
@@ -604,6 +701,44 @@ impl EventSet {
         n_years: usize,
         seed: u64,
     ) -> Result<Self> {
+        let none = labels.is_empty();
+        let events = Self::from_long_with(years, losses, n_years, seed, labels, None)?;
+        if none {
+            // Refused with `with_labels`'s message, as before.
+            return events.with_labels(Vec::new());
+        }
+        Ok(events)
+    }
+
+    /// [`EventSet::from_long`] with each row's labels (none when `labels`
+    /// is empty) and, when given, each row's occurrence id (`None` for a
+    /// row that is an occurrence of its own), kept in the order the rows
+    /// take in their years, as [`EventSet::with_occurrence_ids`] takes
+    /// them.
+    ///
+    /// ```
+    /// use prospicio_aggregate::EventSet;
+    ///
+    /// let class = vec!["property".to_string(), "marine".into(), "property".into()];
+    /// let events = EventSet::from_long_with(
+    ///     &[1, 0, 1],
+    ///     &[60.0, 5.0, 40.0],
+    ///     2,
+    ///     0,
+    ///     vec![("class".into(), class)],
+    ///     Some(vec![Some(3), None, Some(3)]),
+    /// )
+    /// .unwrap();
+    /// assert_eq!(events.occurrence_losses(1).as_ref(), [100.0]);
+    /// ```
+    pub fn from_long_with(
+        years: &[usize],
+        losses: &[f64],
+        n_years: usize,
+        seed: u64,
+        labels: Vec<(String, Vec<String>)>,
+        occurrence_ids: Option<Vec<Option<u64>>>,
+    ) -> Result<Self> {
         let order = long_order(years, losses.len(), n_years)?;
         for (dim, values) in &labels {
             if values.len() != losses.len() {
@@ -614,12 +749,39 @@ impl EventSet {
                 )));
             }
         }
-        let events = Self::from_long(years, losses, n_years, seed)?;
-        let labels = labels
-            .into_iter()
-            .map(|(dim, values)| (dim, order.iter().map(|&k| values[k].clone()).collect()))
-            .collect();
-        events.with_labels(labels)
+        if let Some(ids) = &occurrence_ids
+            && ids.len() != losses.len()
+        {
+            return Err(Error::Data(format!(
+                "{} occurrence ids for {} losses",
+                ids.len(),
+                losses.len()
+            )));
+        }
+        if let Some(ids) = &occurrence_ids
+            && let Some(k) = ids
+                .iter()
+                .position(|id| id.is_some_and(|i| i >= OCCURRENCE_ID_BOUND))
+        {
+            return Err(Error::Data(format!(
+                "row {}: the occurrence id {} is not below 2^53, so it would not stay exact in R \
+                 and JavaScript numbers and in JSON",
+                k + 1,
+                ids[k].expect("an id")
+            )));
+        }
+        let mut events = Self::from_long(years, losses, n_years, seed)?;
+        if !labels.is_empty() {
+            let labels = labels
+                .into_iter()
+                .map(|(dim, values)| (dim, order.iter().map(|&k| values[k].clone()).collect()))
+                .collect();
+            events = events.with_labels(labels)?;
+        }
+        if let Some(ids) = occurrence_ids {
+            events = events.with_occurrence_ids(order.iter().map(|&k| ids[k]).collect())?;
+        }
+        Ok(events)
     }
 
     /// The same events with labels, a peril or a class say: one
@@ -788,6 +950,25 @@ impl EventSet {
                 "label dimension {dim:?}: names must not be \"kind\" or \"layer\""
             )));
         }
+        // The replacement supersedes all prior aggregate amounts, including
+        // those attached before an event merge. A table without a recorded
+        // stream contributes no random number key.
+        if self.aggregate_sources > 0 {
+            self.sources
+                .truncate(self.sources.len() - self.aggregate_sources);
+            self.aggregate_sources = 0;
+            if self.sources.len() == 1 {
+                self.sources.clear();
+            }
+        }
+        let extra = part.provenance().clone().into_source_records();
+        if extra.iter().any(|p| p.seed.is_some()) {
+            if self.sources.is_empty() {
+                self.sources = self.merge_inputs();
+            }
+            self.aggregate_sources = extra.len();
+            self.sources.extend(extra);
+        }
         let mut dims = self.label_dims().to_vec();
         dims.extend(
             part.dims()
@@ -905,9 +1086,62 @@ impl EventSet {
         self
     }
 
+    /// The same events, recorded as drawn by this build with the stream
+    /// scheme [`SIM_INDEX_SCHEME`] (year `i` from stream `i` of the
+    /// random number seed): this build's samplers, stream scheme and crate
+    /// versions, as [`simulate_events`] records them. For a simulation in
+    /// this build that builds its years by hand, as a risk profile's
+    /// simulation does.
+    ///
+    /// ```
+    /// use prospicio_aggregate::EventSet;
+    /// use prospicio_prob::provenance::{SIM_INDEX_SCHEME, current_samplers};
+    ///
+    /// let events = EventSet::from_years(vec![vec![5.0]], 4).unwrap().drawn_by_this_build();
+    /// assert_eq!(events.samplers(), Some(&current_samplers()[..]));
+    /// assert_eq!(events.stream_scheme(), Some(SIM_INDEX_SCHEME));
+    /// assert_eq!(events.versions().unwrap()[0].0, "prospicio-prob");
+    /// ```
+    pub fn drawn_by_this_build(mut self) -> Self {
+        self.samplers = Some(current_samplers());
+        self.stream_scheme = Some(SIM_INDEX_SCHEME.into());
+        self.versions = Some(drawn_versions());
+        self
+    }
+
     /// The samplers the losses were drawn with, if recorded.
     pub fn samplers(&self) -> Option<&[(String, String)]> {
         self.samplers.as_deref()
+    }
+
+    /// The rule from the random number seed to each year's stream
+    /// ([`Provenance::stream_scheme`]), recorded when this build drew the
+    /// years (`simulate_events`, `simulate_events_weighted`,
+    /// [`drawn_by_this_build`](Self::drawn_by_this_build)) and kept
+    /// through the event set document from its version 2. `None` for
+    /// years from elsewhere and for a version 1 document.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{EventSet, simulate_events};
+    /// use prospicio_prob::provenance::SIM_INDEX_SCHEME;
+    /// use prospicio_prob::{Lognormal, Poisson};
+    ///
+    /// let freq = Poisson::new(2.0).unwrap();
+    /// let sev = Lognormal::from_mean_cv(10.0, 1.0).unwrap();
+    /// let events = simulate_events(&freq, &sev, 100, 7).unwrap();
+    /// assert_eq!(events.stream_scheme(), Some(SIM_INDEX_SCHEME));
+    /// assert_eq!(events.versions().unwrap()[1].0, "prospicio-aggregate");
+    /// assert_eq!(EventSet::from_years(vec![vec![5.0]], 0).unwrap().stream_scheme(), None);
+    /// ```
+    pub fn stream_scheme(&self) -> Option<&str> {
+        self.stream_scheme.as_deref()
+    }
+
+    /// The crate versions that drew the years, as `(crate, version)` pairs
+    /// starting with `prospicio-prob` ([`Provenance::versions`]), recorded
+    /// and kept as [`stream_scheme`](Self::stream_scheme) is.
+    pub fn versions(&self) -> Option<&[(String, String)]> {
+        self.versions.as_deref()
     }
 
     /// The same events with a hash of their source, which results record
@@ -933,16 +1167,32 @@ impl EventSet {
         self.input_hash.as_deref()
     }
 
-    /// Provenance for `model` on these years: the set's seed and stream
-    /// scheme, and its samplers.
+    /// Provenance for `model` on these years: the set's seed, its stream
+    /// scheme (this build's, [`SIM_INDEX_SCHEME`], when the set records
+    /// none) and its samplers. The versions are this build's, which
+    /// computed the result; the set's own [`versions`](Self::versions)
+    /// name the build that drew the years. Merged years record every
+    /// source instead of claiming a single stream for the combined losses.
     pub(crate) fn provenance(&self, model: &str) -> Provenance {
-        let mut p = Provenance::new(model)
-            .version("prospicio-aggregate", env!("CARGO_PKG_VERSION"))
-            .seed(self.seed, SIM_INDEX_SCHEME);
-        p.samplers = self.samplers.clone();
+        let mut p = with_aggregate_version(Provenance::new(model));
+        if self.sources.is_empty() {
+            let scheme = self.stream_scheme.as_deref().unwrap_or(SIM_INDEX_SCHEME);
+            p = p.seed(self.seed, scheme);
+            p.samplers = self.samplers.clone();
+        } else {
+            p = p.sources(self.sources.clone());
+        }
         p.input_hash = self.input_hash.clone();
         if let Some(a) = &self.aggregate {
             p = p.param("aggregate_part", format!("{} columns", a.of_column.len()));
+        }
+        // Only a set with ids records them, so results without keep their
+        // provenance as before #1383.
+        if let Some(shared) = self.shared_losses() {
+            p = p.param(
+                "occurrence_ids",
+                format!("{shared} shared of {} losses", self.losses.len()),
+            );
         }
         p
     }
@@ -1128,8 +1378,8 @@ impl EventSet {
     }
 
     /// The years in another order: year `i` of the result is year
-    /// `index[i]` of this set, with its losses, sums insured, times and
-    /// labels. Pass the index a reorder returns
+    /// `index[i]` of this set, with its losses, sums insured, times,
+    /// labels and occurrence ids. Pass the index a reorder returns
     /// ([`PredictiveDistribution::reorder_groups_indexed`] gives one per
     /// group) to keep a class's events with its reordered totals; any
     /// index into the years works, so a resample with repeats does too.
@@ -1176,6 +1426,11 @@ impl EventSet {
         let mut times = Vec::new();
         let mut of_loss = Vec::new();
         let mut aggregate = Vec::new();
+        let mut occurrences = self.occurrences.as_ref().map(|_| Occurrences {
+            ids: Vec::new(),
+            of_loss: Vec::new(),
+            per_year: Vec::with_capacity(index.len()),
+        });
         for &y in index {
             if let Some(a) = &self.aggregate {
                 aggregate.extend_from_slice(a.row(y));
@@ -1187,6 +1442,12 @@ impl EventSet {
             }
             if let Some(t) = &self.times {
                 times.extend_from_slice(&t[range.clone()]);
+            }
+            // The occurrences are numbered within the year, so they copy.
+            if let (Some(to), Some(from)) = (&mut occurrences, &self.occurrences) {
+                to.ids.extend_from_slice(&from.ids[range.clone()]);
+                to.of_loss.extend_from_slice(&from.of_loss[range.clone()]);
+                to.per_year.push(from.per_year[y]);
             }
             if let Some(l) = &self.labels {
                 of_loss.extend_from_slice(&l.of_loss[range]);
@@ -1208,8 +1469,13 @@ impl EventSet {
                 amounts: aggregate,
             }),
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
+            occurrences,
         })
     }
 
@@ -1222,7 +1488,11 @@ impl EventSet {
     /// `j` runs from `j + start` to `j + 1 + start`. Each loss moves to its
     /// contract year with its time rebased to it, `i + t − start − j`, and
     /// keeps its sum insured and labels; within a contract year the losses
-    /// of the earlier simulated year come first, in time order. Years
+    /// of the earlier simulated year come first, in time order. Occurrence
+    /// ids are renumbered: since a contract year holds two simulated years,
+    /// whose ids may repeat, each (simulated year, id) gets a new id, 0, 1,
+    /// ... by first appearance in the contract year, and the original ids
+    /// are not kept. Years
     /// simulated independently (a year loss table's) are not a timeline:
     /// regrouping them joins the end of one year to the start of another.
     ///
@@ -1283,7 +1553,7 @@ impl EventSet {
         }
         let n = self.n_sims();
         // Contract year j + 1 (so the first, partial one, is 0) of each loss.
-        let mut years: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n + 1];
+        let mut years: Vec<Vec<(usize, f64, usize)>> = vec![Vec::new(); n + 1];
         for i in 0..n {
             let (from, to) = (self.offsets[i], self.offsets[i + 1]);
             for (k, &tk) in times.iter().enumerate().take(to).skip(from) {
@@ -1292,7 +1562,7 @@ impl EventSet {
                 } else {
                     (i, tk + 1.0 - start)
                 };
-                years[j].push((k, rebased));
+                years[j].push((k, rebased, i));
             }
         }
         let keep: Vec<usize> = match partial {
@@ -1309,8 +1579,14 @@ impl EventSet {
         let mut sums = Vec::new();
         let mut new_times = Vec::new();
         let mut of_loss = Vec::new();
+        let mut ids = Vec::new();
+        // A contract year spans two simulated years, whose ids may repeat:
+        // each (simulated year, id) gets a new id, 0, 1, ... by first
+        // appearance in the contract year.
+        let mut renumbered = std::collections::HashMap::<(usize, u64), u64>::new();
         for &j in &keep {
-            for &(k, rebased) in &years[j] {
+            renumbered.clear();
+            for &(k, rebased, i) in &years[j] {
                 losses.push(self.losses[k]);
                 new_times.push(rebased.min(1.0));
                 if let Some(s) = &self.sums_insured {
@@ -1319,9 +1595,22 @@ impl EventSet {
                 if let Some(l) = &self.labels {
                     of_loss.push(l.of_loss[k]);
                 }
+                if let Some(o) = &self.occurrences {
+                    let id = o.ids[k];
+                    ids.push(if id == NO_ID {
+                        NO_ID
+                    } else {
+                        let next = renumbered.len() as u64;
+                        *renumbered.entry((i, id)).or_insert(next)
+                    });
+                }
             }
             offsets.push(losses.len());
         }
+        let occurrences = self
+            .occurrences
+            .as_ref()
+            .map(|_| Occurrences::new(ids, &offsets));
         Ok(Self {
             offsets,
             losses,
@@ -1334,17 +1623,25 @@ impl EventSet {
             }),
             aggregate: None,
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
+            occurrences,
         })
     }
 
     /// The losses whose label `dim` takes one of `values`, with every year
     /// kept (a year with none of them is empty), each loss's sum insured,
-    /// time and labels kept with it, and the aggregate part's columns with
-    /// one of the values. The set a layer scoped to those values
-    /// ([`crate::Layer::scope`]) sees: the scoped layer on the whole set
-    /// cedes what the same layer unscoped cedes on this one.
+    /// time, labels and occurrence id kept with it, and the aggregate
+    /// part's columns with one of the values. The set a layer scoped to
+    /// those values ([`crate::Layer::scope`]) sees: the scoped layer on the
+    /// whole set cedes what the same layer unscoped cedes on this one.
+    /// With occurrence ids that holds when each occurrence's losses are
+    /// adjacent and at one time: the scoped layer on the whole set dates
+    /// and orders an occurrence by its first loss of any label.
     ///
     /// ```
     /// use prospicio_aggregate::EventSet;
@@ -1386,11 +1683,13 @@ impl EventSet {
         let mut sums = Vec::new();
         let mut times = Vec::new();
         let mut per_loss = Vec::new();
+        let mut kept = Vec::new();
         for y in 0..self.n_sims() {
             for k in self.offsets[y]..self.offsets[y + 1] {
                 if !keep_combination[labels.of_loss[k]] {
                     continue;
                 }
+                kept.push(k);
                 losses.push(self.losses[k]);
                 if let Some(s) = &self.sums_insured {
                     sums.push(s[k]);
@@ -1425,6 +1724,7 @@ impl EventSet {
                     .collect(),
             })
         });
+        let occurrences = self.occurrences_of(&kept, &offsets);
         Ok(Self {
             offsets,
             losses,
@@ -1433,9 +1733,29 @@ impl EventSet {
             labels: Some(new_labels),
             aggregate,
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
+            occurrences,
         })
+    }
+
+    /// This set with each loss replaced by `losses` (one per loss, in
+    /// order), every loss kept with its sum insured, time, labels and
+    /// occurrence id; the samplers, the stream scheme and the versions are
+    /// cleared, since the losses are no longer drawn.
+    pub(crate) fn with_losses(&self, losses: Vec<f64>) -> Self {
+        debug_assert_eq!(losses.len(), self.losses.len());
+        Self {
+            losses,
+            samplers: None,
+            stream_scheme: None,
+            versions: None,
+            ..self.clone()
+        }
     }
 
     /// This set with each entry's amount replaced: year `i`'s amounts are
@@ -1443,7 +1763,8 @@ impl EventSet {
     /// (when `aggregate` is set and the set has one), then its events.
     /// Events whose new amount is 0 are dropped with their times and
     /// labels; sums insured are dropped, since they belong to the original
-    /// losses; the samplers are cleared.
+    /// losses; the samplers, the stream scheme and the versions are
+    /// cleared.
     pub(crate) fn with_amounts(&self, amounts: &[f64], start: &[usize], aggregate: bool) -> Self {
         let m = self.aggregate.as_ref().map_or(0, |a| a.of_column.len());
         let keep_aggregate = aggregate && m > 0;
@@ -1453,6 +1774,7 @@ impl EventSet {
         let mut times = Vec::new();
         // Each kept loss's combination, an index into this set's.
         let mut kept_of = Vec::new();
+        let mut kept = Vec::new();
         let mut part = Vec::new();
         for (y, w) in start.windows(2).enumerate() {
             let row = &amounts[w[0]..w[1]];
@@ -1464,6 +1786,7 @@ impl EventSet {
                 if x == 0.0 {
                     continue;
                 }
+                kept.push(k);
                 losses.push(x);
                 if let Some(t) = &self.times {
                     times.push(t[k]);
@@ -1500,6 +1823,7 @@ impl EventSet {
                 }),
             ),
         };
+        let occurrences = self.occurrences_of(&kept, &offsets);
         Self {
             offsets,
             losses,
@@ -1508,8 +1832,13 @@ impl EventSet {
             labels,
             aggregate,
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: None,
+            stream_scheme: None,
+            versions: None,
             input_hash: self.input_hash.clone(),
+            occurrences,
         }
     }
 
@@ -1523,8 +1852,18 @@ impl EventSet {
     /// value in a dimension gets `""` (so a labelled catastrophe set merged
     /// with an unlabelled one leaves the other's losses labelled `""`).
     /// Either set's aggregate part is kept, and the two sets' columns
-    /// with the same labels are added. The seed is this set's; the samplers are kept only when the two
-    /// agree.
+    /// with the same labels are added. [`sources`](Self::sources) keeps
+    /// both inputs' original streams, samplers, versions and hashes. The
+    /// samplers, scheme and versions of the combined set itself are each
+    /// kept only when the two sets agree.
+    ///
+    /// Occurrence ids ([`with_occurrence_ids`](Self::with_occurrence_ids))
+    /// are kept when either set carries them, a loss of a set without
+    /// them being an occurrence of its own; within a year, equal ids from
+    /// the two sets are one occurrence. That is the use: two classes'
+    /// tables keyed by one vendor catalogue's events. Two sets whose ids
+    /// number different things must be given ids that do not collide
+    /// first.
     ///
     /// ```
     /// use prospicio_aggregate::EventSet;
@@ -1590,6 +1929,8 @@ impl EventSet {
         let mut losses = Vec::with_capacity(self.losses.len() + other.losses.len());
         let mut sums = Vec::new();
         let mut times = Vec::new();
+        let with_ids = self.occurrences.is_some() || other.occurrences.is_some();
+        let mut ids = Vec::new();
         for y in 0..self.n_sims() {
             // (time, which set, index within the year)
             let mut order: Vec<(f64, usize, usize)> = (0..self.events(y).len())
@@ -1614,9 +1955,17 @@ impl EventSet {
                 if with_labels {
                     per_loss.push(values_in(src, src.offsets[y] + k));
                 }
+                if with_ids {
+                    ids.push(
+                        src.occurrences
+                            .as_ref()
+                            .map_or(NO_ID, |o| o.ids[src.offsets[y] + k]),
+                    );
+                }
             }
             offsets.push(losses.len());
         }
+        let occurrences = with_ids.then(|| Occurrences::new(ids, &offsets));
         // Either set's aggregate columns in the merged dimensions, one
         // column per combination, the amounts of a shared one added.
         let mut columns: Vec<Vec<String>> = Vec::new();
@@ -1664,6 +2013,15 @@ impl EventSet {
         } else {
             (None, vec![0; columns.len()])
         };
+        // Keep event and aggregate inputs separately replaceable. Within
+        // each group, flatten in left-to-right order, including duplicates.
+        let mut sources = self.merge_inputs();
+        let mut right = other.merge_inputs();
+        let left_part = sources.split_off(sources.len() - self.aggregate_sources);
+        let right_part = right.split_off(right.len() - other.aggregate_sources);
+        sources.extend(right);
+        sources.extend(left_part);
+        sources.extend(right_part);
         Ok(Self {
             offsets,
             losses,
@@ -1672,12 +2030,25 @@ impl EventSet {
             labels,
             aggregate: aggregate_amounts.map(|amounts| AggregatePart { of_column, amounts }),
             seed: self.seed,
+            sources,
+            aggregate_sources: self.aggregate_sources + other.aggregate_sources,
             samplers: if self.samplers == other.samplers {
                 self.samplers.clone()
             } else {
                 None
             },
+            stream_scheme: if self.stream_scheme == other.stream_scheme {
+                self.stream_scheme.clone()
+            } else {
+                None
+            },
+            versions: if self.versions == other.versions {
+                self.versions.clone()
+            } else {
+                None
+            },
             input_hash: merged_hash(&self.input_hash, &other.input_hash),
+            occurrences,
         })
     }
 
@@ -1686,7 +2057,8 @@ impl EventSet {
     /// occurrence, whose loss is their sum and whose time is the window's
     /// start; the next loss after the window opens the next one. A year is
     /// 8,760 hours (times are fractions of the year). Needs times; sums
-    /// insured are not carried, since an occurrence spans risks, and nor
+    /// insured are not carried, since an occurrence spans risks, nor are
+    /// occurrence ids, since the windows are the occurrences, and nor
     /// are labels ([`GroupLabels::Drop`]): [`EventSet::grouped_with`] keeps
     /// them, and [`EventSet::grouped_by`] applies the clause within each
     /// peril. An aggregate part stays, summed over its labels into one
@@ -1885,8 +2257,14 @@ impl EventSet {
             labels,
             aggregate,
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
+            // The windows are the occurrences.
+            occurrences: None,
         })
     }
 
@@ -1920,8 +2298,10 @@ impl EventSet {
         let mut sums = Vec::new();
         let mut times = Vec::new();
         let mut of_loss = Vec::new();
+        let mut kept = Vec::new();
         for row in rows {
             for &(i, scale, time) in row {
+                kept.push(i);
                 losses.push(self.losses[i] * scale);
                 if let Some(s) = &self.sums_insured {
                     sums.push(s[i] * scale);
@@ -1933,6 +2313,7 @@ impl EventSet {
             }
             offsets.push(losses.len());
         }
+        let occurrences = self.occurrences_of(&kept, &offsets);
         EventSet {
             offsets,
             losses,
@@ -1945,8 +2326,13 @@ impl EventSet {
             }),
             aggregate: None,
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
+            occurrences,
         }
     }
 
@@ -1977,8 +2363,18 @@ impl EventSet {
                 }
             }),
             seed: self.seed,
+            sources: self.sources.clone(),
+            aggregate_sources: self.aggregate_sources,
             samplers: self.samplers.clone(),
+            stream_scheme: self.stream_scheme.clone(),
+            versions: self.versions.clone(),
             input_hash: self.input_hash.clone(),
+            // Numbered within each year, so they copy.
+            occurrences: self.occurrences.as_ref().map(|o| Occurrences {
+                ids: o.ids[lo..hi].to_vec(),
+                of_loss: o.of_loss[lo..hi].to_vec(),
+                per_year: o.per_year[range.start..range.end].to_vec(),
+            }),
         }
     }
 
@@ -2016,12 +2412,57 @@ impl EventSet {
         &self.offsets
     }
 
-    /// Number of losses in each year.
+    /// Number of losses in each year; [`occurrence_counts`](Self::occurrence_counts)
+    /// counts occurrences.
     pub fn counts(&self) -> Vec<usize> {
         self.offsets.windows(2).map(|w| w[1] - w[0]).collect()
     }
 
-    /// The seed the years were drawn from.
+    /// Event streams followed by attached aggregate streams. Each group
+    /// retains merge order. Empty for a single input.
+    pub fn sources(&self) -> &[Provenance] {
+        &self.sources
+    }
+
+    // Correlated years sort on each row's events plus aggregate amount.
+    // The streams behind those amounts now determine the event order,
+    // even after replacing the amounts. Only unkeyed aggregate records
+    // still belong exclusively to the replaceable part.
+    pub(crate) fn with_year_ranks(mut self, shuffle: Option<u64>) -> Self {
+        if self.aggregate_sources > 0 {
+            let first = self.sources.len() - self.aggregate_sources;
+            let part = &mut self.sources[first..];
+            part.sort_by_key(|p| p.seed.is_none());
+            self.aggregate_sources = part.iter().filter(|p| p.seed.is_none()).count();
+        }
+        if let Some(seed) = shuffle {
+            if self.sources.is_empty() {
+                self.sources = self.merge_inputs();
+            }
+            self.sources.insert(
+                self.sources.len() - self.aggregate_sources,
+                Provenance::new("correlated_years").seed(seed, SIM_INDEX_SCHEME),
+            );
+        }
+        self
+    }
+
+    pub(crate) fn merge_inputs(&self) -> Vec<Provenance> {
+        if !self.sources.is_empty() {
+            return self.sources.clone();
+        }
+        let mut p = self.provenance("event_set");
+        // A source records the writer of the losses, when known. Never
+        // attribute imported years to the build doing the merge.
+        p.stream_scheme = self.stream_scheme.clone();
+        p.versions = self.versions.clone().unwrap_or_default();
+        p.build = None;
+        vec![p]
+    }
+
+    /// The random number seed used for further operations such as assigning
+    /// times. On a merged set this remains the first set's value. See
+    /// [`sources`](Self::sources) for the inputs that produced the losses.
     pub fn seed(&self) -> u64 {
         self.seed
     }
@@ -2047,10 +2488,16 @@ impl EventSet {
     /// Each year's largest loss (0 in a year with none), as a one-component
     /// [`PredictiveDistribution`]: its survival function is the simulated
     /// occurrence exceedance (OEP) curve, and its quantiles the occurrence
-    /// PMLs ([`crate::pml`]).
+    /// PMLs ([`crate::pml`]). With occurrence ids it is each year's largest
+    /// occurrence total ([`occurrence_losses`](Self::occurrence_losses)).
     pub fn maxima(&self) -> Result<PredictiveDistribution> {
         let maxima = (0..self.n_sims())
-            .map(|i| self.events(i).iter().copied().fold(0.0, f64::max))
+            .map(|i| {
+                self.occurrence_losses(i)
+                    .iter()
+                    .copied()
+                    .fold(0.0, f64::max)
+            })
             .collect();
         PredictiveDistribution::from_draws(
             vec![],

@@ -14,7 +14,9 @@ price_over_payout, PayoutPrice) and return metrics on simulated cash flows
 (npv, irr, IrrResult, moic, leverage, tiered_fee), and a collateralised
 deal's monthly cash flows (CashflowTerms, CollateralRequirement,
 PremiumAdjustment, Cashflows) and the deal valued after binding
-(Valuation, Forward, condition_on_paid, deal_ave), and a book of deals on one shared simulation
+(Valuation, Forward, condition_on_paid, deal_ave) and each simulation's paid pattern from
+patterns by class (paid_patterns_by_class and premium_patterns_by_class), and a book
+of deals on one shared simulation
 (DealRun, DealBook, BookCashflows), and bonus-malus scales as Markov
 chains (BonusMalus), and retrospective rating: the insurance charge and
 savings of an aggregate (InsuranceCharge: Table M, Table L) and the basic
@@ -106,7 +108,13 @@ from .prospicio_native import (
     match_tower,
     moic,
     monthly_patterns,
+    monthly_patterns_from_json,
+    monthly_patterns_to_json,
     npv,
+    npv_deflated,
+    npv_with,
+    paid_patterns_by_class,
+    premium_patterns_by_class,
     pareto_extrapolation,
     poisson_tail,
     premium_based_expenses,
@@ -202,10 +210,14 @@ __all__ = [
     "PayoutPrice",
     "price_over_payout",
     "npv",
+    "npv_deflated",
+    "npv_with",
     "irr",
     "IrrResult",
     "moic",
     "monthly_patterns",
+    "monthly_patterns_to_json",
+    "monthly_patterns_from_json",
     "leverage",
     "tiered_fee",
     "CashflowTerms",
@@ -216,6 +228,8 @@ __all__ = [
     "Forward",
     "condition_on_paid",
     "deal_ave",
+    "paid_patterns_by_class",
+    "premium_patterns_by_class",
     "DealRun",
     "DealBook",
     "BookCashflows",

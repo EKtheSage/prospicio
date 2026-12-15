@@ -29,6 +29,11 @@ use prospicio_prob::Distribution as _;
 ///     default.
 /// tail_incurred : float or tail estimator, optional
 ///     The incurred tail (R's ``tailI``).
+/// terminal_sigmas : tuple of float, optional
+///     Fixed paid and incurred sigmas, in that order, for the final
+///     development link. Requires one observed ratio there and no tails.
+///     For example, ``(0.1, 0.1)`` reproduces the rounded Lloyd's
+///     Munich point estimates of Liu and Verrall (2010), Table 8.
 ///
 /// Examples
 /// --------
@@ -47,22 +52,36 @@ use prospicio_prob::Distribution as _;
 #[pyclass(name = "MunichChainLadder", module = "prospicio.reserving", frozen)]
 pub(crate) struct PyMunichChainLadder {
     inner: MunichChainLadder,
+    terminal_sigmas: Option<(f64, f64)>,
+}
+
+fn terminal_repr(pair: Option<(f64, f64)>) -> String {
+    pair.map(|s| format!(", terminal_sigmas={s:?}"))
+        .unwrap_or_default()
 }
 
 #[pymethods]
 impl PyMunichChainLadder {
+    /// Fixed final paid and incurred sigmas, or None for interpolation.
+    #[getter]
+    fn terminal_sigmas(&self) -> Option<(f64, f64)> {
+        self.terminal_sigmas
+    }
+
     #[new]
     #[pyo3(signature = (
         sigma_interpolation_paid = "log-linear",
         sigma_interpolation_incurred = "log-linear",
         tail_paid = None,
         tail_incurred = None,
+        *, terminal_sigmas = None,
     ))]
     fn new(
         sigma_interpolation_paid: &str,
         sigma_interpolation_incurred: &str,
         tail_paid: Option<&Bound<'_, PyAny>>,
         tail_incurred: Option<&Bound<'_, PyAny>>,
+        terminal_sigmas: Option<(f64, f64)>,
     ) -> PyResult<Self> {
         let dev = |name: &str| -> PyResult<Development> {
             Ok(Development {
@@ -71,6 +90,7 @@ impl PyMunichChainLadder {
             })
         };
         Ok(Self {
+            terminal_sigmas,
             inner: MunichChainLadder {
                 paid: dev(sigma_interpolation_paid)?,
                 incurred: dev(sigma_interpolation_incurred)?,
@@ -136,7 +156,14 @@ impl PyMunichChainLadder {
     ) -> PyResult<PyMunichFit> {
         let tri = &triangle.inner;
         let inner = py
-            .detach(|| self.inner.fit_segments(tri, paid, incurred))
+            .detach(|| {
+                self.inner.fit_segments_with_terminal_sigmas(
+                    tri,
+                    paid,
+                    incurred,
+                    self.terminal_sigmas.map(<[f64; 2]>::from),
+                )
+            })
             .map_err(err)?;
         Ok(PyMunichFit { inner })
     }
@@ -144,11 +171,12 @@ impl PyMunichChainLadder {
     fn __repr__(&self) -> String {
         format!(
             "MunichChainLadder(sigma_interpolation_paid={:?}, sigma_interpolation_incurred={:?}, \
-             tail_paid={}, tail_incurred={})",
+             tail_paid={}, tail_incurred={}{})",
             self.sigma_interpolation_paid(),
             self.sigma_interpolation_incurred(),
             tail_arg_repr(&self.inner.tail_paid),
             tail_arg_repr(&self.inner.tail_incurred),
+            terminal_repr(self.terminal_sigmas),
         )
     }
 }
@@ -582,6 +610,9 @@ fn munich_response(response: &str) -> PyResult<bool> {
 ///     The percentile levels, each in ``[0, 1]``, at which each projected
 ///     cell is summarised for ``completed``; 0.05, 0.5 and 0.95 by default,
 ///     none with an empty list.
+/// terminal_sigmas : tuple of float, optional
+///     Final paid and incurred sigmas as in ``MunichChainLadder``.
+///     The supplied values apply to the fit and every resample.
 ///
 /// Raises
 /// ------
@@ -608,10 +639,17 @@ fn munich_response(response: &str) -> PyResult<bool> {
 #[pyclass(name = "MunichBootstrap", module = "prospicio.reserving", frozen)]
 pub(crate) struct PyMunichBootstrap {
     inner: MunichBootstrap,
+    terminal_sigmas: Option<(f64, f64)>,
 }
 
 #[pymethods]
 impl PyMunichBootstrap {
+    /// Fixed final paid and incurred sigmas, or None for interpolation.
+    #[getter]
+    fn terminal_sigmas(&self) -> Option<(f64, f64)> {
+        self.terminal_sigmas
+    }
+
     #[new]
     #[pyo3(signature = (
         n_sims = 10_000,
@@ -620,6 +658,7 @@ impl PyMunichBootstrap {
         sigma_interpolation_paid = "log-linear",
         sigma_interpolation_incurred = "log-linear",
         cell_levels = None,
+        *, terminal_sigmas = None,
     ))]
     fn new(
         n_sims: usize,
@@ -628,6 +667,7 @@ impl PyMunichBootstrap {
         sigma_interpolation_paid: &str,
         sigma_interpolation_incurred: &str,
         cell_levels: Option<Vec<f64>>,
+        terminal_sigmas: Option<(f64, f64)>,
     ) -> PyResult<Self> {
         if n_sims == 0 {
             return Err(PyValueError::new_err("n_sims must be positive"));
@@ -639,6 +679,7 @@ impl PyMunichBootstrap {
             })
         };
         Ok(Self {
+            terminal_sigmas,
             inner: MunichBootstrap {
                 munich: MunichChainLadder {
                     paid: dev(sigma_interpolation_paid)?,
@@ -707,22 +748,34 @@ impl PyMunichBootstrap {
         incurred: &str,
     ) -> PyResult<PyMunichBootstrapFit> {
         let tri = &triangle.inner;
-        let inner = py
-            .detach(|| self.inner.fit(tri, paid, incurred))
-            .map_err(err)?;
+        let inner = py.detach(|| {
+            crate::progress::check(
+                |obs| {
+                    self.inner.fit_with_terminal_sigmas_observed(
+                        tri,
+                        paid,
+                        incurred,
+                        self.terminal_sigmas.map(<[f64; 2]>::from),
+                        Some(obs),
+                    )
+                },
+                err,
+            )
+        })?;
         Ok(PyMunichBootstrapFit { inner })
     }
 
     fn __repr__(&self) -> String {
         format!(
             "MunichBootstrap(n_sims={}, seed={}, process={:?}, sigma_interpolation_paid={:?}, \
-             sigma_interpolation_incurred={:?}, cell_levels={:?})",
+             sigma_interpolation_incurred={:?}, cell_levels={:?}{})",
             self.inner.n_sims,
             self.inner.seed,
             self.process(),
             sigma_interpolation_name(self.inner.munich.paid.sigma_interpolation),
             sigma_interpolation_name(self.inner.munich.incurred.sigma_interpolation),
             self.inner.cell_levels,
+            terminal_repr(self.terminal_sigmas),
         )
     }
 }

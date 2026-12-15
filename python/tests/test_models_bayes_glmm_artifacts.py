@@ -14,7 +14,7 @@ def test_draws_round_trip():
         assert isinstance(back, Draws)
         assert back.to_json() == d.to_json()
     with pytest.raises(ValueError):
-        Draws.from_json(d.to_json().replace('"format_version":1', '"format_version":2'))
+        Draws.from_json(d.to_json().replace('"format_version":2', '"format_version":99'))
 
 
 def test_bayes_glmm_round_trip():

@@ -153,8 +153,8 @@ ceded alder_cat_2       0.4163
 ```
 
 Gross is ceded plus net in every year, and thus also in the mean. The ceded
-loss here is the line of Larkspur on each layer, not the whole layer (section
-4). The net is net of recoveries only. Alder also pays the reinstatement
+loss here is Larkspur's signed line on each layer rather than the full 100%
+layer (section 4). The net is net of recoveries only. Alder also pays the reinstatement
 premium of 0.1410 (page 5).
 
 ## 3. What adds up and what does not
@@ -198,8 +198,8 @@ cedent. Across cedents and perils it is much larger. Page 7
 
 The `share=` of a `Layer` is the line that the modelled party signs. With
 `share=0.3`, the tower reports 30% of the layer loss as ceded and all the rest
-as net. This "net" is the loss of the cedent less the part of Larkspur only,
-not the true retention of the cedent. Other reinsurers take the other 70% of
+as net. This "net" is the loss of the cedent less Larkspur's share only, rather
+than the cedent's true retention. Other reinsurers take the other 70% of
 the layer, and they are not in this model.
 
 To see the program as Alder sees it, model each layer at 100%. A share scales
@@ -319,8 +319,8 @@ these amounts:
 The gross less the subject is outside the scope of the contract. Windstorm and
 earthquake are excluded perils for this cover, and no change to its deductible
 or limit can reach them. As in section 4, the page models the contract at
-100%, so "retained" is what Bracken keeps, not the subject less the line of
-Larkspur.
+100%, so "retained" is what Bracken keeps after the full treaty rather than the
+subject loss less Larkspur's line.
 
 ```python
 bc = CONTRACTS["bracken_agg"]
@@ -466,7 +466,7 @@ starts to pay. Its expected recovery is close to a third of the mean loss of
 the deals: the cover sits where these thin, volatile lines put their losses.
 
 For a per-occurrence retro, `Layer.ceded_by_event` gives the ceded amount of each event
-for one list of losses (#590).
+for one list of losses.
 
 ## In R
 

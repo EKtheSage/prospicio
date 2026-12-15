@@ -1,0 +1,34 @@
+{
+  "bond": {
+    "principal": 250.0,
+    "term_years": 3,
+    "tranche": {
+      "attachment": 0.05,
+      "basis": "aggregate",
+      "exhaustion": 0.4
+    },
+    "trigger": {
+      "kind": "parametric",
+      "payout": [
+        [
+          30.0,
+          0.0
+        ],
+        [
+          45.5,
+          0.25
+        ],
+        [
+          60.0,
+          1.0
+        ]
+      ],
+      "weights": [
+        0.1,
+        0.3333333333333333
+      ]
+    }
+  },
+  "format": "risk_rs.cat_bond",
+  "format_version": 1
+}

@@ -244,10 +244,10 @@ gamma, mean           5,000
 gamma, 99.9%         11,166  11,166
 ```
 
-The digits can differ by the cap, but the ordering is the point: the
-lognormal's 99.9% sits well above the gamma's.
+The exact digits depend on the cap, and the lognormal's 99.9% quantile sits
+well above the gamma's.
 
-## 5. Frequency: Poisson is an opinion
+## 5. Over-dispersed frequency
 
 A Poisson count says that years differ only by chance. Years can also differ for
 reasons that all claims share (weather, inflation, the legal climate). Then the
@@ -306,7 +306,7 @@ counts, the logarithmic and Neyman type A (`Count.zero_truncated`,
 `Count.zero_modified`, `Count.logarithmic`, and `Count.mixed_poisson` with
 `mixing="inverse_gaussian"`). See [Severity and frequency](severity-and-frequency.md).
 
-## 6. Trust, but verify
+## 6. Validating the grid
 
 `aggregate` validates (the V in Mildenhall's SUVA-use cycle) by comparing moments computed exactly from the specification with moments estimated from the FFT output. The `fft` of prospicio returns the same audit in a `CompoundReport`. The closed form:
 
@@ -463,7 +463,7 @@ step while the means stay exact.
 
 An annual cover is a `Layer.stop_loss`, applied to the total of the year. The
 stop loss of the session attaches at 30,000 on a book that averages 9,814, so it
-never pays. An attachment inside the distribution makes the point:
+never pays. An attachment inside the loss distribution illustrates the cover:
 
 ```python
 year, _ = fft(Poisson(100.0), book, POINTS)
@@ -486,7 +486,7 @@ moments by view) and the contract terms are in
 [What a reinsurance price is](reinsurance-price.md) and
 [Experience and exposure rating](experience-and-exposure-rating.md).
 
-## 9. The head to head: FFT against Monte Carlo
+## 9. Comparing FFT and Monte Carlo
 
 Simulate the casualty book five times at 20,000 years each and read the 99.9% quantile:
 
@@ -621,7 +621,7 @@ The natural allocation splits premium and capital between the units.
 [Risk loads and distortions](risk-loads-and-distortions.md) explains which
 distortion to choose, how to calibrate it to a quote, and how to allocate.
 
-## 11. Everything is an object you can read
+## 11. Inspecting grid probabilities
 
 The probabilities of a grid are a plain list, so a frame or a plot is one line away:
 
@@ -675,8 +675,8 @@ faster than `aggregate` 0.30.1 end to end. A 2^16 casualty book took 38 ms
 against 77 ms. A 2^20 grid took 0.66 s against 1.0 s. A two-layer tower on a
 2^14 grid took about the same time. `aggregate` uses numpy's FFT, so the gain is
 modest. A debug build (`maturin develop` without `--release`) is about ten times
-slower than `aggregate`. The timings come from one Windows machine, and CI does
-not check them.
+slower than `aggregate`. The timings come from one Windows machine and are
+illustrative.
 
 `fft_auto` sizes the grid for an unlimited severity. With a limit or a
 portfolio, you pick the step and read `aliasing_error` and `tail_mass` (section
@@ -693,7 +693,7 @@ mixed Poisson count on a `Mixture`, and `fft_bivariate` with a mixed count.
 `Portfolio.from_independent` treats units as independent, as the portfolios of
 `aggregate` do.
 
-
+## Further reading
 
 - [Aggregate distributions](aggregate-distributions.md): sizing grids and the
   failure modes of the engines.

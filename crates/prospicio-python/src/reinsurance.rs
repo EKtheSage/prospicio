@@ -16,7 +16,8 @@ use pyo3::types::{
 use std::collections::HashMap;
 
 use crate::aggregate::{
-    AnyCount, PyCompoundMoments, PyCompoundReport, PyEventSet, PyExposure, PyTimeline,
+    AnyCount, PyBivariateReport, PyCompoundMoments, PyCompoundReport, PyEventSet, PyExposure,
+    PyJointGrid, PyTimeline,
 };
 use crate::distributions::{PyGrid, PyPredictiveDistribution};
 use crate::risk::PyDistortion;
@@ -1701,7 +1702,52 @@ impl PyTower {
         Ok(Self { inner })
     }
 
-    /// Stage of each layer, in order, starting at 0.
+    /// Build a tower from pairs of layer names.
+    ///
+    /// Each pair (X, A) makes X inure to A. A sees losses net of each
+    /// direct and indirect predecessor once. Layers are ordered by depth
+    /// and retain their input order within a depth. Cycles are errors.
+    ///
+    /// Parameters
+    /// ----------
+    /// layers : list of Layer
+    ///     Layers with unique names.
+    /// inures_to : list of tuple of str
+    ///     Each pair names the predecessor first and the beneficiary second.
+    ///
+    /// Returns
+    /// -------
+    /// Tower
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Layer, Tower
+    /// >>> q = Layer.quota_share
+    /// >>> t = Tower.inuring_graph([q("X", 0.5), q("A", 0.25)], [("X", "A")])
+    /// >>> t.ceded([100.0])
+    /// [50.0, 12.5]
+    #[staticmethod]
+    fn inuring_graph(
+        layers: Vec<PyRef<'_, PyLayer>>,
+        inures_to: Vec<(String, String)>,
+    ) -> PyResult<Self> {
+        let layers = layers.iter().map(|l| l.inner.clone()).collect();
+        let inner = Tower::inuring_graph(layers, inures_to).map_err(to_py)?;
+        Ok(Self { inner })
+    }
+
+    /// Direct inuring pairs in tower order, or None for a staged tower.
+    #[getter]
+    fn inures_to(&self) -> Option<Vec<(String, String)>> {
+        self.inner.inures_to().map(|pairs| {
+            pairs
+                .into_iter()
+                .map(|(x, a)| (x.to_owned(), a.to_owned()))
+                .collect()
+        })
+    }
+
+    /// Stage (graph depth) of each layer, in order, starting at 0.
     #[getter]
     fn stages(&self) -> Vec<usize> {
         self.inner.stages.clone()
@@ -1948,7 +1994,9 @@ impl PyTower {
         events: PyRef<'_, PyEventSet>,
     ) -> PyResult<PyPredictiveDistribution> {
         let (tower, events) = (&self.inner, &events.inner);
-        let inner = py.detach(|| tower.apply(events)).map_err(to_py)?;
+        let inner = py.detach(|| {
+            crate::progress::check(|obs| tower.apply_observed(events, Some(obs)), to_py)
+        })?;
         Ok(PyPredictiveDistribution { inner })
     }
 
@@ -2352,6 +2400,44 @@ impl PyTower {
         })
     }
 
+    /// Joint annual gross, ceded and net amounts, from one bivariate FFT.
+    /// Each pair has the first named amount in rows. Annual terms are
+    /// supported on one layer. Memory grows with the square of ``points``.
+    ///
+    /// Parameters
+    /// ----------
+    /// frequency : Poisson, NegativeBinomial or Binomial
+    /// severity : Grid
+    /// points : int
+    ///     Size of each axis, at most 2048.
+    ///
+    /// Returns
+    /// -------
+    /// JointLosses
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import Layer, Tower
+    /// >>> from prospicio.distributions import Grid, Poisson
+    /// >>> t = Tower([Layer("occ", 1.0, 1.0)])
+    /// >>> j = t.joint_on_grid(Poisson(2), Grid(1, [0, 0.5, 0.5]), 64)
+    /// >>> round(j.gross_net.mean(1), 8)
+    /// 2.0
+    fn joint_on_grid(
+        &self,
+        py: Python<'_>,
+        frequency: &Bound<'_, PyAny>,
+        severity: PyRef<'_, PyGrid>,
+        points: usize,
+    ) -> PyResult<PyJointLosses> {
+        let n = AnyCount::extract(frequency)?;
+        let (tower, sev) = (&self.inner, severity.inner.clone());
+        let inner = py
+            .detach(|| tower.joint_on_grid(n.as_counting(), &sev, points))
+            .map_err(to_py)?;
+        Ok(PyJointLosses { inner })
+    }
+
     /// The tower applied to an annual loss on a grid, each year's total
     /// treated as one loss (as ``apply_aggregate`` does for draws): a quota
     /// share or stop-loss on a loss-ratio or annual-loss distribution, with
@@ -2409,6 +2495,34 @@ pub(crate) struct PyTowerGrids {
 
 #[pymethods]
 impl PyTowerGrids {
+    /// Compound reports for stage cessions, ``None`` after nonlinear annual terms.
+    #[getter]
+    fn stage_ceded_reports(&self) -> Vec<Option<PyCompoundReport>> {
+        self.inner
+            .stage_ceded_reports
+            .iter()
+            .map(|r| r.clone().map(|inner| PyCompoundReport { inner }))
+            .collect()
+    }
+
+    /// Net loss report when the net is compounded directly.
+    #[getter]
+    fn net_report(&self) -> Option<PyCompoundReport> {
+        self.inner
+            .net_report
+            .clone()
+            .map(|inner| PyCompoundReport { inner })
+    }
+
+    /// Total cession report when compounded directly.
+    #[getter]
+    fn total_ceded_report(&self) -> Option<PyCompoundReport> {
+        self.inner
+            .total_ceded_report
+            .clone()
+            .map(|inner| PyCompoundReport { inner })
+    }
+
     /// Annual gross loss.
     #[getter]
     fn gross(&self) -> PyGrid {
@@ -3170,6 +3284,66 @@ pub(crate) fn per_risk_inuring<'py>(
     let d = PyDict::new(py);
     d.set_item("ceded", r.ceded)?;
     d.set_item("ceded_by_event", r.ceded_by_event)?;
+    d.set_item("net", crate::aggregate::PyEventSet { inner: r.net })?;
+    Ok(d)
+}
+
+/// ``per_risk_inuring`` on an event set whose losses are risks' losses and
+/// whose occurrence ids (``EventSet.with_occurrence_ids``) group the risks
+/// hit by one event (#1383); a risk without an id is an event of its own.
+///
+/// Each risk's recovery is ``layer``'s occurrence terms on its loss; an
+/// event's recoveries are summed and capped at ``event_limit``; the
+/// layer's annual terms then use up the events' capped recoveries in order,
+/// at its share. Each event's cession is split back to its risks pro rata
+/// to their recoveries. The net keeps each risk's labels and id, so a cat
+/// tower on it reads each event net across classes and splits its result
+/// by class.
+///
+/// Parameters
+/// ----------
+/// layer : Layer
+/// events : EventSet
+///     Without an aggregate part.
+/// event_limit : float, optional
+///     The most the layer recovers from one event, at 100%.
+///
+/// Returns
+/// -------
+/// dict
+///     ``ceded`` (each year's cession), ``ceded_events`` (each risk's
+///     cession, risks ceding nothing left out) and ``net`` (each risk's
+///     net loss), the last two ``EventSet``.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.aggregate import EventSet
+/// >>> from prospicio.reinsurance import Layer, per_risk_inuring_events
+/// >>> e = EventSet.from_years([[12.0, 8.0, 15.0]]).with_occurrence_ids([1, 1, 1])
+/// >>> r = per_risk_inuring_events(Layer("PR", 5.0, 5.0), e, event_limit=10.0)
+/// >>> r["ceded"], r["net"].occurrence_losses(0)
+/// ([10.0], [25.0])
+#[pyfunction]
+#[pyo3(signature = (layer, events, event_limit = None))]
+pub(crate) fn per_risk_inuring_events<'py>(
+    py: Python<'py>,
+    layer: PyRef<'_, PyLayer>,
+    events: PyRef<'_, crate::aggregate::PyEventSet>,
+    event_limit: Option<f64>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let l = layer.inner.clone();
+    let e = &events.inner;
+    let r = py
+        .detach(|| prospicio_aggregate::per_risk_inuring_events(&l, event_limit, e))
+        .map_err(to_py)?;
+    let d = PyDict::new(py);
+    d.set_item("ceded", r.ceded)?;
+    d.set_item(
+        "ceded_events",
+        crate::aggregate::PyEventSet {
+            inner: r.ceded_events,
+        },
+    )?;
     d.set_item("net", crate::aggregate::PyEventSet { inner: r.net })?;
     Ok(d)
 }
@@ -5343,5 +5517,49 @@ impl PyStructuralPanel {
             .map(|r| r.name.as_str())
             .collect();
         format!("StructuralPanel({names:?})")
+    }
+}
+
+/// Three pairs of annual loss amounts from a single compound calculation.
+/// Each ``JointGrid`` gives its marginals, correlation and conditional means.
+#[pyclass(name = "JointLosses", module = "prospicio.reinsurance", frozen)]
+pub(crate) struct PyJointLosses {
+    inner: prospicio_aggregate::JointLosses,
+}
+
+#[pymethods]
+impl PyJointLosses {
+    /// Gross and ceded loss.
+    #[getter]
+    fn gross_ceded(&self) -> PyJointGrid {
+        PyJointGrid {
+            inner: self.inner.gross_ceded.clone(),
+        }
+    }
+
+    /// Gross and retained loss. For example,
+    /// ``gross_net.conditional_mean_above(0, 100)`` gives mean net loss
+    /// over years with gross loss strictly above 100.
+    #[getter]
+    fn gross_net(&self) -> PyJointGrid {
+        PyJointGrid {
+            inner: self.inner.gross_net.clone(),
+        }
+    }
+
+    /// Ceded and retained loss.
+    #[getter]
+    fn ceded_net(&self) -> PyJointGrid {
+        PyJointGrid {
+            inner: self.inner.ceded_net.clone(),
+        }
+    }
+
+    /// FFT diagnostics on gross and recovery before annual terms.
+    #[getter]
+    fn report(&self) -> PyBivariateReport {
+        PyBivariateReport {
+            inner: self.inner.report.clone(),
+        }
     }
 }

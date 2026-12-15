@@ -23,8 +23,9 @@ optional_arg <- function(x) if (is.null(x)) double() else as.double(x)
 #' [tweedie], [weibull_distribution], [loglogistic_distribution],
 #' [exponential_distribution],
 #' [inverse_gamma_distribution], [inverse_gaussian_distribution],
-#' [burr_distribution], [beta_distribution], [truncated_distribution],
-#' [affine_distribution], [size_of_loss],
+#' [burr_distribution], [beta_distribution], [kumaraswamy_distribution],
+#' [kappa_distribution],
+#' [truncated_distribution], [affine_distribution], [size_of_loss],
 #' [policy_limits_distribution], [mixture_distribution] and
 #' [custom_distribution].
 #'
@@ -746,6 +747,134 @@ beta_distribution <- S7::new_class(
   }
 )
 
+#' Kumaraswamy distribution on `[0, scale]`
+#'
+#' With `z = (x / scale)^a`, `P(X <= x) = 1 - (1 - z)^b`: a bounded
+#' severity beside [beta_distribution], such as a damage ratio times a sum
+#' insured, whose distribution function and quantile are closed, so it is
+#' sampled by inverse transform. With `a = 1` it is the beta distribution
+#' with shapes 1 and `b`; with `b = 1`, the power distribution
+#' `P(X <= x) = (x / scale)^a`, the beta distribution with shapes `a`
+#' and 1. Properties: `d@a`, `d@b`, `d@scale`.
+#'
+#' Supports the same operations as [pareto].
+#'
+#' @param a,b,scale Finite and positive.
+#' @param ptr Internal: an existing object to wrap.
+#' @returns A `kumaraswamy_distribution` object, which inherits from
+#'   [distribution].
+#' @export
+#' @examples
+#' d <- kumaraswamy_distribution(2, 3, 10000)
+#' cdf(d, 5000)
+#' quantile(d, 0.578125)
+#' mean(d)
+#' lev(d, 3000)
+kumaraswamy_distribution <- S7::new_class(
+  "kumaraswamy_distribution",
+  parent = distribution,
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("KumaraswamyDist"),
+    a = S7::new_property(S7::class_double, getter = function(self) self@ptr$a()),
+    b = S7::new_property(S7::class_double, getter = function(self) self@ptr$b()),
+    scale = S7::new_property(S7::class_double, getter = function(self) self@ptr$scale())
+  ),
+  constructor = function(a, b, scale = 1, ptr = NULL) {
+    if (is.null(ptr)) {
+      ptr <- rust_result(KumaraswamyDist$new(as.double(a), as.double(b), as.double(scale)))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
+#' Hosking's four-parameter kappa distribution
+#'
+#' With `z = (x - xi) / alpha`,
+#' `P(X <= x) = (1 - h (1 - k z)^(1/k))^(1/h)`, where `(1 - k z)^(1/k)` is
+#' `exp(-z)` at `k = 0` and `(1 - h w)^(1/h)` is `exp(-w)` at `h = 0`
+#' (Hosking 1994). With `h = 1` it is the generalised Pareto distribution
+#' (the exponential at `k = 0`), with `h = 0` the generalised extreme value
+#' distribution (the Gumbel at `k = 0`) and with `h = -1` the generalised
+#' logistic (the logistic at `k = 0`). `k` has the sign opposite to the
+#' shape of [generalized_pareto]: a negative `k` is a heavy upper tail, with
+#' moments of order `-1 / k` and above infinite, and a positive `k` a
+#' support bounded above at `xi + alpha / k`. Mielke's kappa distribution is
+#' the case `h < 0`, `k < 0` with a lower end at zero. Properties: `d@xi`,
+#' `d@alpha`, `d@k`, `d@h`, and the ends of the support, `d@lower_bound`
+#' and `d@upper_bound`.
+#'
+#' The distribution function and the quantile are closed, so it is sampled
+#' by inverse transform. Where the lower end of the support is finite
+#' (`h > 0`, or `k < 0`) and neither shape is above 1 it supports the same
+#' operations as [pareto], its limited expected values and layers by
+#' quadrature of the survival function; if that end is negative, `lev()`
+#' and `stop_loss()` are of the loss as it is, a layer attaches at zero or
+#' above, and what needs a loss from zero up refuses it. With `h <= 0` and
+#' `k >= 0` the support has no lower end, and with a shape above 1 the
+#' quadrature loses its accuracy at an end of the support: the
+#' distribution then has its moments, distribution function, quantiles and
+#' draws, `lev()`, `stop_loss()` and the layer functions return `NaN`, and
+#' it is refused wherever a severity is asked for.
+#'
+#' The tests cover shapes that are zero or between `1e-300` and 50 in size,
+#' a scale between `1e-300` and `1e300` and a location up to `1e300` in
+#' size; outside that range every function returns `NaN`. The mean is
+#' `-Inf` where the lower tail is too heavy (`h < 0` and `k >= -1 / h`).
+#' `lev()`, `stop_loss()`, `TVaR()` and the layer functions also return
+#' `NaN` where their quadrature does not give the value to the accuracy the
+#' tests show: where a limit, a retention or an attachment less `xi`,
+#' divided by `alpha`, leaves the floats' range (a limit of `1e10` under a
+#' scale of `1e-300`); for a limit at which the survival function has
+#' underflowed under a tail too heavy for the moment (`j * k < -0.9` for
+#' the moment of order `j`, and a `k` nearer zero for a layer that attaches
+#' far up the tail); and for a moment without a limit (`stop_loss()`,
+#' `TVaR()`, a layer with an infinite limit) whose order is close to the
+#' last that exists (`j * k < -0.952`: `stop_loss()` and `TVaR()` for `k`
+#' between -1 and -0.952) or whose retention lies so far up the tail that
+#' the survival function is below `1e-260` there, where the result is 0 if
+#' the value is below the smallest float and `NaN` otherwise.
+#'
+#' @param xi Location, finite.
+#' @param alpha Scale, finite and positive.
+#' @param k,h Shapes, finite.
+#' @param ptr Internal: an existing object to wrap.
+#' @returns A `kappa_distribution` object, which inherits from
+#'   [distribution].
+#' @references Hosking, J. R. M. (1994). The four-parameter kappa
+#'   distribution. IBM Journal of Research and Development 38(3), 251-258.
+#' @export
+#' @examples
+#' # h = 1 and k = 0: the exponential distribution from 2 with mean 3.
+#' d <- kappa_distribution(2, 3, 0, 1)
+#' cdf(d, 5)
+#' mean(d)
+#' d@lower_bound
+#' # h = 0 and k = 0: the Gumbel distribution, on the whole line.
+#' g <- kappa_distribution(0, 1, 0, 0)
+#' quantile(g, 0.5)
+#' g@lower_bound
+kappa_distribution <- S7::new_class(
+  "kappa_distribution",
+  parent = distribution,
+  package = "prospicio",
+  properties = list(
+    ptr = S7::new_S3_class("KappaDist"),
+    xi = S7::new_property(S7::class_double, getter = function(self) self@ptr$xi()),
+    alpha = S7::new_property(S7::class_double, getter = function(self) self@ptr$alpha()),
+    k = S7::new_property(S7::class_double, getter = function(self) self@ptr$k()),
+    h = S7::new_property(S7::class_double, getter = function(self) self@ptr$h()),
+    lower_bound = S7::new_property(S7::class_double, getter = function(self) self@ptr$lower_bound()),
+    upper_bound = S7::new_property(S7::class_double, getter = function(self) self@ptr$upper_bound())
+  ),
+  constructor = function(xi, alpha, k, h, ptr = NULL) {
+    if (is.null(ptr)) {
+      ptr <- rust_result(KappaDist$new(as.double(xi), as.double(alpha), as.double(k), as.double(h)))
+    }
+    S7::new_object(S7::S7_object(), ptr = ptr)
+  }
+)
+
 #' Truncated severity and splicing
 #'
 #' `truncated_distribution()` conditions a severity on
@@ -804,11 +933,23 @@ truncated_distribution <- S7::new_class(
 #' severity's. Properties: `d@scale`, `d@shift`, `d@family` (the inner
 #' severity's).
 #'
+#' A negative `shift` puts the origin of the severity below zero (a
+#' lognormal or a gamma with three parameters), so the loss can be negative.
+#' Its moments, distribution function, quantiles and draws are those of the
+#' loss as it is, and so are `lev()` and `stop_loss()` at any argument:
+#' `lev(d, l)` is `l` below the support, and `lev(d, l) + stop_loss(d, l)`
+#' is the mean. A layer attaches at zero or above (a negative attachment is
+#' read as zero), so the layer from zero pays the positive part of the loss.
+#' What needs a loss from zero up refuses such a severity: [truncated_distribution()],
+#' [policy_limits_distribution()], another `affine_distribution()` over it, a
+#' discretisation onto a grid, an exposure curve, an increased limit factor.
+#'
 #' Supports the same operations as [pareto].
 #'
-#' @param severity Any severity but a [sampled] distribution.
+#' @param severity Any severity but a [sampled] distribution, and one that
+#'   cannot be negative.
 #' @param scale Positive.
-#' @param shift Non-negative, so that the result is a loss.
+#' @param shift Finite, of either sign.
 #' @param ptr Internal: an existing object to wrap.
 #' @returns An `affine_distribution`, which inherits from [distribution].
 #' @export
@@ -816,6 +957,10 @@ truncated_distribution <- S7::new_class(
 #' y <- affine_distribution(lognormal(0, 1), scale = 10, shift = 20)
 #' mean(y)
 #' cdf(y, 20)
+#' # A lognormal whose origin is at -100.
+#' z <- affine_distribution(lognormal(5, 0.5), shift = -100)
+#' lev(z, -150)
+#' lev(z, -50) + stop_loss(z, -50) - mean(z)
 affine_distribution <- S7::new_class(
   "affine_distribution",
   parent = distribution,
@@ -1039,8 +1184,9 @@ S7::method(log_density, tweedie) <- function(dist, x, ...) dist@ptr$ln_pdf(as.do
 for (cls in list(pareto, piecewise_pareto, log_affine_pareto, generalized_pareto,
                  gamma_distribution, tweedie, weibull_distribution, loglogistic_distribution,
                  exponential_distribution, inverse_gamma_distribution, inverse_gaussian_distribution, burr_distribution,
-                 beta_distribution, truncated_distribution, affine_distribution,
-                 size_of_loss, policy_limits_distribution,
+                 beta_distribution, kumaraswamy_distribution, kappa_distribution,
+                 truncated_distribution,
+                 affine_distribution, size_of_loss, policy_limits_distribution,
                  mixture_distribution, custom_distribution)) {
   S7::method(mean, cls) <- function(x, ...) x@ptr$mean()
   S7::method(variance, cls) <- function(dist, ...) dist@ptr$variance()
@@ -1146,6 +1292,17 @@ S7::method(print, burr_distribution) <- function(x, ...) {
 S7::method(print, beta_distribution) <- function(x, ...) {
   cat(sprintf("<beta_distribution> a = %s, b = %s, scale = %s\n",
               format(x@a, digits = 15), format(x@b, digits = 15), format(x@scale, digits = 15)))
+  invisible(x)
+}
+S7::method(print, kumaraswamy_distribution) <- function(x, ...) {
+  cat(sprintf("<kumaraswamy_distribution> a = %s, b = %s, scale = %s\n",
+              format(x@a, digits = 15), format(x@b, digits = 15), format(x@scale, digits = 15)))
+  invisible(x)
+}
+S7::method(print, kappa_distribution) <- function(x, ...) {
+  cat(sprintf("<kappa_distribution> xi = %s, alpha = %s, k = %s, h = %s\n",
+              format(x@xi, digits = 15), format(x@alpha, digits = 15),
+              format(x@k, digits = 15), format(x@h, digits = 15)))
   invisible(x)
 }
 S7::method(print, truncated_distribution) <- function(x, ...) {
@@ -1283,6 +1440,52 @@ dist_from_json <- function(text) {
   wrap_dist(r$family, r$ptr)
 }
 
+#' Save and load claim counts as JSON
+#'
+#' `count_to_json()` writes a claim count as a versioned JSON document: its
+#' family and the parameters its constructor takes, numbers bit for bit. A
+#' zero-modified or compound Poisson count holds the document of its inner
+#' count. `count_from_json()` reads it back as an equal count.
+#'
+#' A document nests at most 127 levels of JSON, the depth the reader takes.
+#' `count_to_json()` stops with an error for a longer chain: more than 127
+#' zero-modified and compound Poisson counts, the outermost and the
+#' innermost included, or more than 126 when the innermost is a mixed
+#' Poisson or empirical count.
+#'
+#' @param count Any claim count: a [poisson_count], a
+#'   [negative_binomial_count], a [binomial_count] or a [claim_count_dist].
+#' @param text A document written by `count_to_json()`.
+#' @returns `count_to_json()`: a single string. `count_from_json()`: the
+#'   count, in the class a user would have built: a [poisson_count], a
+#'   [negative_binomial_count] or a [binomial_count] for those three
+#'   families (a `bernoulli_count()` reloads as a `binomial_count` with one
+#'   trial and a `geometric_count()` as a `negative_binomial_count` with
+#'   shape 1) and a [claim_count_dist] for every other. A document whose
+#'   family is binomial with 2^53 trials or more is refused, since
+#'   `binomial_count()` takes whole numbers below 2^53; the same binomial
+#'   inside a zero-modified count loads.
+#' @seealso [dist_to_json()] for a severity.
+#' @export
+#' @examples
+#' n <- zero_truncated_count(poisson_count(2))
+#' back <- count_from_json(count_to_json(n))
+#' pmf(back, 3) == pmf(n, 3)
+#' count_from_json(count_to_json(negative_binomial_count(2, 3)))
+count_to_json <- function(count) rust_result(count_to_json_rust(count@ptr))
+
+#' @rdname count_to_json
+#' @export
+count_from_json <- function(text) {
+  r <- rust_result(count_from_json_rust(as.character(text)))
+  switch(r$kind,
+    poisson = poisson_count(r$ptr$lambda()),
+    negative_binomial = negative_binomial_count(r$ptr$r(), r$ptr$beta()),
+    binomial = binomial_count(r$ptr$n(), r$ptr$p()),
+    claim_count_dist(r$ptr)
+  )
+}
+
 # A Rust distribution pointer in the R class of its family.
 wrap_dist <- function(family, ptr) {
   cls <- switch(family,
@@ -1292,7 +1495,9 @@ wrap_dist <- function(family, ptr) {
     loglogistic = loglogistic_distribution, exponential = exponential_distribution,
     inverse_gamma = inverse_gamma_distribution,
     inverse_gaussian = inverse_gaussian_distribution, burr = burr_distribution,
-    beta = beta_distribution, truncated = truncated_distribution,
+    beta = beta_distribution, kumaraswamy = kumaraswamy_distribution,
+    kappa = kappa_distribution,
+    truncated = truncated_distribution,
     affine = affine_distribution, size_of_loss = size_of_loss,
     policy_limits = policy_limits_distribution, mixture = mixture_distribution,
     grid = grid_distribution, sampled = sampled,
@@ -1575,6 +1780,202 @@ lev_distance_fit <- function(family, sizes, empirical, weights = NULL, start = N
     distribution = wrap_dist(r$family, r$ptr), parameters = r$parameters,
     distance = r$distance, fitted = r$fitted, converged = r$converged
   )
+}
+
+#' Fit a severity to target statistics
+#'
+#' `target_fit()` fits a lognormal, gamma, Weibull, Burr, Lomax, loglogistic
+#' or exponential severity to summary figures, for when there are target
+#' statistics and no data: a mean, a standard deviation, a coefficient of
+#' variation, a skewness, an excess kurtosis and quantiles, each with a
+#' weight. It minimizes `sum(w * ((fitted - target) / target)^2)`. The error
+#' is relative, so a target of zero is refused. At least as many targets
+#' with a positive weight as the family has parameters are needed, and one
+#' of them a mean, a standard deviation or a quantile, which fix the scale.
+#'
+#' The skewness and the excess kurtosis exist in closed form for these
+#' families. A candidate at which a targeted moment does not exist (a Burr
+#' whose `alpha * gamma` is at most 3 has no skewness) is not a fit, and
+#' neither is one at which rounding may leave an error above 1e-6 in a
+#' targeted statistic. The fit that is returned need not meet the targets:
+#' read `objective` and `table`. `converged` says that the search stopped,
+#' not that the targets are met: targets that no member of the family meets
+#' (a Lomax has a coefficient of variation above 1) end with a large
+#' objective, converged or not.
+#'
+#' With `wrappers` the family stands under a truncation to a window, a
+#' scale and a shift or policy limits, whose terms are given and stay as
+#' they are: the targets are then statistics of the wrapped loss (the mean
+#' and a percentile of losses above a deductible and capped at a limit,
+#' say) and the fit estimates the family's parameters inside the wrappers.
+#' Under a truncation or policy limits the skewness and the excess kurtosis
+#' are [skewness()] and [excess_kurtosis()] of the wrapped loss, which
+#' integrate its survival function at every candidate. An invalid wrapper
+#' (a window that has no probability, weights that do not match the limits)
+#' is an error before any fitting. A candidate under which a truncation's
+#' window holds less than about 1e-8 of the probability on its side of the
+#' candidate's median keeps too few digits and is not a fit; the fit fails
+#' if every start is one, and the narrower the window, the longer the fit.
+#'
+#' @param family `"lognormal"`, `"gamma"`, `"weibull"`, `"burr"`, `"lomax"`,
+#'   `"loglogistic"` or `"exponential"`.
+#' @param mean,std_dev,cv Optional positive targets: the mean, the standard
+#'   deviation and the coefficient of variation.
+#' @param skewness,excess_kurtosis Optional targets, not zero.
+#' @param probs,quantiles Optional quantile targets, two vectors of one
+#'   length: the probabilities, strictly between 0 and 1, and the positive
+#'   value at each.
+#' @param weights Optional weights (not negative, 1 by default) of the
+#'   targets that are not quantiles: a named numeric vector whose names are
+#'   among `"mean"`, `"std_dev"`, `"cv"`, `"skewness"` and
+#'   `"excess_kurtosis"`. A name whose target is not given is an error.
+#' @param quantile_weights Optional weights of the quantile targets, one for
+#'   each of `probs`.
+#' @param start Optional starting parameters in the family's order, tried
+#'   before the starts built from the targets.
+#' @param wrappers Optional fixed wrappers, applied to the family in the
+#'   order given: a list of named lists, each with `kind` and that kind's
+#'   two terms. `list(kind = "truncated", lower = , upper = )` is the loss
+#'   given `lower < X <= upper`, as [truncated_distribution()] (`upper` may
+#'   be `Inf`); `list(kind = "affine", scale = , shift = )` is
+#'   `scale * X + shift`, as [affine_distribution()] (the shift may be
+#'   negative, and the mean and quantile targets stay positive under it);
+#'   `list(kind = "policy_limits", limits = , weights = )` is `min(X, L)`
+#'   with the limit drawn by weight, as [policy_limits_distribution()].
+#' @returns A list with `family`, `distribution`, `inner`, `wrappers`, named
+#'   `parameters`, `objective` (the minimized sum), `converged`, `table` and
+#'   `statistics`. `distribution` is the fitted distribution, whose
+#'   statistics the targets are: the fitted member of the family under the
+#'   wrappers. `inner` is that member itself, whose `parameters` these are,
+#'   and `wrappers` the wrappers as they went to the fit; with no wrappers
+#'   `inner` is the same distribution and `wrappers` an empty list.
+#'   `table` is a data frame with one row per target, in the order of the
+#'   arguments and the quantiles by increasing probability: `statistic`,
+#'   `probability` (`NA` unless a quantile), `target`, `fitted`,
+#'   `relative_error` and `weight`. `statistics` is the fitted
+#'   distribution's `mean`, `std_dev`, `cv`, `skewness` and
+#'   `excess_kurtosis`, targeted or not. A statistic is `NA` where it does
+#'   not exist (a moment the family lacks at these parameters) or where
+#'   rounding may leave an error above 1e-6 in it: for a Weibull, Burr, Lomax
+#'   or loglogistic, an excess kurtosis below a coefficient of variation of
+#'   about 0.8%, a skewness below about 0.1%, and any moment of a Burr or
+#'   Lomax whose `alpha` is above about 1e8. In `table`, only a target with
+#'   a weight of zero can have an `NA` fitted value.
+#' @seealso [grouped_fit()] and [severity_fit()], which fit to data.
+#' @export
+#' @examples
+#' # A lognormal with mean 100 and coefficient of variation 1 has skewness 4.
+#' fit <- target_fit("lognormal", mean = 100, cv = 1)
+#' fit$statistics[["skewness"]]
+#' target_fit("weibull", probs = c(0.5, 0.99), quantiles = c(1000, 9000))$table
+#' # Losses capped at 250 with a mean of 100 after the cap: the exponential
+#' # before the cap has a larger mean.
+#' cap <- list(kind = "policy_limits", limits = 250, weights = 1)
+#' fit <- target_fit("exponential", mean = 100, wrappers = list(cap))
+#' mean(fit$distribution)
+#' mean(fit$inner)
+target_fit <- function(family, mean = NULL, std_dev = NULL, cv = NULL, skewness = NULL,
+                       excess_kurtosis = NULL, probs = NULL, quantiles = NULL, weights = NULL,
+                       quantile_weights = NULL, start = NULL, wrappers = NULL) {
+  wrappers <- target_fit_wrappers(wrappers)
+  moments <- list(mean = mean, std_dev = std_dev, cv = cv, skewness = skewness,
+                  excess_kurtosis = excess_kurtosis)
+  statistics <- names(moments)
+  moments <- moments[!vapply(moments, is.null, logical(1))]
+  target <- vapply(names(moments), function(name) {
+    value <- as.double(moments[[name]])
+    if (length(value) != 1L) stop(sprintf("%s must be one number", name), call. = FALSE)
+    value
+  }, 0)
+  weight <- rep(1, length(moments))
+  if (!is.null(weights)) {
+    keys <- names(weights)
+    if (is.null(keys)) keys <- rep("", length(weights))
+    unknown <- keys[!keys %in% statistics]
+    if (length(unknown) > 0) {
+      stop(sprintf(paste0("the names of weights must be \"mean\", \"std_dev\", \"cv\", ",
+                          "\"skewness\" or \"excess_kurtosis\", got \"%s\""), unknown[[1]]),
+           call. = FALSE)
+    }
+    absent <- keys[!keys %in% names(moments)]
+    if (length(absent) > 0) {
+      stop(sprintf("weights names %s, which is no target", absent[[1]]), call. = FALSE)
+    }
+    if (anyDuplicated(keys) > 0) {
+      stop(sprintf("weights names %s twice", keys[[anyDuplicated(keys)]]), call. = FALSE)
+    }
+    weight[match(keys, names(moments))] <- as.double(weights)
+  }
+  if (is.null(probs) != is.null(quantiles)) {
+    stop("give both probs and quantiles, or neither", call. = FALSE)
+  }
+  if (is.null(probs) && !is.null(quantile_weights)) {
+    stop("quantile_weights needs probs and quantiles", call. = FALSE)
+  }
+  probs <- as.double(probs)
+  quantiles <- as.double(quantiles)
+  if (length(probs) != length(quantiles)) {
+    stop("probs and quantiles must have the same length", call. = FALSE)
+  }
+  quantile_weights <- if (is.null(quantile_weights)) rep(1, length(probs)) else as.double(quantile_weights)
+  if (length(quantile_weights) != length(probs)) {
+    stop("quantile_weights must have one weight for each of probs", call. = FALSE)
+  }
+  # The quantiles by increasing probability, each with its value and weight.
+  rising <- order(probs)
+  r <- rust_result(target_fit_rust(
+    as.character(family),
+    c(names(moments), rep("quantile", length(probs))),
+    c(rep(NaN, length(moments)), probs[rising]),
+    c(unname(target), quantiles[rising]),
+    c(weight, quantile_weights[rising]),
+    optional_arg(start),
+    vapply(wrappers, function(w) w$kind, ""),
+    lapply(wrappers, function(w) w[[2]]),
+    lapply(wrappers, function(w) w[[3]])
+  ))
+  missing_as_na <- function(x) replace(x, is.nan(x), NA_real_)
+  list(
+    family = r$family, distribution = wrap_dist(r$dist_family, r$ptr),
+    inner = wrap_dist(r$inner_family, r$inner_ptr), wrappers = wrappers,
+    parameters = r$parameters, objective = r$objective, converged = r$converged,
+    table = data.frame(
+      statistic = r$statistic, probability = missing_as_na(r$probability), target = r$target,
+      fitted = missing_as_na(r$fitted), relative_error = missing_as_na(r$relative_error),
+      weight = r$weight
+    ),
+    statistics = missing_as_na(r$statistics)
+  )
+}
+
+# The wrappers of target_fit() as a list of `list(kind, <term>, <term>)`,
+# the two terms numeric and in the order the kind takes them.
+target_fit_wrappers <- function(wrappers) {
+  if (is.null(wrappers)) return(list())
+  if (!is.list(wrappers) || is.data.frame(wrappers) || !is.null(wrappers$kind)) {
+    stop("wrappers must be a list of named lists, each with kind", call. = FALSE)
+  }
+  terms <- list(truncated = c("lower", "upper"), affine = c("scale", "shift"),
+                policy_limits = c("limits", "weights"))
+  lapply(unname(wrappers), function(w) {
+    kind <- if (is.list(w)) w$kind else NULL
+    if (!is.character(kind) || length(kind) != 1L || !kind %in% names(terms)) {
+      stop("a wrapper's kind must be \"truncated\", \"affine\" or \"policy_limits\"",
+           call. = FALSE)
+    }
+    wanted <- terms[[kind]]
+    absent <- setdiff(wanted, names(w))
+    if (length(absent) > 0) {
+      stop(sprintf("a wrapper of kind \"%s\" needs %s", kind, absent[[1]]), call. = FALSE)
+    }
+    unknown <- setdiff(names(w), c("kind", wanted))
+    if (length(unknown) > 0 || length(w) != 3L) {
+      stop(sprintf("a wrapper of kind \"%s\" takes %s and %s, not %s", kind, wanted[[1]], wanted[[2]],
+                   if (length(unknown) > 0) unknown[[1]] else "an unnamed term"),
+           call. = FALSE)
+    }
+    c(list(kind = kind), lapply(w[wanted], as.double))
+  })
 }
 
 # A square matrix from Rust with `names` on both of its dimensions.

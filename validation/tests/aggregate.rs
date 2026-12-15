@@ -2604,7 +2604,6 @@ fn importance_sampling_matches_the_fft_tail_with_a_smaller_error() {
     // Without a change of measure the years are simulate_events'.
     let same = prospicio_aggregate::simulate_events(&freq, &sev, n, 11).unwrap();
     assert_eq!(totals(&same), totals(&plain_ev));
-    // The weights average 1.
     assert!(
         (is.mean_weight() - 1.0).abs() < 0.02,
         "{}",

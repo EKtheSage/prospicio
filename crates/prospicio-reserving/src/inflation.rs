@@ -625,7 +625,6 @@ mod tests {
         assert!(!restated.is_cumulative());
         for (d, want) in [100.0, 50.0, 25.0].into_iter().enumerate() {
             assert!(close(restated.get(0, 0, 0, d).unwrap(), want, 1e-14), "{d}");
-            // The other column is as it was.
             assert_eq!(restated.get(0, 1, 0, d), tri.get(0, 1, 0, d));
         }
         same(&tenth().inflate(&restated, "paid").unwrap(), &tri);

@@ -14,6 +14,10 @@
 //! as its first month (`"YYYY-MM"`) and its grain (`"M"`, `"Q"`, `"S"` or
 //! `"Y"`).
 //!
+//! A Mack fit with more than one variance exponent needs format
+//! version 2, including when saved among segments or in a bootstrap.
+//! Other fits keep version 1.
+//!
 //! ```json
 //! {"format": "risk_rs.chain_ladder_fits", "format_version": 1,
 //!  "keys": ["lob"], "labels": [["Auto"]],
@@ -40,11 +44,34 @@ use crate::segments::SegmentFits;
 use crate::tail::TailFit;
 use crate::triangle::Label;
 use crate::triangle::json::{
-    grain_code, grain_from_json, month_from_json, month_to_json, number_from_json, number_to_json,
+    check_version, grain_code, grain_from_json, month_from_json, month_to_json, number_from_json,
+    number_to_json,
 };
 
-/// The format version this build writes and the newest it reads.
-const FORMAT_VERSION: u64 = 1;
+/// A version 1 Mack reader would ignore the per-age exponents and
+/// compute prediction errors with the common exponent (NaN). Only a
+/// document containing such a fit needs a newer reader. Inspect the
+/// fitted models, never the potentially large arrays of simulations.
+fn fit_version(format: &str, doc: &Value) -> u64 {
+    let mixed = |fit: &Value| fit.get("alpha_by_age").is_some();
+    let has_mixed = match format {
+        "risk_rs.mack_fit" => mixed(doc),
+        "risk_rs.mack_fits" => doc["fits"].as_array().is_some_and(|a| a.iter().any(mixed)),
+        "risk_rs.mack_bootstrap_fit" => mixed(&doc["mack"]),
+        "risk_rs.mack_bootstrap_fits" => doc["segments"]["fits"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|s| mixed(&s["mack"]))),
+        _ => false,
+    };
+    if has_mixed { 2 } else { 1 }
+}
+
+fn write_document(mut doc: Value, format: &str) -> String {
+    let version = fit_version(format, &doc);
+    doc["format"] = json!(format);
+    doc["format_version"] = json!(version);
+    serde_json::to_string(&doc).expect("a JSON value serializes")
+}
 
 type Read<T> = std::result::Result<T, String>;
 
@@ -56,11 +83,7 @@ macro_rules! json_document {
         impl $ty {
             $(#[$doc])*
             pub fn to_json(&self) -> String {
-                let mut doc = $value(self);
-                let obj = doc.as_object_mut().expect("an object");
-                obj.insert("format".into(), json!($format));
-                obj.insert("format_version".into(), json!(FORMAT_VERSION));
-                serde_json::to_string(&doc).expect("a JSON value serializes")
+                write_document($value(self), $format)
             }
 
             /// Reads a document written by [`to_json`](Self::to_json). Fails
@@ -227,11 +250,7 @@ pub(crate) fn segments_to_json<T>(
     format: &str,
     fit: impl Fn(&T) -> Value,
 ) -> String {
-    let mut doc = segments_value(fits, fit);
-    let obj = doc.as_object_mut().expect("an object");
-    obj.insert("format".into(), json!(format));
-    obj.insert("format_version".into(), json!(FORMAT_VERSION));
-    serde_json::to_string(&doc).expect("a JSON value serializes")
+    write_document(segments_value(fits, fit), format)
 }
 
 /// The key names, labels and each segment's fit written by `fit`, the
@@ -255,10 +274,12 @@ pub(crate) fn document(text: &str, format: &str) -> Read<Value> {
     if doc.get("format").and_then(Value::as_str) != Some(format) {
         return Err(format!("format is not {format:?}"));
     }
-    match doc.get("format_version").and_then(Value::as_u64) {
-        Some(v) if v <= FORMAT_VERSION => Ok(doc),
-        v => Err(format!("format version {v:?} is not supported")),
+    let version = fit_version(format, &doc);
+    check_version(&doc, version)?;
+    if doc["format_version"] != version {
+        return Err("per-age Mack exponents require format version 2".into());
     }
+    Ok(doc)
 }
 
 /// Key names, labels and one fit per label, each read by `fit`.
@@ -331,7 +352,7 @@ fn chain_ladder_from_value(v: &Value) -> Read<ChainLadderFit> {
 }
 
 fn mack_value(fit: &MackFit) -> Value {
-    json!({
+    let mut value = json!({
         "chain_ladder": chain_ladder_value(&fit.chain_ladder),
         "process_risk": numbers(&fit.process_risk),
         "parameter_risk": numbers(&fit.parameter_risk),
@@ -341,7 +362,11 @@ fn mack_value(fit: &MackFit) -> Value {
         "total_standard_error": number_to_json(fit.total_standard_error),
         "exclusions_set": fit.exclusions_set,
         "links": links_value(&fit.links),
-    })
+    });
+    if !fit.mixed_alpha.is_empty() {
+        value["alpha_by_age"] = Value::Array(numbers(&fit.mixed_alpha));
+    }
+    value
 }
 
 fn mack_from_value(v: &Value) -> Read<MackFit> {
@@ -357,7 +382,25 @@ fn mack_from_value(v: &Value) -> Read<MackFit> {
             .as_bool()
             .ok_or("\"exclusions_set\" is not a boolean")?,
         links: links_from_value(field(v, "links")?)?,
+        mixed_alpha: if v.get("alpha_by_age").is_some() {
+            floats(v, "alpha_by_age")?
+        } else {
+            Vec::new()
+        },
     };
+    let dev = &fit.chain_ladder.development;
+    if dev.alpha.is_nan() {
+        if fit.mixed_alpha.len() != dev.ldf.len()
+            || fit
+                .mixed_alpha
+                .iter()
+                .any(|&a| !matches!(a, 0.0 | 1.0 | 2.0))
+        {
+            return Err("alpha_by_age needs one Mack exponent per link".into());
+        }
+    } else if !fit.mixed_alpha.is_empty() {
+        return Err("alpha_by_age and a common alpha cannot both be set".into());
+    }
     let n = fit.chain_ladder.origins.len();
     if [
         fit.process_risk.len(),

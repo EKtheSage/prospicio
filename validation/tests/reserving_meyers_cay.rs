@@ -110,7 +110,6 @@ fn value(fit: &MeyersFit, case: &Case) -> Option<f64> {
         if arg == "total" {
             fit.reserves.total().clone()
         } else if let Some((from, to)) = arg.split_once('-') {
-            // The sum of the reserves of origins `from` to `to`.
             let (from, to): (usize, usize) = (
                 from.parse::<usize>().unwrap() - 1988,
                 to.parse::<usize>().unwrap() - 1988,

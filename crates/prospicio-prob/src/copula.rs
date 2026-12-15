@@ -17,7 +17,7 @@ use rayon::prelude::*;
 use crate::distribution::Distribution;
 use crate::gamma::standard_gamma;
 use crate::predictive::{ComponentKey, PredictiveDistribution};
-use crate::provenance::Provenance;
+use crate::provenance::{Provenance, SIM_INDEX_SCHEME};
 
 /// A `d`-dimensional copula.
 pub trait Copula: Sync {
@@ -36,6 +36,15 @@ pub trait Copula: Sync {
         Err(Error::Data(
             "this copula has no closed-form distribution function".into(),
         ))
+    }
+
+    /// The copula as text that names its family and its parameters, for a
+    /// record of what was simulated ([`Provenance`]): the JSON document of
+    /// [`copula_serial`](crate::copula_serial) for the copulas that have
+    /// one, vines included. `None`, the default, for a copula without a
+    /// document: a nested tree too deep to save, or a caller's own type.
+    fn document(&self) -> Option<String> {
+        None
     }
 }
 
@@ -230,6 +239,10 @@ impl Copula for GaussianCopula {
         self.dim
     }
 
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
+    }
+
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
         correlated_normals(&self.chol, rng, u);
         for x in u.iter_mut() {
@@ -313,6 +326,10 @@ impl StudentTCopula {
 impl Copula for StudentTCopula {
     fn dim(&self) -> usize {
         self.dim
+    }
+
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
     }
 
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
@@ -484,6 +501,10 @@ impl ArchimedeanCopula {
 impl Copula for ArchimedeanCopula {
     fn dim(&self) -> usize {
         self.dim
+    }
+
+    fn document(&self) -> Option<String> {
+        Some(self.to_json())
     }
 
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
@@ -699,6 +720,10 @@ fn inner_frailty(family: Archimedean, alpha: f64, v: f64, rng: &mut StreamRng) -
 impl Copula for NestedArchimedeanCopula {
     fn dim(&self) -> usize {
         self.dim
+    }
+
+    fn document(&self) -> Option<String> {
+        self.to_json().ok()
     }
 
     fn sample(&self, rng: &mut StreamRng, u: &mut [f64]) {
@@ -1035,9 +1060,13 @@ pub fn iman_conover_with(
             draws[rows[i] * m + j] = v;
         }
     }
+    // Column zero keeps its scores in order. A one-column result only
+    // draws from this key if the caller also shuffles the output rows.
+    let rank_stream = (m > 1 || options.shuffle_rows)
+        .then(|| Provenance::new("iman_conover").seed(seed, SIM_INDEX_SCHEME));
     let mut provenance = pd
         .provenance()
-        .clone()
+        .with_rank_stream(rank_stream)
         .param("iman_conover_correlation", format!("{correlation:?}"))
         .param("iman_conover_seed", seed);
     if options != &ImanConover::default() {

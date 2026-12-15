@@ -8,6 +8,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// Why an operation could not be carried out.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Error {
+    /// The caller requested that a long operation stop at a block boundary.
+    Cancelled,
     /// A model or distribution parameter is outside its valid domain.
     InvalidParameter {
         name: &'static str,
@@ -27,6 +29,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Cancelled => write!(f, "run cancelled"),
             Self::InvalidParameter {
                 name,
                 value,

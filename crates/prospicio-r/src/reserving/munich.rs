@@ -313,6 +313,16 @@ impl MunichBootstrapFit {
     }
 }
 
+pub(super) fn terminal_pair(values: &[f64]) -> Result<Option<[f64; 2]>> {
+    match values {
+        [] => Ok(None),
+        &[paid, incurred] => Ok(Some([paid, incurred])),
+        _ => Err(Error::Other(
+            "terminal_sigmas needs paid and incurred values".into(),
+        )),
+    }
+}
+
 /// Bootstraps the Munich chain ladder of a single-segment triangle's
 /// `paid` and `incurred` columns.
 #[extendr]
@@ -327,6 +337,7 @@ fn munich_bootstrap_rust(
     sigma_paid: &str,
     sigma_incurred: &str,
     cell_levels: Vec<f64>,
+    terminal_sigmas: Vec<f64>,
 ) -> Result<MunichBootstrapFit> {
     let n_sims = crate::whole(n_sims, "n_sims")? as usize;
     if n_sims == 0 {
@@ -354,7 +365,11 @@ fn munich_bootstrap_rust(
         process,
         cell_levels,
     };
-    let inner = boot.fit(&triangle.inner, paid, incurred).map_err(to_r)?;
+    let sigmas = terminal_pair(&terminal_sigmas)?;
+    let inner = crate::progress::with_progress(|obs| {
+        boot.fit_with_terminal_sigmas_observed(&triangle.inner, paid, incurred, sigmas, obs)
+            .map_err(to_r)
+    })?;
     Ok(MunichBootstrapFit { inner })
 }
 

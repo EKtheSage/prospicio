@@ -10,7 +10,9 @@ NULL
 #' The distribution of `S = X_1 + ... + X_N` on the severity grid's step, by
 #' Panjer's recursion or by FFT. The result's `report` property records the
 #' error: `tail_mass` (probability above the last point, lumped onto it),
-#' `aliasing_error` (FFT only; check it first) and `mean_error`.
+#' `aliasing_error` (FFT only), `mean_error` and `validation`. The last
+#' gives [validate_grid()]'s flags and description. Without a source it
+#' checks compounding against the supplied discrete severity.
 #'
 #' Both methods assume the claim count independent of the severities and the
 #' severities independent and identically distributed. For dependence use
@@ -24,6 +26,11 @@ NULL
 #' @param points Number of points in the aggregate grid.
 #' @param method `"panjer"`, or `"fft"` for large claim counts where Panjer
 #'   underflows.
+#' @param zero_index For FFT, the number of points below zero in the output.
+#'   By default the relative position of zero follows the input grid.
+#'   Panjer reflects nonpositive amounts. For mixed signs use FFT.
+#' @param source For FFT, the severity before discretization, to also
+#'   check the rounding error against its moments.
 #' @returns A [grid_distribution] whose `report` describes the calculation.
 #' @export
 #' @examples
@@ -31,9 +38,13 @@ NULL
 #' agg <- compound_distribution(poisson_count(3), sev, points = 100)
 #' mean(agg)
 #' agg@report$tail_mass
-compound_distribution <- function(frequency, severity, points, method = c("panjer", "fft")) {
+compound_distribution <- function(frequency, severity, points, method = c("panjer", "fft"),
+                                  source = NULL, zero_index = NULL) {
   method <- match.arg(method)
-  ptr <- rust_result(compound(frequency@ptr, severity@ptr, as.double(points), method))
+  if (!is.null(zero_index) && method != "fft") stop("zero_index requires FFT", call. = FALSE)
+  if (!is.null(source) && method != "fft") stop("source requires method = 'fft'", call. = FALSE)
+  ptr <- rust_result(compound(frequency@ptr, severity@ptr, as.double(points), method,
+                              if (is.null(source)) NULL else source@ptr, null_nan(zero_index)))
   grid_distribution(ptr = ptr)
 }
 
@@ -55,13 +66,19 @@ compound_distribution <- function(frequency, severity, points, method = c("panje
 #' @param log2 At most `2^log2` points.
 #' @param p Probability of the moment extent.
 #' @param p_star Aggregate probability the single big jump covers.
+#' @param signed Use a two-sided window around zero. The result reports
+#'   the `zero_index` and `origin` of the recommended grid. The compound
+#'   report separates `lower_tail_mass` and the upper `tail_mass`.
 #' @param bs Positive bucket sizes.
 #' @returns `recommend_grid()`: a list with `step`, `points`, `extent`,
 #'   `method` (`"moments"` or `"single_big_jump"`), `moment_extent` (`NaN`
-#'   with an infinite variance), `jump_extent` and `tail_estimate` (roughly
-#'   the probability beyond the grid from one claim; raise `log2` when it is
-#'   not small). `compound_auto()`: a [grid_distribution] whose `report`
-#'   also holds that list as `sizing`. `round_bucket()`: a numeric vector.
+#'   with an infinite variance), `jump_extent`, `tail_estimate` (roughly
+#'   the probability beyond the grid from one claim), `zero_index` and
+#'   `origin`. Raise `log2` when `tail_estimate` is large.
+#'   `compound_auto()` returns a [grid_distribution]. Its `report` includes
+#'   that list as `sizing` in position 8, followed by `lower_tail_mass` and
+#'   `validation` against the original severity. `round_bucket()` returns a
+#'   numeric vector.
 #' @export
 #' @examples
 #' g <- recommend_grid(poisson_count(10), gamma_distribution(1 / 0.49, 50 * 0.49))
@@ -70,16 +87,18 @@ compound_distribution <- function(frequency, severity, points, method = c("panje
 #' mean(agg)
 #' agg@report$sizing$points
 #' round_bucket(c(3.4, 0.3))
-recommend_grid <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12) {
+recommend_grid <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12,
+                           signed = FALSE) {
   rust_result(recommend_grid_rust(frequency@ptr, severity@ptr, as.double(log2),
-                                  as.double(p), as.double(p_star)))
+                                  as.double(p), as.double(p_star), signed))
 }
 
 #' @rdname recommend_grid
 #' @export
-compound_auto <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12) {
+compound_auto <- function(frequency, severity, log2 = 16, p = 1 - 1e-5, p_star = 1 - 1e-12,
+                           signed = FALSE) {
   ptr <- rust_result(compound_auto_rust(frequency@ptr, severity@ptr, as.double(log2),
-                                        as.double(p), as.double(p_star)))
+                                        as.double(p), as.double(p_star), signed))
   grid_distribution(ptr = ptr)
 }
 
@@ -136,19 +155,25 @@ round_bucket <- function(bs) rust_result(round_bucket_rust(as.double(bs)))
 #' @param log2_cap `log2` never grows past it.
 #' @param log2_floor The half-size row is tried only above it.
 #' @param points The number of points of the grid `validate_grid()` checks.
+#' @param zero_index Number of points below zero on a signed window.
+#' @param signed Use a two-sided center for `audit_grid()`. Supply either
+#'   a positive `zero_index` or `signed = TRUE` to audit signed amounts.
 
 #' @param atoms A discrete severity's values.
 #' @param depth Binary levels searched below the largest atom.
 #' @param h A lattice step.
 #' @param extent The span the grid must cover.
 #' @returns `recommend_portfolio_grid()`: a list as [recommend_grid()]'s.
-#'   `audit_grid()` and `audit_portfolio_grid()`: a list with `cells` (a
-#'   data frame, the center first: `d_step` and `d_log2`, the moves from the
-#'   center in doublings, `step`, `log2`, `score`, the six terms
-#'   `severity_mean` to `aggregate_skew` (`NaN` when skipped), `tail_mass`,
-#'   `aliasing_error`, `defective`, `selected`, `note`), `selected` (the
-#'   chosen row), `step`, `log2` and `score` of the chosen cell, `probed`
-#'   (`FALSE` when the center met the target), `grew` and `reason`.
+#'   `audit_grid()` and `audit_portfolio_grid()` return a list. Its first
+#'   element, `cells`, is a data frame with the center first. The columns
+#'   are `d_step` and `d_log2` (moves from the center in doublings), `step`,
+#'   `log2`, `score`, the six terms `severity_mean` to `aggregate_skew`
+#'   (`NaN` when skipped), `tail_mass`, `aliasing_error`, `defective`,
+#'   `selected`, `note` and `zero_index`. The other list elements are
+#'   `selected` (the chosen row), `step`, `log2` and `score` of that row,
+#'   `probed` (`FALSE` when the center met the target), `grew`, `reason`,
+#'   `validation` (one verdict per row, `NULL` for a failed build) and
+#'   `zero_index` of the chosen row.
 #'   `validate_grid()`: a list with `passes`, `flags` (the failures by
 #'   `aggregate`'s names), `description`, `terms` (the six, `NaN` when
 #'   skipped), `convolution_residual` and `tail_mass`.
@@ -166,17 +191,30 @@ round_bucket <- function(bs) rust_result(round_bucket_rust(as.double(bs)))
 #' recommend_portfolio_grid(units, log2 = 12)$points
 #' audit_portfolio_grid(units, log2 = 12)$score
 audit_grid <- function(frequency, severity, step = NULL, log2 = NULL, eps = 1e-4, power = 2,
-                       good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8) {
+                       good_enough = 0.5, max_doublings = 4, log2_cap = 20, log2_floor = 8,
+                       signed = FALSE, zero_index = NULL) {
+  if (signed && is.null(zero_index)) {
+    if (is.null(log2)) log2 <- 16
+    if (is.null(step)) {
+      g <- recommend_grid(frequency, severity, log2, signed = TRUE)
+      step <- g$step
+      log2 <- base::log2(g$points)
+      zero_index <- g$zero_index
+    } else {
+      zero_index <- 2^(log2 - 1)
+    }
+  }
+  if (is.null(zero_index)) zero_index <- 0
   settings <- as.double(c(eps, power, good_enough, max_doublings, log2_cap, log2_floor))
   audit_result(rust_result(audit_grid_rust(frequency@ptr, severity@ptr, null_nan(step),
-                                           null_nan(log2), settings)))
+                                           null_nan(log2), settings, as.double(zero_index))))
 }
 
 #' @rdname audit_grid
 #' @export
-validate_grid <- function(frequency, severity, step, points, eps = 1e-4) {
+validate_grid <- function(frequency, severity, step, points, eps = 1e-4, zero_index = 0) {
   rust_result(validate_grid_rust(frequency@ptr, severity@ptr, as.double(step), as.double(points),
-                                 as.double(eps)))
+                                 as.double(eps), as.double(zero_index)))
 }
 
 #' @rdname audit_grid
@@ -255,6 +293,60 @@ audit_result <- function(r) {
 simulate_events <- function(frequency, severity, n_sims, seed) {
   ptr <- rust_result(EventSet$simulate(frequency@ptr, severity@ptr, as.double(n_sims), as.double(seed)))
   event_set(ptr = ptr)
+}
+
+#' Attritional losses by class of business
+#'
+#' Simulated attritional losses, one column per class: each class's loss is
+#' its premium times a loss ratio with the given distribution (#1344). The
+#' columns are labelled by the class names on the dimension `class`.
+#'
+#' Simulation `i` draws its uniforms from `copula` with stream `i - 1` of
+#' `seed` and sets each class's loss to the quantile of its loss ratio
+#' scaled by its premium, `affine_distribution(loss_ratio, scale = premium)`:
+#' the draws are those of [copula_simulate()] on those marginals, bit for
+#' bit. Without a copula the classes are independent, one uniform per class
+#' in order from the simulation's stream.
+#'
+#' The result is what [with_aggregate_part()] takes, and what
+#' [paid_patterns_by_class()] turns into each simulation's paid pattern. Its
+#' [provenance()] records each class's premium and loss ratio
+#' (`class:<name>`), the copula (`"independent"`, or its JSON document as
+#' [copula_to_json()] gives it), the random number seed and a hash of the
+#' classes and the copula. A vine copula is recorded by its document too.
+#'
+#' @param names The class names, not empty and all different.
+#' @param premiums One premium per class, finite and positive.
+#' @param loss_ratios A list with the distribution of each class's loss
+#'   ratio: any severity but a [sampled] distribution. One distribution alone
+#'   is one class.
+#' @param n_sims Number of simulations.
+#' @param seed The random number seed: a non-negative whole number below 2^53.
+#' @param copula `NULL` for independent classes, or a [copula] with one
+#'   dimension per class.
+#' @returns A [predictive_distribution] with one component per class.
+#' @export
+#' @examples
+#' losses <- attritional_losses(
+#'   c("motor", "property"), c(500, 200),
+#'   list(lognormal_from_mean_cv(0.6, 0.1), lognormal_from_mean_cv(0.5, 0.3)),
+#'   n_sims = 10000, seed = 42,
+#'   copula = gaussian_copula(matrix(c(1, 0.4, 0.4, 1), 2))
+#' )
+#' losses@keys
+#' mean(losses)
+attritional_losses <- function(names, premiums, loss_ratios, n_sims, seed, copula = NULL) {
+  if (!is.list(loss_ratios)) loss_ratios <- list(loss_ratios)
+  if (!is.character(names)) stop("names must be the class names, as character", call. = FALSE)
+  if (!is.numeric(premiums)) stop("premiums must be numeric", call. = FALSE)
+  if (!is.null(copula) && !inherits(copula, "prospicio::copula")) {
+    stop("copula must be NULL or a copula", call. = FALSE)
+  }
+  ptrs <- lapply(loss_ratios, function(d) d@ptr)
+  predictive_distribution(ptr = rust_result(attritional_losses_rust(
+    names, as.double(premiums), ptrs, as.double(n_sims), as.double(seed),
+    if (is.null(copula)) NULL else copula@ptr
+  )))
 }
 
 #' Simulated years for importance sampling
@@ -858,7 +950,13 @@ event_sums_insured <- function(x, sim) rust_result(x@ptr$sums_insured(as.double(
 
 #' Simulated years of losses (class)
 #'
-#' Created by [simulate_events()].
+#' Created by [simulate_events()] or loaded from [read_ipc()] or [from_json()].
+#'
+#' The random number seed in `x@seed` is numeric below 2^53. From 2^53
+#' onwards it is a decimal string, so R can distinguish adjacent values
+#' imported from Rust or Python. R simulation functions accept only the
+#' numeric range. After [merge_event_sets()], `x@seed` is the first key.
+#' Read all input records with `provenance(total(x))$sources`.
 #'
 #' @param ptr Internal.
 #' @returns An `event_set` object with read-only properties `n_sims`, `seed`,
@@ -876,7 +974,9 @@ event_set <- S7::new_class(
   properties = list(
     ptr = S7::new_S3_class("EventSet"),
     n_sims = S7::new_property(S7::class_double, getter = function(self) self@ptr$n_sims()),
-    seed = S7::new_property(S7::class_double, getter = function(self) self@ptr$seed()),
+    seed = S7::new_property(
+      S7::new_union(S7::class_double, S7::class_character), getter = function(self) self@ptr$seed()
+    ),
     has_times = S7::new_property(S7::class_logical, getter = function(self) self@ptr$has_times()),
     input_hash = S7::new_property(S7::class_any, getter = function(self) self@ptr$input_hash()),
     label_dims = S7::new_property(S7::class_character, getter = function(self) self@ptr$label_dims()),
@@ -926,7 +1026,9 @@ S7::method(total, event_set) <- function(dist, ...) {
   predictive_distribution(ptr = rust_result(dist@ptr$totals(), S7::S7_generic_call()))
 }
 S7::method(print, event_set) <- function(x, ...) {
-  cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), format(x@seed)))
+  key <- x@seed
+  if (is.double(key)) key <- sprintf("%.0f", key)
+  cat(sprintf("<event_set> %d simulated years, seed %s\n", as.integer(x@n_sims), key))
   invisible(x)
 }
 
@@ -1147,6 +1249,9 @@ S7::method(print, timeline) <- function(x, ...) {
 #' @param labels `NULL`, or each row's labels as [with_labels()] takes them:
 #'   a named list or data frame with a vector per label dimension, a value
 #'   per row (`list(peril = ..., class = ...)`).
+#' @param occurrence_ids `NULL`, or each row's occurrence id as
+#'   [with_occurrence_ids()] takes them (`NA` for a row that is an
+#'   occurrence of its own).
 #' @returns An [event_set].
 #' @export
 #' @examples
@@ -1155,11 +1260,95 @@ S7::method(print, timeline) <- function(x, ...) {
 #' ev <- event_set_from_long(c(3, 1, 3), c(5, 1, 7), 4,
 #'                           labels = list(peril = c("wind", "quake", "wind")))
 #' event_labels(ev, 1)
-event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL) {
+#' occurrence_losses(event_set_from_long(c(3, 1, 3), c(5, 1, 7), 4,
+#'                                       occurrence_ids = c(2, NA, 2)), 3)
+event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL,
+                                occurrence_ids = NULL) {
   l <- label_columns(labels)
   event_set(ptr = rust_result(EventSet$from_long(as.double(years), as.double(losses),
                                                  as.double(n_years), as.double(seed),
-                                                 l$dims, l$values)))
+                                                 l$dims, l$values,
+                                                 occurrence_numbers(occurrence_ids))))
+}
+
+# Factors carry the vendor's ids in their labels. For text, check the
+# decimal places before a double can round a fractional id to a whole one.
+occurrence_numbers <- function(x, column = "occurrence_ids") {
+  if (is.null(x)) return(NULL)
+  if (is.factor(x)) x <- as.character(x)
+  if (!is.character(x)) return(as.double(x))
+  x <- trimws(x)
+  x[x == ""] <- NA_character_
+  n <- suppressWarnings(as.double(x))
+  ok <- is.finite(n) & n == floor(n)
+  decimal <- which(ok & !grepl("^[+-]?[0-9]+$", x))
+  if (length(decimal)) {
+    v <- x[decimal]
+    mantissa <- sub("[eE].*$", "", v)
+    exponent <- suppressWarnings(as.numeric(sub("^[^eE]*[eE]?", "", v)))
+    exponent[!grepl("[eE]", v)] <- 0
+    places <- nchar(sub("^[^.]*[.]?", "", mantissa))
+    digits <- gsub("[.+-]", "", mantissa)
+    zeros <- nchar(digits) - nchar(sub("0+$", "", digits))
+    ok[decimal] <- grepl("^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$", v) &
+      (zeros == nchar(digits) | places - exponent <= zeros)
+  }
+  bad <- which(!is.na(x) & !ok)
+  if (length(bad)) {
+    stop(sprintf("row %d: %s '%s' is not a whole number", bad[1], column, x[bad[1]]),
+         call. = FALSE)
+  }
+  n
+}
+
+#' Occurrence ids: one event across several classes
+#'
+#' Losses of one simulated year with the same occurrence id are one
+#' occurrence (#1383), a storm that hit property and marine say. Each layer
+#' of [apply_tower()] on the loss basis then reads the occurrence's total
+#' and splits its cession back to the losses pro rata to their parts, so
+#' ceded and net by label still add up to the totals; a surplus reads each
+#' risk. Ids are local to a year. A year in which no two losses share an id
+#' gives the result without ids, bit for bit. [merge_event_sets()] joins
+#' equal ids of the two sets within a year; [contract_years()] renumbers
+#' them; [hours_clause()] drops them.
+#'
+#' @param x An [event_set].
+#' @param ids One id per loss, years in order as [events()] lists them, each
+#'   a whole number below 2^53, or `NA` for a loss that is an occurrence of
+#'   its own; `NULL` to drop the ids.
+#' @param sim Year number, from 1 to `x@n_sims`.
+#' @returns `with_occurrence_ids()`: an [event_set]. `occurrence_ids()`:
+#'   year `sim`'s ids, `NULL` without ids. `occurrence_counts()`: each
+#'   year's number of occurrences. `occurrence_losses()`: year `sim`'s
+#'   occurrence totals, in the order of each occurrence's first loss.
+#' @export
+#' @examples
+#' ev <- with_occurrence_ids(events_from_years(list(c(60, 40, 20))), c(7, 7, NA))
+#' occurrence_losses(ev, 1)
+#' occurrence_counts(ev)
+#' occurrence_ids(ev, 1)
+with_occurrence_ids <- function(x, ids) {
+  if (is.null(ids)) return(event_set(ptr = x@ptr$without_occurrence_ids()))
+  event_set(ptr = rust_result(x@ptr$with_occurrence_ids(occurrence_numbers(ids))))
+}
+
+#' @rdname with_occurrence_ids
+#' @export
+occurrence_ids <- function(x, sim) {
+  rust_result(x@ptr$occurrence_ids(as.double(sim)))
+}
+
+#' @rdname with_occurrence_ids
+#' @export
+occurrence_counts <- function(x) {
+  x@ptr$occurrence_counts()
+}
+
+#' @rdname with_occurrence_ids
+#' @export
+occurrence_losses <- function(x, sim) {
+  rust_result(x@ptr$occurrence_losses(as.double(sim)))
 }
 
 #' Read a year loss table
@@ -1175,7 +1364,8 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL)
 #' year, then time of loss when given, then slot, the file's order breaking
 #' ties. Each row is one loss: rows sharing a slot, one
 #' event hitting several classes, stay separate losses, so an occurrence
-#' layer sees each of them. `read_ylt()` hashes the file's bytes into the
+#' layer sees each of them, unless occurrence ids make them one occurrence.
+#' `read_ylt()` hashes the file's bytes into the
 #' events' `input_hash`, which results keep in their [provenance()].
 #'
 #' @param path The file.
@@ -1215,6 +1405,14 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL)
 #' @param losses_negative The losses are stored as negative numbers, money
 #'   going out, as some vendor and cedent files do: each must be at most 0 and
 #'   is read with its sign flipped. Without it a negative loss is an error.
+#' @param occurrence The column of each row's occurrence id (#1383), `NULL`
+#'   for none: rows of one year with the same id are one occurrence, whose
+#'   total an occurrence layer reads and whose recovery it splits back to the
+#'   rows ([with_occurrence_ids()]). Whole numbers below 2^53, read as given
+#'   so that two files keyed by one vendor catalogue agree; an empty cell is
+#'   an occurrence of its own. The slot column may serve.
+#' @param occurrence_ids `NULL`, or each row's occurrence id, `NA` for a row
+#'   that is an occurrence of its own.
 #' @returns An [event_set].
 #' @export
 #' @examples
@@ -1231,7 +1429,7 @@ event_set_from_long <- function(years, losses, n_years, seed = 0, labels = NULL)
 read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = NULL,
                      day = NULL, hour = NULL, labels = NULL, n_years = NULL, n_sims = NULL,
                      expand = "tile", seed = 0, unique_by = NULL, expected = NULL,
-                     format = NULL, losses_negative = FALSE) {
+                     format = NULL, losses_negative = FALSE, occurrence = NULL) {
   path <- normalizePath(path, mustWork = TRUE)
   if (is.null(format)) {
     format <- if (grepl("\\.(parquet|pq)$", tolower(path))) "parquet" else "csv"
@@ -1240,7 +1438,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     stop("give the time column, or the day and hour columns, not both", call. = FALSE)
   }
   if (!is.null(hour) && is.null(day)) stop("an hour column needs a day column", call. = FALSE)
-  columns <- c(year, loss, slot, time, day, hour, labels)
+  columns <- unique(c(year, loss, slot, time, day, hour, labels, occurrence))
   df <- switch(format,
     csv = utils::read.csv(path, colClasses = "character", check.names = FALSE,
                           fileEncoding = "UTF-8-BOM"),
@@ -1262,6 +1460,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     num <- function(v) suppressWarnings(as.numeric(v))
     day_hour_times(num(df[[day]]), if (is.null(hour)) NULL else num(df[[hour]]))
   }
+  ids <- if (!is.null(occurrence)) occurrence_numbers(df[[occurrence]], occurrence)
   event_set_from_ylt(
     as.numeric(df[[year]]), as.numeric(df[[loss]]),
     slots = if (is.null(slot)) NULL else as.numeric(df[[slot]]),
@@ -1269,7 +1468,8 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
     labels = if (length(labels)) lapply(df[labels], as.character) else NULL,
     n_years = n_years, n_sims = n_sims, expand = expand, seed = seed,
     unique_by = unique_by, expected = expected,
-    source_hash = rust_result(ylt_file_hash_rust(path)), losses_negative = losses_negative
+    source_hash = rust_result(ylt_file_hash_rust(path)), losses_negative = losses_negative,
+    occurrence_ids = ids
   )
 }
 
@@ -1278,7 +1478,7 @@ read_ylt <- function(path, year = "year", loss = "value", slot = "slot", time = 
 event_set_from_ylt <- function(years, losses, slots = NULL, labels = NULL, n_years = NULL,
                                n_sims = NULL, expand = "tile", seed = 0, unique_by = NULL,
                                expected = NULL, source_hash = NULL, times = NULL,
-                               losses_negative = FALSE) {
+                               losses_negative = FALSE, occurrence_ids = NULL) {
   l <- label_columns(labels)
   e <- label_columns(expected)
   null_or <- function(x) if (is.null(x)) NULL else as.double(x)
@@ -1287,7 +1487,7 @@ event_set_from_ylt <- function(years, losses, slots = NULL, labels = NULL, n_yea
     if (is.null(slots)) NULL else as.double(slots), null_or(times),
     l$dims, l$values, null_or(n_years), null_or(n_sims), expand, as.double(seed),
     if (is.null(unique_by)) NULL else as.character(unique_by),
-    e$dims, e$values, source_hash, isTRUE(losses_negative)
+    e$dims, e$values, source_hash, isTRUE(losses_negative), occurrence_numbers(occurrence_ids)
   )))
 }
 
@@ -1399,8 +1599,10 @@ label_columns <- function(labels) {
 #' `rolled` is the portfolio's `event_loss_table`, each event's rows rolled
 #' up as `aggregate` does by default (the event's rate, which its rows must
 #' share; the means, exposures and correlated standard deviations summed,
-#' the independent ones in quadrature), and `units` one `event_loss_table`
-#' per unit, by tag. `elt_severity_moments()` gives the first three raw
+#' the independent ones in quadrature), `units` one `event_loss_table`
+#' per unit, by tag, and `columns` the long table as stored (each row with
+#' its event's first rate), which [elt_to_json()] saves.
+#' `elt_severity_moments()` gives the first three raw
 #' moments of one event's loss given that it occurs.
 #'
 #' `elt_oep()` gives the occurrence exceedance probability
@@ -1410,7 +1612,8 @@ label_columns <- function(labels) {
 #'
 #' @param rate,mean,sd_independent,sd_correlated,exposure The table's
 #'   columns, one value per event.
-#' @param elt An `event_loss_table`.
+#' @param elt An `event_loss_table`; for `simulate_elt()` also the result of
+#'   [unit_event_loss_tables()].
 #' @param event,unit Each row's event identifier and unit tag.
 #' @param x Losses.
 #' @param p Annual probabilities.
@@ -1421,7 +1624,11 @@ label_columns <- function(labels) {
 #'   `expected_annual_loss`. `elt_oep()`: a data frame with `x`,
 #'   `exceedance_frequency` and `oep`. `elt_occurrence_pml()`: the losses.
 #'   `simulate_elt()`: a list with `events`, an [event_set], and `ids`, a list
-#'   per year of each loss's event row.
+#'   per year of each loss's event row. On [unit_event_loss_tables()] it draws
+#'   what the rolled table draws and splits each draw among its event's units
+#'   pro rata to their means (#1383): a loss per unit, labelled `unit`, the
+#'   units of one draw sharing an occurrence id ([with_occurrence_ids()]),
+#'   and `ids` each draw's event, an index into `elt$events`.
 #' @export
 #' @examples
 #' elt <- event_loss_table(rate = c(0.01, 0.05), mean = c(800, 200),
@@ -1457,8 +1664,9 @@ unit_event_loss_tables <- function(event, unit, rate, mean, sd_independent, sd_c
   ))
   make <- function(cols) do.call(event_loss_table, cols)
   units <- stats::setNames(lapply(r$unit_columns, make), r$units)
-  list(rolled = make(r$rolled), units = units, events = r$events,
-       shared_events = r$shared_events)
+  structure(list(rolled = make(r$rolled), units = units, events = r$events,
+                 shared_events = r$shared_events, columns = r$long),
+            class = "unit_event_loss_tables")
 }
 
 #' @rdname event_loss_table
@@ -1467,6 +1675,100 @@ elt_severity_moments <- function(elt) {
   cols <- elt$columns
   rust_result(aggregate_elt_severity_moments(cols$rate, cols$mean, cols$sd_independent,
                                              cols$sd_correlated, cols$exposure))
+}
+
+#' Save and load loss tables as JSON
+#'
+#' `elt_to_json()` writes an [event_loss_table()] as a versioned JSON
+#' document (`risk_rs.event_loss_table`), or the tables of several units
+#' from [unit_event_loss_tables()] as one (`risk_rs.unit_event_loss_tables`,
+#' the long table, one row per event and unit in the order given): the
+#' columns the constructor takes, numbers bit for bit. `elt_from_json()`
+#' reads either back, rebuilt through the constructor, so a document whose
+#' table the constructor refuses is refused with its message.
+#'
+#' `ylt_to_json()` writes a year loss table (`risk_rs.year_loss_table`) from
+#' the columns [event_set_from_ylt()] takes: each row's year and loss, the
+#' number of years, and the slots, times, labels and source hash when
+#' given. `ylt_from_json()` reads it back as a list of those arguments,
+#' each `NULL` when not set, so that `do.call(event_set_from_ylt,
+#' c(ylt_from_json(text), list(n_sims = ...)))` expands it. R holds years
+#' and slots as doubles, which are whole numbers exactly up to 2^53.
+#'
+#' @param elt An [event_loss_table()] or the result of
+#'   [unit_event_loss_tables()].
+#' @param text A document written by `elt_to_json()` or `ylt_to_json()`.
+#' @param years,losses,slots,times,labels,n_years,source_hash,losses_negative,occurrence_ids
+#'   As for [event_set_from_ylt()]; a table stored with negative losses is
+#'   saved with their sign flipped, and one with occurrence ids is a
+#'   version 2 document (#1383).
+#' @returns `elt_to_json()` and `ylt_to_json()`: a single string.
+#'   `elt_from_json()`: an `event_loss_table`, or for a document of several
+#'   units the list [unit_event_loss_tables()] returns. `ylt_from_json()`: a
+#'   list with `years`, `losses`, `slots`, `times`, `labels` (a named list of
+#'   the values of each dimension, in the saved order), `n_years`,
+#'   `source_hash` and `occurrence_ids`.
+#' @seealso [read_ylt()] to read a year loss table's file.
+#' @export
+#' @examples
+#' elt <- event_loss_table(rate = c(0.01, 0.05), mean = c(800, 200),
+#'                         sd_independent = c(200, 0), sd_correlated = c(100, 0),
+#'                         exposure = c(2000, 500))
+#' back <- elt_from_json(elt_to_json(elt))
+#' identical(back$columns, elt$columns)
+#' tabs <- unit_event_loss_tables(c("1", "2", "1"), c("A", "A", "B"),
+#'                                rate = c(0.01, 0.05, 0.01), mean = c(800, 200, 300),
+#'                                sd_independent = c(200, 0, 50), sd_correlated = c(100, 0, 40),
+#'                                exposure = c(2000, 500, 1000))
+#' elt_from_json(elt_to_json(tabs))$shared_events
+#' text <- ylt_to_json(c(2, 1, 2), c(5, 1, 7), slots = c(9, 1, 3), n_years = 4,
+#'                     labels = list(peril = c("wind", "quake", "wind")))
+#' ylt <- ylt_from_json(text)
+#' ylt$n_years
+#' ev <- do.call(event_set_from_ylt, c(ylt, list(n_sims = 8)))
+#' events(ev, 2)
+elt_to_json <- function(elt) {
+  cols <- elt$columns
+  if (inherits(elt, "unit_event_loss_tables")) {
+    return(rust_result(do.call(aggregate_unit_elt_to_json, unname(cols))))
+  }
+  if (!inherits(elt, "event_loss_table")) {
+    stop("elt must be an event_loss_table() or unit_event_loss_tables()", call. = FALSE)
+  }
+  rust_result(aggregate_elt_to_json(cols$rate, cols$mean, cols$sd_independent,
+                                    cols$sd_correlated, cols$exposure))
+}
+
+#' @rdname elt_to_json
+#' @export
+elt_from_json <- function(text) {
+  text <- as.character(text)
+  unit <- grepl('"format"\\s*:\\s*"risk_rs\\.unit_event_loss_tables"', text)
+  cols <- rust_result(aggregate_elt_from_json(text, unit))
+  if (unit) do.call(unit_event_loss_tables, cols) else do.call(event_loss_table, cols)
+}
+
+#' @rdname elt_to_json
+#' @export
+ylt_to_json <- function(years, losses, slots = NULL, times = NULL, labels = NULL,
+                        n_years = NULL, source_hash = NULL, losses_negative = FALSE,
+                        occurrence_ids = NULL) {
+  l <- label_columns(labels)
+  null_or <- function(x) if (is.null(x)) NULL else as.double(x)
+  rust_result(aggregate_ylt_to_json(
+    as.double(years), as.double(losses), null_or(slots), null_or(times), l$dims, l$values,
+    null_or(n_years), source_hash, isTRUE(losses_negative), occurrence_numbers(occurrence_ids)
+  ))
+}
+
+#' @rdname elt_to_json
+#' @export
+ylt_from_json <- function(text) {
+  r <- rust_result(aggregate_ylt_from_json(as.character(text)))
+  labels <- if (length(r$label_dims)) stats::setNames(r$label_values, r$label_dims)
+  list(years = r$years, losses = r$losses, slots = r$slots, times = r$times,
+       labels = labels, n_years = r$n_years, source_hash = r$source_hash,
+       occurrence_ids = r$occurrence_ids)
 }
 
 # The means-alone rule in Excel's spelling (#956).
@@ -1549,6 +1851,13 @@ elt_occurrence_pml <- function(elt, p) {
 #' @rdname event_loss_table
 #' @export
 simulate_elt <- function(elt, n_years, seed = 0) {
+  if (inherits(elt, "unit_event_loss_tables")) {
+    # The rolled table's draws split by unit (#1383).
+    r <- rust_result(do.call(aggregate_unit_elt_simulate,
+                             c(elt$columns, list(n_years = as.double(n_years),
+                                                 seed = as.double(seed)))))
+    return(list(events = event_set(ptr = r$events), ids = r$ids))
+  }
   r <- rust_result(do.call(aggregate_elt_simulate,
                            c(elt$columns, list(n_years = as.double(n_years),
                                                seed = as.double(seed)))))
@@ -1563,7 +1872,8 @@ simulate_elt <- function(elt, n_years, seed = 0) {
 #' a tie); with times on neither, `x`'s losses come first. Sums insured are
 #' kept when both sets carry them. Labels ([with_labels()]) are kept when
 #' either carries them: `x`'s dimensions, then `y`'s new ones, with `""` for
-#' a loss without a value in a dimension.
+#' a loss without a value in a dimension. Read the original streams from
+#' `provenance(total(merged))$sources` in merge order.
 #'
 #' @param x,y [event_set] objects.
 #' @returns An [event_set].

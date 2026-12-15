@@ -61,10 +61,15 @@ impl Case {
 
     fn passes(&self, got: f64) -> bool {
         let want = self.expected();
+        // References can legitimately include infinite support endpoints.
+        // A relative tolerance scaled by infinity would match any finite answer.
+        if !want.is_finite() || !got.is_finite() {
+            return got == want;
+        }
         let err = (got - want).abs();
         let abs_tol = self.number("abs_tol").unwrap_or(0.0);
         let rel_tol = self.number("rel_tol").unwrap_or(0.0);
-        got == want || err <= abs_tol || err <= rel_tol * want.abs()
+        err <= abs_tol || err <= rel_tol * want.abs()
     }
 
     fn describe(&self) -> String {
@@ -378,6 +383,9 @@ fn load_triangle(name: &str, columns: &[(&str, &str)]) -> Triangle {
     })
     .unwrap_or_else(|e| panic!("{name}: {e}"))
 }
+
+#[cfg(test)]
+mod nonfinite;
 
 #[cfg(test)]
 mod tests {

@@ -234,7 +234,6 @@ fn below_the_first_age_the_share_is_linear_from_zero() {
 #[test]
 fn the_conversion_keeps_its_kind_weight_and_errors() {
     let month = exponential();
-    // The same grain returns the pattern itself.
     assert_eq!(
         month
             .averaged_over_origins(Grain::Month, Grain::Month)

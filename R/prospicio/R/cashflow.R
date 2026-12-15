@@ -133,6 +133,12 @@ cashflow_dates <- function(x, name, commutation = FALSE) {
 #' [irr()] read them. `cashflow_trace()` gives every account line of one
 #' simulation.
 #'
+#' `cashflow_run_deal()` uses each simulation's premium from a deal in
+#' place of the terms' premium, including for collateral. Its loss ratio
+#' and total deduction rate come from [deal_cashflow_rates()]. Set
+#' `deduct_commission = TRUE` to apply deductions to collections. This
+#' credits commissions received by [deal_run_from_outwards()].
+#'
 #' Dates (`funding_dates`, `collateral_release`, `equity_release`) are
 #' `"monthly"`, `"quarterly"`, a number of months (an interval from month
 #' 0), several months, `list(months = ...)` or `list(every = n, first = m)`;
@@ -179,7 +185,8 @@ cashflow_dates <- function(x, name, commutation = FALSE) {
 #'   [tiered_fee()].
 #' @param fee_basis What the fee's tiers read: `"profit"`,
 #'   `"profit-over-premium"` or `"profit-over-capital"`.
-#' @returns `cashflow_terms()` a `cashflow_terms`; `cashflow_run()` a list
+#' @returns `cashflow_terms()` gives a `cashflow_terms`.
+#'   `cashflow_run()` and `cashflow_run_deal()` give a list
 #'   of `flows` (a matrix), `months` and, a value a simulation, `funded`,
 #'   `opening`, `released`, `distributed`, `fee`, `commutation` and
 #'   `paid_first` (whether the first nonzero investor flow is positive: the
@@ -258,6 +265,39 @@ cashflow_terms <- function(premium, commutation_month, written, earned, paid, re
   structure(list(ptr = ptr), class = "cashflow_terms")
 }
 
+#' Save and load cash flow terms
+#'
+#' `cashflow_terms_to_json()` writes [cashflow_terms()] as a versioned JSON
+#' document (format `risk_rs.cashflow_terms`): the premium, the commutation
+#' month, the monthly patterns, both requirements and every rule, the fee
+#' included, numbers bit for bit. `cashflow_terms_from_json()` reads it back
+#' through the same checks as [cashflow_terms()].
+#'
+#' @param terms A [cashflow_terms()].
+#' @param text A document written by `cashflow_terms_to_json()`.
+#' @returns `cashflow_terms_to_json()`: a single string.
+#'   `cashflow_terms_from_json()`: a `cashflow_terms`.
+#' @seealso [cashflow_terms()], [cashflow_patterns_to_json()].
+#' @export
+#' @examples
+#' terms <- cashflow_terms(100, 3, rep(1, 3), (1:3) / 3, (1:3) / 3,
+#'                         cashflow_requirement(c(outstanding = 1)), annual_yield = 0.04)
+#' text <- cashflow_terms_to_json(terms)
+#' back <- cashflow_terms_from_json(text)
+#' identical(cashflow_terms_to_json(back), text)
+#' identical(cashflow_run(back, 1.2)$flows, cashflow_run(terms, 1.2)$flows)
+cashflow_terms_to_json <- function(terms) {
+  if (!inherits(terms, "cashflow_terms")) stop("terms must be a cashflow_terms()")
+  terms$ptr$to_json()
+}
+
+#' @rdname cashflow_terms_to_json
+#' @export
+cashflow_terms_from_json <- function(text) {
+  structure(list(ptr = rust_result(Cashflow$from_json(as.character(text)))),
+            class = "cashflow_terms")
+}
+
 #' @export
 print.cashflow_terms <- function(x, ...) {
   cat(sprintf("<cashflow_terms> premium %s, commutation after %d months\n",
@@ -310,6 +350,17 @@ cashflow_run <- function(terms, u, commission = 0, months_requirement = NULL,
   }
   index <- if (is.null(pattern_index)) double() else as.double(pattern_index) - 1
   r <- rust_result(terms$ptr$run(u, commission, req, paid, n_patterns, index))
+  r$months <- seq_len(r$months) - 1
+  r
+}
+
+#' @rdname cashflow_terms
+#' @param deal A [deal_run()] with positive premiums.
+#' @export
+cashflow_run_deal <- function(terms, deal) {
+  if (!inherits(terms, "cashflow_terms")) stop("terms must be a cashflow_terms()")
+  if (!inherits(deal, "deal_run")) stop("deal must be a deal_run()")
+  r <- rust_result(terms$ptr$run_deal(deal$ptr))
   r$months <- seq_len(r$months) - 1
   r
 }
@@ -515,6 +566,123 @@ condition_on_paid <- function(u, premium, paid, share_paid,
                                               as.double(share_paid), match.arg(conditioning)))
   r$kept <- r$kept + 1
   r
+}
+
+class_pattern_matrix <- function(patterns) {
+  if (is.list(patterns) && !is.data.frame(patterns)) {
+    if (!all(vapply(patterns, is.numeric, logical(1))) || length(unique(lengths(patterns))) != 1) {
+      stop("patterns must be numeric vectors of one length", call. = FALSE)
+    }
+    patterns <- do.call(rbind, patterns)
+  }
+  if (!is.matrix(patterns) || !is.numeric(patterns)) {
+    stop("patterns must be a numeric matrix with a row a class, or a named list", call. = FALSE)
+  }
+  classes <- rownames(patterns)
+  if (is.null(classes) || anyNA(classes) || !all(nzchar(classes))) {
+    stop("patterns needs the name of each class", call. = FALSE)
+  }
+  patterns
+}
+
+class_patterns_incremental <- function(incremental) {
+  if (!is.logical(incremental) || length(incremental) != 1L || is.na(incremental)) {
+    stop("incremental must be TRUE or FALSE", call. = FALSE)
+  }
+  incremental
+}
+
+#' Written and earned patterns weighted by premium
+#'
+#' Class premiums determine each class's share of the written and earned
+#' amounts. [paid_patterns_by_class()] weights payments by simulated losses.
+#'
+#' @param premiums A named numeric vector of non-negative class premiums
+#'   with a positive total.
+#' @param written,earned Monthly shares for each premium class, as a numeric
+#'   matrix with named rows or a named list of numeric vectors. Class names
+#'   can appear in any order. Each class has as many months as `paid`.
+#'   A class can end before it earns its full premium.
+#' @param paid The cumulative paid pattern of the deal, passed through unchanged.
+#' @param incremental If `TRUE`, add each class's monthly written and earned
+#'   increments before weighting. Otherwise supply cumulative shares.
+#' @returns A list of three cumulative patterns, `written`, `earned` and
+#'   `paid`, for [cashflow_terms()].
+#' @export
+#' @examples
+#' premium_patterns_by_class(
+#'   c(a = 3, b = 1), list(a = c(1, 1), b = c(0, 1)),
+#'   rbind(b = c(0, 0.5), a = c(0.5, 1)), c(0, 1)
+#' )
+premium_patterns_by_class <- function(premiums, written, earned, paid, incremental = FALSE) {
+  if (!is.numeric(premiums) || !is.null(dim(premiums)) || is.null(names(premiums)) ||
+      anyNA(names(premiums)) || !all(nzchar(names(premiums)))) {
+    stop("premiums must be a numeric vector named by class", call. = FALSE)
+  }
+  if (!is.numeric(paid) || !is.null(dim(paid))) {
+    stop("paid must be a numeric vector", call. = FALSE)
+  }
+  written <- class_pattern_matrix(written)
+  earned <- class_pattern_matrix(earned)
+  rust_result(cashflow_premium_patterns_by_class(
+    names(premiums), as.double(premiums), rownames(written), as.double(t(written)),
+    rownames(earned), as.double(t(earned)), as.double(paid), class_patterns_incremental(incremental)
+  ))
+}
+
+#' Paid patterns from patterns by class of business
+#'
+#' The paid pattern of each simulation when each class pays its losses by
+#' its own pattern (#1344): the average of the class patterns weighted by
+#' each class's share of the simulation's loss. If class `c` has loss `L_c`
+#' in a simulation and has paid the share `p_c(t)` by the end of month `t`,
+#' the simulation has paid `sum(L_c * p_c(t))`, so its pattern is
+#' `sum(L_c * p_c(t)) / sum(L_c)`. That is exact, since payments are linear
+#' in the losses.
+#'
+#' The result is the `paid_patterns` of [cashflow_run()], whose `u` must then
+#' be each simulation's total loss over the classes divided by the terms'
+#' premium.
+#'
+#' @param losses A [predictive_distribution] with a simulation a row, as
+#'   [attritional_losses()] gives them. The columns that share a label on
+#'   `dim` are one class and are added. A class's loss must not be negative
+#'   in a simulation. A class whose columns cancel has no loss there: one
+#'   with several columns whose total is within `n * eps` times the sum of
+#'   the columns' sizes of zero, on either side (`n` its number of columns,
+#'   `eps` 2.2e-16). Columns of 0.3, -0.1 and -0.2 add to -2.8e-17 in
+#'   floating point and are no loss, not a negative one; a true net loss of
+#'   that size is taken as no loss too.
+#' @param patterns Each class's monthly cumulative paid pattern: a matrix
+#'   with a row a class, named by the class's label (`rownames`), and a
+#'   column a month, or a named list of numeric vectors of one length. Each
+#'   pattern is non-decreasing and all end at the same share.
+#' @param fallback_weights One weight per class in the order of `patterns`,
+#'   for a simulation whose total loss is zero, which has no pattern by the
+#'   formula: the premiums, say. Finite, not negative and not all zero.
+#' @param dim The dimension of `losses` that holds the class.
+#' @param incremental If `TRUE`, supply monthly paid increments by class.
+#'   Their cumulative patterns must be non-decreasing with the same final share.
+#' @returns A matrix with a row a simulation, in the simulations' order, and
+#'   a column a month.
+#' @seealso [cashflow_run()].
+#' @export
+#' @examples
+#' losses <- predictive_distribution(rbind(c(100, 0), c(100, 100), c(0, 0)),
+#'                                   data.frame(class = c("motor", "liability")))
+#' patterns <- rbind(motor = c(0.5, 1), liability = c(0.2, 1))
+#' paid_patterns_by_class(losses, patterns, fallback_weights = c(3, 1))
+paid_patterns_by_class <- function(losses, patterns, fallback_weights, dim = "class",
+                                   incremental = FALSE) {
+  if (!inherits(losses, "prospicio::predictive_distribution")) {
+    stop("losses must be a predictive_distribution", call. = FALSE)
+  }
+  patterns <- class_pattern_matrix(patterns)
+  if (!is.numeric(fallback_weights)) stop("fallback_weights must be numeric", call. = FALSE)
+  rust_result(cashflow_paid_patterns_by_class(
+    losses@ptr, as.character(dim), rownames(patterns), as.double(t(patterns)),
+    as.double(fallback_weights), class_patterns_incremental(incremental)
+  ))
 }
 
 #' Actual against expected paid loss of a bound deal

@@ -40,17 +40,38 @@ Terms:
 - The **origin** (accident year) is the year in which the losses occurred.
 - The **development age** is the number of months from the start of the origin
   year. Age 12 on accident year 2021 is the valuation date December 2021.
-- A **triangle** holds one cumulative value for each origin and age. You observe
-  only the upper-left part.
-- The **reserve** is the **ultimate** (the final cost of the origin) minus the
-  amount paid to date.
+- A **triangle** holds one cumulative value for each origin and age (for
+  example `paid`, or `reported` / `incurred`, where reported equals paid plus
+  case outstanding). You observe only the upper-left part; its rightmost
+  observed value in each row is the **latest diagonal** of the fitted column.
+- The **reserve** (`fit@reserve`, `fit@total_reserve`) is always the
+  **ultimate** (the final cost of the origin) minus the latest diagonal of
+  the **fitted column**:
+  - On a **paid** column, `ultimate - paid` is **total unpaid claims** (case
+    outstanding plus IBNR).
+  - On a **reported** (incurred) column, `ultimate - reported` is **IBNR**
+    (including development on known claims, IBNER); add case outstanding
+    (`reported - paid`) to obtain total unpaid.
+  - For a common ultimate, **case outstanding** (`reported - paid`) reconciles
+    the two: `total unpaid = ultimate - paid = case outstanding + IBNR`. For
+    example, if paid is 600, reported is 750 (case outstanding 150) and
+    ultimate is 1,000, a paid fit gives `reserve = 400` (total unpaid), a
+    reported fit gives `reserve = 250` (IBNR), and `150 + 250 = 400`. Section
+    2 of [`reserving-friedland.qmd`](reserving-friedland.qmd) shows this checked
+    on U.S. Industry Auto (reported 543,481,587, paid 498,050,368, case
+    outstanding 45,431,219; at reported-development ultimate 569,172,456, IBNR
+    is 25,690,869 and total unpaid is 71,122,088 = 45,431,219 + 25,690,869).
 - A **link ratio** is the growth of an origin from one age to the next. An
   **age-to-age factor** is an average of the link ratios across origins. A
   **tail factor** gives the development after the oldest age.
-- An **increment** is the amount paid in one cell.
-- **Bornhuetter-Ferguson (BF)**, **Benktander** and **Cape Cod** mix the data
-  with an **a priori**: an expected loss ratio that you set before you look at
-  the triangle.
+- An **increment** is the change in the fitted column in one cell (the amount
+  paid in a paid triangle, or incremental reported claims in a reported
+  triangle).
+- **Expected loss**, **Bornhuetter-Ferguson (BF)** and **Benktander** use a
+  user-selected **expected loss ratio (ELR)** (`apriori`), set outside the
+  triangle before fitting. **Cape Cod** uses the same BF remaining-development
+  formula, but **estimates** its ELR from the triangle's own observed claims,
+  exposure (premium) and development pattern ("used-up" exposure).
 - **Over-dispersed Poisson (ODP)**: the variance of each increment is a scale
   times its mean. **CV**: standard error over mean.
 - **Claims development result (CDR)**: the opening ultimate minus the ultimate
@@ -77,16 +98,16 @@ Terms:
 |---|---|---|---|
 | Mature book, stable pattern, you need a best estimate | Chain ladder | `chain_ladder()` | Uses only the triangle. Assumes that the pattern is stable |
 | You also need a standard error, with no distribution assumed | Mack | `mack()` | Chain ladder plus Mack's formula, split into process and parameter risk |
-| Young origins whose few payments give little information | Bornhuetter-Ferguson | `bornhuetter_ferguson(apriori =)` | Reserves only the share of a prior that is still to develop |
-| A plan loss ratio exists, but you want the data to have more weight | Benktander | `benktander(apriori =, n_iters = 2)` | Repeats Bornhuetter-Ferguson and moves toward the chain ladder |
-| No plan loss ratio that you trust, but you have premium | Cape Cod | `cape_cod(trend =, decay =)` | Estimates the loss ratio from the triangle |
-| An origin with no paid amount yet | Expected loss | `expected_loss(apriori =)` | The prior alone, ignores the data |
+| Young origins whose few payments give little information | Bornhuetter-Ferguson | `bornhuetter_ferguson(apriori =)` | Projects remaining development from a user-selected ELR prior |
+| A plan loss ratio exists, but you want the data to have more weight | Benktander | `benktander(apriori =, n_iters = 2)` | Repeats Bornhuetter-Ferguson from a user-selected ELR prior and moves toward the chain ladder |
+| No plan loss ratio that you trust, but you have premium | Cape Cod | `cape_cod(trend =, decay =)` | Estimates the ELR from the triangle's experience, exposure and development, then applies BF |
+| An origin with no paid or reported amount yet | Expected loss | `expected_loss(apriori =)` | Uses the user-selected ELR prior alone, ignores the triangle data |
 | Few ages, you need a smooth pattern to compare with the chain ladder | Clark growth curve | `clark_ldf(curve =, max_age =)`, `clark_cape_cod()` | One curve for all cells. Set `max_age` where development stops |
 | Development continues after the oldest age | Tail factor | `tail =` on `chain_ladder()`, `mack()`, the expected-loss methods and the two bootstraps | A constant, or a curve fitted to the factors |
-| You need the projected cells, not only the ultimate | Completed triangle | `completed(fit, tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
+| You need projected future cells in addition to the ultimate | Completed triangle | `completed(fit, tri, "paid")` | The observed cells, then each origin's projected path to its ultimate, with each cell's range from a distribution |
 | A distribution of the reserve, ODP assumptions | ODP bootstrap | `odp_bootstrap()` | Resamples residuals, draws gamma process error |
 | A distribution that agrees with the standard error of Mack | Mack bootstrap | `mack_bootstrap()` | Same variance structure as Mack, simulated |
-| A posterior with a prior on the development or origin effects | Bayesian ODP | `bayes_odp()` | Posterior predictive reserve by NUTS |
+| A posterior with a prior on the development or origin effects | Bayesian ODP | `bayes_odp()` | Samples model parameters with NUTS, then simulates posterior predictive reserves conditional on those draws |
 | Premium, 10 or more years, positive cells, a prior on the loss ratio | Meyers CRC or CSR | `meyers(model =)` | Log-normal ultimates with a prior on the loss ratio |
 | One-year risk of the chain ladder, no simulation | Merz-Wuthrich | `claims_development_result(mack())` | Closed form. Volume-weighted factors, no tail, one segment |
 | One-year risk of chain ladder, BF, Benktander, Cape Cod or expected loss, with a tail or another grain | Simulated one-year view | `mack_one_year()`, `odp_one_year()` | Re-reserves each simulation |
@@ -240,6 +261,15 @@ youngest ultimate rises from 1,068 to 1,245. The paid triangle does not show the
 change. When paid and incurred disagree like this, ask the claims department
 before you select either.
 
+Read `fit@reserve` according to the fitted column: on `"paid"` it is total
+unpaid (`ultimate - paid`, which already includes case reserves), while on
+`"incurred"` (reported) it is IBNR (`ultimate - reported`, including
+development on known claims). To get total unpaid from an incurred fit, add
+case outstanding (`reported - paid`) or subtract paid from `fit@ultimate`;
+never add case reserves to a paid fit's `reserve`. See section 2 of
+[`reserving-friedland.qmd`](reserving-friedland.qmd) for the worked
+reconciliation on U.S. Industry Auto.
+
 ## 2. Chain ladder: the default
 
 **What it is.** Each age-to-age factor is an average of the link ratios at that
@@ -309,7 +339,7 @@ regression 1538
 The three differ by less than 5 in 1,540. They differ more when one origin has
 an outlying link ratio: then compare all three.
 
-**Pitfalls.** The chain ladder assumes that the next diagonal develops like the
+**Cautions.** The chain ladder assumes that the next diagonal develops like the
 last ones. A change in claims handling or case reserving makes this false, and
 the chain ladder does not show it. The diagonal backtest (section 9) can.
 
@@ -437,8 +467,9 @@ and adds its standard error, in two parts:
 **Use it when** a mean and a standard deviation are sufficient (a reserve
 range, a CV).
 
-**Do not use it when** you need a quantile of the reserve. A standard error is
-not a distribution. For the 99.5% reserve, use a bootstrap (section 6).
+**Do not use it when** you need a quantile of the reserve. Mack provides only a
+mean and standard error rather than a full distribution. For the 99.5% reserve,
+use a bootstrap (section 6).
 
 ```{r}
 #| label: mack
@@ -493,17 +524,19 @@ Parameter risk exceeds process risk. A tail changes the standard error more
 error. By default, Mack extrapolates both from the factors; `tail_sigma =` and
 `tail_std_err =` replace them.
 
-## 4. Methods that use an a priori: BF, Benktander, Cape Cod, expected loss
+## 4. Prior and exposure-based methods: BF, Benktander, Cape Cod, expected loss
 
-The chain ladder gives full weight to the latest cell. These methods mix it with
-a **prior** ultimate: the expected loss ratio times the exposure.
+The chain ladder gives full weight to the latest cell. Expected loss,
+Bornhuetter-Ferguson and Benktander combine the triangle with a user-selected
+expected loss ratio (ELR) times the exposure. Cape Cod estimates that ELR from
+the triangle's own experience, exposure and development pattern.
 
-| Method | Ultimate | Prior | Trust the data |
+| Method | Ultimate | ELR source | Trust the data |
 |---|---|---|---|
-| `expected_loss(apriori =)` | prior | given | not at all |
-| `bornhuetter_ferguson(apriori =)` | latest + prior x (1 - 1 / cdf) | given | in what is already paid |
-| `benktander(apriori =, n_iters =)` | BF repeated `n_iters` times | given | grows with `n_iters` |
-| `cape_cod(trend =, decay =)` | BF with a prior estimated from the triangle | estimated | in what is already paid |
+| `expected_loss(apriori =)` | prior | user-selected ELR | not at all |
+| `bornhuetter_ferguson(apriori =)` | latest + prior x (1 - 1 / cdf) | user-selected ELR | in what is observed to date |
+| `benktander(apriori =, n_iters =)` | BF repeated `n_iters` times | user-selected ELR | grows with `n_iters` |
+| `cape_cod(trend =, decay =)` | BF with an estimated ELR | estimated from triangle, exposure and development | in what is observed to date |
 
 ```{r}
 #| label: methods
@@ -535,10 +568,12 @@ already paid). The real difference is the youngest origin, 2024: 730 for the
 chain ladder, 655 to 678 with a prior, 622 for expected loss. That is the
 actuarial judgment you must make.
 
-**Bornhuetter-Ferguson (BF).** The reserve is the prior ultimate times the
-share still to develop. The paid amount to date does not change the reserve
-(only the pattern does). This protects against an unusual first cell, but also
-ignores a good or bad one.
+**Bornhuetter-Ferguson (BF).** The projected remaining development (`reserve`)
+is the user-selected prior ultimate times the share still to develop
+(`1 - 1 / cdf`). The latest observed value (paid here, or reported on a
+reported triangle) does not change that remaining amount (only the pattern
+does). This protects against an unusual first cell, but also ignores a good or
+bad one.
 
 **Use BF when** the origin is young or the pattern is volatile, and the prior
 comes from outside the triangle (a plan, pricing, a benchmark). **Do not use BF
@@ -569,10 +604,11 @@ default is 1 (BF). Use `n_iters = 2`, Benktander's own choice, which is near the
 credibility-optimal mix of BF and the chain ladder (Mack 2000). If you want more
 steps, use the chain ladder.
 
-**Cape Cod** needs no plan loss ratio. It estimates the loss ratio from the
-triangle: the paid amount to date divided by the exposure that has developed.
-`trend` adjusts each year's ratio by an annual rate to the valuation date. A
-`decay` below 1 gives more weight to nearby years. Use `decay = 1` and
+**Cape Cod** needs no user-selected plan loss ratio. It estimates the ELR from
+the triangle's observed claims (paid or reported) divided by the used-up
+exposure (exposure times the developed share `1 / cdf`), then applies the BF
+formula. `trend` adjusts each year's ratio by an annual rate to the valuation
+date. A `decay` below 1 gives more weight to nearby years. Use `decay = 1` and
 `trend = 0` only if the years are exchangeable, which they rarely are in a
 changing market.
 
@@ -690,8 +726,8 @@ plan                  0.700  0.700  0.690  0.680  0.670  0.660  0.650
 The chain ladder puts 2023 and 2024 at 0.761 and 0.780, above all earlier years
 (0.67 to 0.73) and far above the plan. Either the business became worse, or the
 first cells of the young origins are high and the chain ladder multiplies them
-by its largest factors. This question, not the arithmetic, decides between the
-chain ladder and BF for those two years.
+by its largest factors. That underwriting and claims question decides between
+the chain ladder and BF for those two years.
 
 ## 5. Clark: a growth curve instead of factors
 
@@ -771,11 +807,11 @@ The curves miss the last two factors (log-logistic 1.069 and 1.052, triangle
 cannot bend enough for this pattern, so it puts too much development after 84
 months (the log-logistic curve says that only 63% is paid at 84 months).
 
-On a triangle this mature, use Clark as a comparison, not as the booked method.
+On a triangle this mature, use Clark as a comparison rather than the booked method.
 Use it when the triangle has few ages and the factors are too noisy to read one
 by one. Set `max_age` to the age at which you think that development stops.
 
-## 6. When you need a distribution, not a number
+## 6. Predictive reserve distributions
 
 The methods above give a mean and at most a standard error. A 99.5% capital
 figure, an adverse development cover, a risk margin and a reserve range need a
@@ -847,7 +883,7 @@ default and give `fit@reserves`, a joint distribution by origin with `mean()`,
 `quantile(x, p)`, `variance()`, `TVaR(x, p)` and `total()`.
 
 **Read the tail carefully.** A 99.5% quantile from 10,000 simulations uses the
-worst 50 of them. Run again with other seeds to see the simulation error:
+worst 50 of them. Repeat the simulation to measure variation between runs:
 
 ```{r}
 #| label: seeds
@@ -868,7 +904,7 @@ gt(seeds, rowname_col = "seed") |>
 3  1,890  1,984
 ```
 
-The seeds move the 99.5% by less than 10, far less than the 100 between the two
+Across runs the 99.5th percentile varies by less than 10, far less than the 100 between the two
 models. The large errors are in no bootstrap: seven years of residuals are a
 small sample from which to learn a tail shape, and model error (the choice of
 method and tail, an inflation shock) adds to it. Treat a 99.5% from a triangle
@@ -898,7 +934,7 @@ The tail raises the lifetime mean to 1,660 (the plug-in chain ladder with that
 tail gives 1,657.5) and the standard deviation to 191. The one-year mean is
 about zero and its standard deviation is 130, against 127.2 without a tail (section 7).
 
-Pitfall: an estimated tail that the ODP refits on its pseudo factors is
+Caution: an estimated tail that the ODP refits on its pseudo factors is
 sometimes exactly 1. The ODP bootstrap with `tail_log_linear()` is therefore
 less stable than a constant with a standard error (the finding
 [`bootstrap-tail-parameter-error.md`](../../knowledge/findings/bootstrap-tail-parameter-error.md)).
@@ -949,10 +985,11 @@ simulations: fit with `cells = TRUE`, or set `cell_levels` before the fit.
 ### Bayesian models
 
 **`bayes_odp()`** puts normal priors on the log-scale origin and development
-effects of the same ODP model. It samples the posterior with NUTS and gives the
-posterior predictive distribution of the reserve. The priors are on the
-log-scale effects, not on an ultimate or a loss ratio, so they are hard to state
-from actuarial judgment. `intercept_sd`, `origin_sd` and `development_sd` set
+effects of the same ODP model. It samples the model parameters with NUTS and
+simulates the posterior predictive reserve distribution conditional on those
+parameter draws. Because the priors act on log-scale effects rather than
+directly on an ultimate or loss ratio, they are harder to set from actuarial
+judgment. `intercept_sd`, `origin_sd` and `development_sd` set
 their widths (10 by default). It takes a cumulative triangle with no tail and no
 exposure column.
 
@@ -1237,9 +1274,9 @@ as `prior x (1 / cdf(k + 1) - 1 / cdf(k))`, with the age-to-ultimate factors
 A reserve distribution is a `predictive_distribution`, the type that the
 pricing guides use, so it goes directly into a reinsurance structure.
 
-- **Capital.** `quantile(reserves, 0.995)` is the 99.5% reserve, not the
-  capital: the capital is the amount by which it exceeds the mean (or the booked
-  reserve). `TVaR(reserves, 0.995)` is the tail value at risk. For a one-year
+- **Capital.** `quantile(reserves, 0.995)` is the 99.5% reserve; capital is the
+  amount by which that quantile exceeds the mean (or the booked reserve).
+  `TVaR(reserves, 0.995)` is the tail value at risk. For a one-year
   standard, the capital is `-quantile(cdr, 0.005)`.
 - **Adverse development cover (ADC).** A stop-loss layer on the total reserve.
   `apply_tower()` on a reserve distribution treats the total of each simulation
@@ -1308,8 +1345,8 @@ functions do both:
    on the capital, which falls with the share of the loss still unpaid. Give it
    the same cost of capital or distortion as step 1.
 
-A reserve on the books needs its run-off pattern from the valuation date, not
-the pattern of a new origin. Make it from the paid chain ladder: for each
+An existing reserve needs its run-off pattern from the valuation date rather
+than the pattern of a new origin. Make it from the paid chain ladder: for each
 calendar year `j` after the valuation, add the expected payments of all origins,
 `ultimate x (1 / cdf(k + j) - 1 / cdf(k + j - 1))` (`cdf(k)` is the factor at
 the current age of the origin), divide by the total reserve, and give the times
@@ -1373,8 +1410,8 @@ discount factor by origin: 1 0.985 0.976 0.969 0.962 0.956 0.948
 ```
 
 Each simulation is discounted on its own timing and the origins are then
-summed, so the 99.5% of the discounted total is read from the discounted
-draws, not by scaling the undiscounted 99.5%. The oldest origins pay sooner
+summed, so the 99.5% of the discounted total is read directly from the
+discounted draws rather than by scaling the undiscounted 99.5% quantile. The oldest origins pay sooner
 and are discounted less. Payments at the end of each period are half a period
 later than at the middle, so they are discounted more.
 
@@ -1418,7 +1455,7 @@ the expected loss is that less the expected loss, `-mean(cdr)`, so
 `mean(cdr) - quantile(cdr, 0.005)`. It can be brought to the cost of capital as
 an amount, which is how a risk margin in the manner of Solvency II's is built
 on the lifetime run-off (an approximation in the spirit of EIOPA's
-proportional run-off simplification, not a full Solvency II calculation:
+proportional run-off simplification rather than a full Solvency II calculation:
 it runs on the one segment's reserve risk alone, at this curve).
 
 ```{r}

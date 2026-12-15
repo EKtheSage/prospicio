@@ -13,7 +13,9 @@ bootstrap_se(
   tvar_levels = c(99, 99.5, 99.6, 99.8, 99.9, 99.99),
   sd_multiples = c(1, 2, 3),
   quantile = "inverted_cdf",
-  tvar = "exact"
+  tvar = "exact",
+  var_excess_levels = double(),
+  tvar_excess_levels = double()
 )
 }
 \arguments{
@@ -32,7 +34,7 @@ components share each replicate's draw.}
 kind as \code{x}: a vector for a vector, a list with the same names for a
 list, a \link{predictive_distribution} with the same components for one.}
 
-\item{tvar_levels, sd_multiples, quantile, tvar}{As for \code{\link[=statistics]{statistics()}}.}
+\item{tvar_levels, sd_multiples, quantile, tvar, var_excess_levels, tvar_excess_levels}{As for \code{\link[=statistics]{statistics()}}.}
 }
 \value{
 For draws or a \link{sampled}, a named numeric vector of standard

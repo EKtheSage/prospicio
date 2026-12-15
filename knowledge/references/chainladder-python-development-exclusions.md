@@ -19,6 +19,9 @@ sources:
   - id: test
     resource: ../validation/tests/reserving_averages.rs
     title: Validation test of the averages against chainladder-python, R and the books
+  - id: links
+    resource: ../validation/tests/reserving_link_exclusions.rs
+    title: Validation test of the link ratios left out by name, decision 40
 ---
 
 # Use
@@ -77,8 +80,38 @@ relative 1e-9.[^test] Read and checked on 2026-10-18.[^design]
 * **No geometric average.** Neither library has one. prospicio's
   `Average::Geometric` is checked against Friedland's printed geometric
   average of the latest 4 years instead.
+* **`drop` and `drop_valuation`.** `drop=('1982', 12)` zeroes the weight of
+  origin 1982's link that starts at 12 months, the link from 12 to 24.
+  `drop_valuation='1988'` zeroes the weight of every link whose *starting*
+  cell is valued at the end of 1988 (`_drop_valuation` takes the cells'
+  valuations and drops the last column), so it leaves out the development
+  from the 1988 diagonal to the 1989 one, not the links that end on 1988.
+  On RAA, `drop=('1982', 12)` gives the factor 2.816738 and the total
+  reserve 51,014.77, and `drop_valuation='1988'` the factors 2.857994,
+  1.544686, 1.297522, ... and 53,631.34. prospicio's
+  `LinkExclusion::Link` and `LinkExclusion::Valuation` follow both
+  readings.[^links]
+* **The drops rank without the named exclusions.** `_drop_adjustment`
+  multiplies the weights of `drop` and `drop_valuation` by those of
+  `drop_high` and `drop_low`, which rank the link ratios `n_periods` keeps,
+  the ones dropped by name included. With `drop=('1982', 12)` (RAA's
+  highest link ratio at 12 months) and `drop_high=1`, the factor at 12 is
+  2.816738, the same as with the drop alone: the two remove the same link.
+  prospicio ranks only the link ratios still kept after the named
+  exclusions, so there the second highest goes too.[^links]
+* **R needs a link at every age.** R ChainLadder 0.2.21's
+  `MackChainLadder(weights = W)` stops with "lm object does not have a
+  proper 'qr' component" when the weights leave an age with no link ratio
+  (on RAA, every link that starts on the 1989 diagonal, which holds the
+  oldest age's only link). prospicio reports an `Error::Factor` there.
+  Its `Mack.S.E` also reads the weights of the projected cells: a 0 there
+  makes the standard errors `Inf` (seen on RAA with one link or one origin left out), so a weight matrix should keep 1 off the
+  observed links; an age left with one link (the 1988 diagonal on RAA) still gives `Inf`. `reserving_averages_r.R` sets them to 0, and 150 of its 165
+  standard error rows are `Inf`, which the parity check's relative
+  tolerance passes whatever the result; that the zero weights cause them there is inferred, not confirmed.[^links]
 
 [^design]: Design note, reserving v0.2, decision 13, averages over the latest periods, excluding high and low, and geometric
 [^python]: chainladder-python reference generator for the averages
 [^r]: R ChainLadder reference generator for Mack under exclusion weights
 [^test]: Validation test of the averages against chainladder-python, R and the books
+[^links]: Validation test of the link ratios left out by name, `validation/tests/reserving_link_exclusions.rs` (decision 40, issue #1387); chainladder-python 0.10.1 run by hand on 2026-12-11

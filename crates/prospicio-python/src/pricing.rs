@@ -2608,6 +2608,61 @@ impl PyCatBond {
         self.inner.trigger().index(&values).map_err(to_py)
     }
 
+    /// The principal.
+    #[getter]
+    fn principal(&self) -> f64 {
+        self.inner.principal_amount()
+    }
+
+    /// The term in years.
+    #[getter]
+    fn term_years(&self) -> usize {
+        self.inner.term_length()
+    }
+
+    /// The bond as a versioned JSON document (format ``risk_rs.cat_bond``):
+    /// its trigger, tranche, principal and term, numbers bit for bit.
+    /// ``from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.reinsurance import CatBond
+    /// >>> bond = CatBond("parametric", 0.1, 0.9, weights=[1.0, 0.5],
+    /// ...                payout=[(30.0, 0.0), (60.0, 1.0)], principal=50.0, term_years=2)
+    /// >>> back = CatBond.from_json(bond.to_json())
+    /// >>> back.to_json() == bond.to_json(), back.index([45.0, 60.0])
+    /// (True, 1.0)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Reads a document written by ``to_json``.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// CatBond
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For malformed JSON, another format, a ``format_version`` other
+    ///     than 1, an unknown trigger or basis, or a bond the constructor
+    ///     refuses.
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: prospicio_pricing::ils::CatBond::from_json(text).map_err(to_py)?,
+        })
+    }
+
     fn __repr__(&self) -> String {
         let t = self.inner.tranche();
         format!(

@@ -149,6 +149,11 @@ impl Severity for Exponential {
     fn third_moment(&self) -> Option<f64> {
         Some(6.0 * self.mean.powi(3))
     }
+
+    /// `24 θ⁴`.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(24.0 * self.mean.powi(4))
+    }
 }
 
 #[cfg(test)]

@@ -50,6 +50,7 @@ pub mod cashflow;
 pub mod casualty;
 pub mod classical;
 pub mod credibility;
+mod document;
 pub mod earned;
 pub mod emod;
 pub mod experience;
@@ -66,3 +67,6 @@ pub mod retro;
 pub mod returns;
 pub mod risk_load;
 pub mod tower;
+
+/// Version of this crate as compiled into the running program.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 
 use prospicio_aggregate::{DefaultFactor, Layer, Panel, Reinsurer, Tower, simulate_events};
+use prospicio_pricing::book::DealRun;
 use prospicio_prob::statistics::{QuantileMethod, TvarMethod, sample_moments};
 use prospicio_prob::{Empirical, KeyValue, PanjerClass, PredictiveDistribution, Provenance};
 
@@ -21,7 +22,7 @@ use crate::aggregate::percent;
 use crate::cat::{methods, probabilities, years as ylt_years};
 use crate::pricing::{Result, amount, scalar, severity};
 use crate::reserving::{count as whole_count, number, seed, text_option};
-use crate::sheet::{Grid, Value, position};
+use crate::sheet::{Grid, Value, arguments, position};
 
 fn err(e: prospicio_core::Error) -> String {
     e.to_string()
@@ -953,47 +954,57 @@ fn format_predictive(
 
 /// Applies a reinsurance tower to simulated years on the sheet:
 /// `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times], [hours],
-/// [output], [probabilities], [quantile])`.
+/// [output], [probabilities], [quantile], [occurrence_ids])`.
 ///
 /// With `years` omitted, `losses` is one annual gross loss per simulated year
 /// (`Tower::apply_annual`). With `years` given, `(years, losses)` is a year
 /// loss table of occurrences (`YearLossTable` + `Tower::apply`), with
-/// optional `n_years`, `times` and `hours`. `output` defaults to `"years"`
+/// optional `n_years`, `times` and `hours`, or `occurrence_ids` (#1383),
+/// whose shared ids make several losses one occurrence to each layer, its
+/// recovery split back pro rata. `output` defaults to `"years"`
 /// (the spilled year-by-year table that feeds `PRO.CAP.PANEL.APPLY`);
 /// `"summary"` returns each component's mean, SD, CV, min, max, VaR and TVaR.
 pub fn tower_apply(args: &[Grid]) -> Result<Grid> {
-    let tower = parse_tower(&args[1])?;
-    let out = output_option(&args[6], Output::Years)?;
-    let probs = probabilities(&args[7])?;
-    let (q, t) = methods(&args[8])?;
+    let [
+        losses,
+        layers,
+        years,
+        n_years,
+        times,
+        hours,
+        output,
+        probs,
+        quantile,
+        ids,
+    ] = arguments(args);
+    let tower = parse_tower(layers)?;
+    let out = output_option(output, Output::Years)?;
+    let probs = probabilities(probs)?;
+    let (q, t) = methods(quantile)?;
     let n_comp = tower_component_count(&tower)?;
 
-    let pd = if args[2].is_blank() {
-        if !args[3].is_blank() || !args[4].is_blank() || !args[5].is_blank() {
+    let pd = if years.is_blank() {
+        if !n_years.is_blank() || !times.is_blank() || !hours.is_blank() {
             return Err(
                 "n_years, times and hours apply to a year loss table: give years with losses"
                     .into(),
             );
         }
-        let annual = series(&args[0], "losses")?;
+        if !ids.is_blank() {
+            return Err("occurrence_ids apply to a year loss table: give years with losses".into());
+        }
+        let annual = series(losses, "losses")?;
         if out == Output::Years {
             check_years_spill(annual.len(), n_comp)?;
         }
         tower.apply_annual(&annual).map_err(err)?
     } else {
         if out == Output::Years
-            && let Some(n_years_est) = ylt_year_count_estimate(&args[2], &args[3])
+            && let Some(n_years_est) = ylt_year_count_estimate(years, n_years)
         {
             check_years_spill(n_years_est, n_comp)?;
         }
-        let (events, _) = ylt_years(
-            &args[2],
-            &args[0],
-            &args[3],
-            &args[4],
-            &args[5],
-            &Grid::missing(),
-        )?;
+        let (events, _) = ylt_years(years, losses, n_years, times, hours, &Grid::missing(), ids)?;
         if out == Output::Years {
             check_years_spill(events.n_sims(), n_comp)?;
         }
@@ -1038,6 +1049,72 @@ pub fn tower_sim(args: &[Grid]) -> Result<Grid> {
     .map_err(err)?;
     let pd = tower.apply(&events).map_err(err)?;
     format_predictive(&pd, out, "Layer", &probs, q, t)
+}
+
+/// `PRO.CAP.TOWER.INVESTOR(tower_result, layers, gross_premium, [patterns],
+/// [requirement], [commutation_requirement])`. A gross premium gives the
+/// investor's amounts. A cash-flow terms block in its place also gives
+/// the rates and monthly flows, taking its premium as the gross amount.
+pub fn tower_investor(args: &[Grid]) -> Result<Grid> {
+    let tower = parse_tower(&args[1])?;
+    let (gross, terms) = if args[2].as_scalar().is_some() {
+        if args[3..].iter().any(|g| !g.is_blank()) {
+            return Err(
+                "give the cash flow terms block in place of gross_premium for monthly flows".into(),
+            );
+        }
+        (number(&args[2], "gross_premium")?, None)
+    } else {
+        let (terms, _) = crate::cashflow::deal(&args[2], &args[3], &args[4], &args[5])?;
+        (terms.premium, Some(terms))
+    };
+    // Two amounts and, for the cash-flow view, two rates and T months.
+    // Check the exact width including the commission lines before running.
+    let width = 2 + terms.as_ref().map_or(0, |t| 2 + t.commutation_month);
+    let result = parse_tower_result_with_guard(&args[0], YearsSpillGuard::Fixed(width))?;
+    let columns = tower.investor_columns(&result, gross).map_err(err)?;
+    let n = result.n_sims();
+    let width = width + columns.deductions.len();
+    check_years_spill(n, width)?;
+    if width + 1 > 16_384 {
+        return Err("investor flows exceed Excel's 16384 columns".into());
+    }
+    let mut header = vec![
+        Value::from("Year"),
+        Value::from("Premium"),
+        Value::from("Loss"),
+    ];
+    header.extend(
+        columns
+            .deductions
+            .iter()
+            .map(|line| Value::Text(line.name.clone())),
+    );
+    let mut rows = Vec::with_capacity(n + 1);
+    rows.push(header);
+    for j in 0..n {
+        let mut row = Vec::with_capacity(width + 1);
+        row.extend([(j + 1) as f64, columns.premium[j], columns.loss[j]].map(Value::Number));
+        row.extend(
+            columns
+                .deductions
+                .iter()
+                .map(|line| Value::Number(line.values[j])),
+        );
+        rows.push(row);
+    }
+    if let Some(terms) = terms {
+        let deal = DealRun::from_columns("investor", columns).map_err(err)?;
+        let (u, commission) = deal.cashflow_rates().map_err(err)?;
+        let flows = terms.run_deal(&deal).map_err(err)?;
+        rows[0].extend([Value::from("Loss ratio"), Value::from("Commission rate")]);
+        rows[0].extend((0..flows.months()).map(|t| Value::Text(format!("Month {t}"))));
+        for (j, f) in flows.flows().chunks_exact(flows.months()).enumerate() {
+            rows[j + 1].extend([Value::Number(u[j]), Value::Number(commission[j])]);
+            rows[j + 1].extend(f.iter().copied().map(Value::number));
+        }
+    }
+    Ok(Grid::from_rows(rows))
 }
 
 /// Applies a counterparty reinsurer `Panel` to a simulated-year tower result

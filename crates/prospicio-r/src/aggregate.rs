@@ -80,31 +80,69 @@ impl Counting for AnyCount {
 }
 
 pub(crate) fn compound_list(r: &CompoundReport) -> List {
+    compound_report(r, None)
+}
+
+fn compound_report(r: &CompoundReport, size: Option<&prospicio_aggregate::GridSize>) -> List {
     let method = match r.method {
         CompoundMethod::Panjer => "panjer",
         CompoundMethod::Fft => "fft",
     };
-    list!(
-        method = method,
-        points = r.points as f64,
-        tail_mass = r.tail_mass,
-        aliasing_error = r.aliasing_error,
-        expected_mean = r.expected_mean,
-        grid_mean = r.grid_mean,
-        mean_error = r.mean_error()
-    )
+    // Keep the original fields first, including sizing at position 8 for compound_auto.
+    let mut fields: Vec<(&str, Robj)> = vec![
+        ("method", method.into()),
+        ("points", (r.points as f64).into()),
+        ("tail_mass", r.tail_mass.into()),
+        ("aliasing_error", r.aliasing_error.into()),
+        ("expected_mean", r.expected_mean.into()),
+        ("grid_mean", r.grid_mean.into()),
+        ("mean_error", r.mean_error().into()),
+    ];
+    if let Some(size) = size {
+        fields.push(("sizing", grid_size_list(size).into()));
+    }
+    fields.push(("lower_tail_mass", r.lower_tail_mass.into()));
+    fields.push(("validation", validation_list(&r.validation).into()));
+    List::from_pairs(fields)
 }
 
 /// Compound distribution of `S = X_1 + ... + X_N` on the severity grid's
 /// step; `method` is "panjer" or "fft".
 #[extendr]
-fn compound(frequency: Robj, severity: Robj, points: f64, method: &str) -> Result<Grid> {
+fn compound(
+    frequency: Robj,
+    severity: Robj,
+    points: f64,
+    method: &str,
+    source: Robj,
+    zero_index: f64,
+) -> Result<Grid> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = <&Grid>::try_from(&severity)
         .map_err(|_| Error::Other("severity must be a grid_distribution".into()))?;
     let points = whole(points, "points")? as usize;
     let (inner, report) = match method {
         "panjer" => prospicio_aggregate::panjer(n.as_counting(), &sev.inner, points),
+        "fft" if !zero_index.is_nan() => {
+            let reference = if source.is_null() {
+                None
+            } else {
+                Some(severity_from_robj(&source)?)
+            };
+            prospicio_aggregate::fft_on(
+                n.as_counting(),
+                &sev.inner,
+                points,
+                whole(zero_index, "zero_index")? as usize,
+                reference
+                    .as_ref()
+                    .map(|x| x as &dyn prospicio_prob::Severity),
+            )
+        }
+        "fft" if !source.is_null() => {
+            let reference = severity_from_robj(&source)?;
+            prospicio_aggregate::fft_with_source(n.as_counting(), &sev.inner, points, &reference)
+        }
         "fft" => prospicio_aggregate::fft(n.as_counting(), &sev.inner, points),
         other => {
             return Err(Error::Other(format!(
@@ -137,7 +175,9 @@ fn grid_size_list(g: &prospicio_aggregate::GridSize) -> List {
         method = method,
         moment_extent = g.moment_extent.unwrap_or(f64::NAN),
         jump_extent = g.jump_extent.unwrap_or(f64::NAN),
-        tail_estimate = g.tail_estimate
+        tail_estimate = g.tail_estimate,
+        zero_index = g.zero_index as f64,
+        origin = -(g.zero_index as f64) * g.step
     )
 }
 
@@ -157,11 +197,17 @@ fn recommend_grid_rust(
     log2: f64,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> Result<List> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = crate::distributions::severity_from_robj(&severity)?;
-    let g = prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &sizing(log2, p, p_star)?)
-        .map_err(to_r)?;
+    let control = sizing(log2, p, p_star)?;
+    let g = if signed {
+        prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, &control)
+    } else {
+        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, &control)
+    }
+    .map_err(to_r)?;
     Ok(grid_size_list(&g))
 }
 
@@ -276,7 +322,8 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
         aliasing_error = col(&|c| c.aliasing_error),
         defective = a.cells.iter().map(|c| c.defective).collect::<Vec<_>>(),
         selected = a.cells.iter().map(|c| c.selected).collect::<Vec<_>>(),
-        note = a.cells.iter().map(|c| c.note.as_str()).collect::<Vec<_>>()
+        note = a.cells.iter().map(|c| c.note.as_str()).collect::<Vec<_>>(),
+        zero_index = col(&|c| c.zero_index as f64)
     );
     let b = a.best();
     list!(
@@ -287,7 +334,14 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
         score = b.score,
         probed = a.probed,
         grew = a.grew,
-        reason = a.reason.as_str()
+        reason = a.reason.as_str(),
+        validation = List::from_values(a.cells.iter().map(|c| -> Robj {
+            match &c.validation {
+                Some(v) => validation_list(v).into(),
+                None => ().into(),
+            }
+        })),
+        zero_index = b.zero_index as f64
     )
 }
 
@@ -299,14 +353,25 @@ fn audit_grid_rust(
     step: f64,
     log2: f64,
     settings: &[f64],
+    zero_index: f64,
 ) -> Result<List> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = severity_from_robj(&severity)?;
     let s = audit_settings(settings)?;
+    let zero = whole(zero_index, "zero_index")? as usize;
     let (step, log2) = audit_center(step, log2, |z| {
-        prospicio_aggregate::recommend_grid(n.as_counting(), &sev, z)
+        if zero > 0 {
+            prospicio_aggregate::recommend_signed_grid(n.as_counting(), &sev, z)
+        } else {
+            prospicio_aggregate::recommend_grid(n.as_counting(), &sev, z)
+        }
     })?;
-    let a = prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s).map_err(to_r)?;
+    let a = if zero > 0 {
+        prospicio_aggregate::audit_signed_grid(n.as_counting(), &sev, step, log2, zero, &s)
+    } else {
+        prospicio_aggregate::audit_grid(n.as_counting(), &sev, step, log2, &s)
+    }
+    .map_err(to_r)?;
     Ok(grid_audit_list(&a))
 }
 
@@ -318,12 +383,22 @@ fn validate_grid_rust(
     step: f64,
     points: f64,
     eps: f64,
+    zero_index: f64,
 ) -> Result<List> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = severity_from_robj(&severity)?;
     let points = whole(points, "points")? as usize;
-    let v = prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
-        .map_err(to_r)?;
+    let zero = whole(zero_index, "zero_index")? as usize;
+    let v = if zero > 0 {
+        prospicio_aggregate::validate_signed_grid(n.as_counting(), &sev, step, points, zero, eps)
+    } else {
+        prospicio_aggregate::validate_grid(n.as_counting(), &sev, step, points, eps)
+    }
+    .map_err(to_r)?;
+    Ok(validation_list(&v))
+}
+
+fn validation_list(v: &prospicio_aggregate::Validation) -> List {
     let t = &v.terms;
     let terms: Vec<f64> = [
         t.severity_mean,
@@ -337,14 +412,15 @@ fn validate_grid_rust(
     .map(|x| x.unwrap_or(f64::NAN))
     .collect();
     let flags: Vec<&str> = v.flags.iter().map(|f| f.name()).collect();
-    Ok(list!(
+    list!(
         passes = v.passes(),
         flags = flags,
         description = v.description(),
         terms = terms,
         convolution_residual = v.convolution_residual,
-        tail_mass = v.tail_mass
-    ))
+        tail_mass = v.tail_mass,
+        eps = v.eps
+    )
 }
 
 /// `c(step, residual)` of the atoms' dyadic lattice, or NULL.
@@ -406,21 +482,21 @@ fn compound_auto_rust(
     log2: f64,
     p: f64,
     p_star: f64,
+    signed: bool,
 ) -> Result<Grid> {
     let n = AnyCount::from_robj(&frequency)?;
     let sev = crate::distributions::severity_from_robj(&severity)?;
-    let (inner, report, size) =
-        prospicio_aggregate::fft_auto(n.as_counting(), &sev, &sizing(log2, p, p_star)?)
-            .map_err(to_r)?;
-    let mut rep = compound_list(&report);
-    let mut names: Vec<String> = rep
-        .names()
-        .map_or_else(Vec::new, |n| n.map(String::from).collect());
-    let mut values: Vec<Robj> = rep.values().collect();
-    names.push("sizing".into());
-    values.push(grid_size_list(&size).into());
-    rep = List::from_names_and_values(names, values).map_err(|e| Error::Other(e.to_string()))?;
-    Ok(Grid::with_report(inner, rep))
+    let control = sizing(log2, p, p_star)?;
+    let (inner, report, size) = if signed {
+        prospicio_aggregate::fft_signed_auto(n.as_counting(), &sev, &control)
+    } else {
+        prospicio_aggregate::fft_auto(n.as_counting(), &sev, &control)
+    }
+    .map_err(to_r)?;
+    Ok(Grid::with_report(
+        inner,
+        compound_report(&report, Some(&size)),
+    ))
 }
 
 /// Simulated years of individual losses.
@@ -431,17 +507,31 @@ pub(crate) struct EventSet {
 
 #[extendr]
 impl EventSet {
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    fn write_ipc(&self, path: &str) -> Result<()> {
+        let file = std::fs::File::create(path).map_err(|e| Error::Other(e.to_string()))?;
+        self.inner
+            .write_ipc(std::io::BufWriter::new(file))
+            .map_err(|e| Error::Other(e.to_string()))
+    }
+
     fn simulate(frequency: Robj, severity: Robj, n_sims: f64, seed: f64) -> Result<Self> {
         let n = AnyCount::from_robj(&frequency)?;
         let sev = severity_from_robj(&severity)?;
         let n_sims = whole(n_sims, "n_sims")? as usize;
-        let inner = prospicio_aggregate::simulate_events(
-            n.as_counting(),
-            &sev,
-            n_sims,
-            whole(seed, "seed")?,
-        )
-        .map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            prospicio_aggregate::simulate_events_observed(
+                n.as_counting(),
+                &sev,
+                n_sims,
+                whole(seed, "seed")?,
+                obs,
+            )
+            .map_err(to_r)
+        })?;
         Ok(Self { inner })
     }
 
@@ -548,7 +638,8 @@ impl EventSet {
 
     /// Years in long form: `years` from 1 to `n_years`, one per loss;
     /// labels `label_values[[d]]` in dimension `label_dims[d]`, one per row
-    /// (none when `label_dims` is empty).
+    /// (none when `label_dims` is empty); `occurrence_ids` NULL or one per
+    /// row, NA for a row that is its own occurrence.
     fn from_long(
         years: &[f64],
         losses: &[f64],
@@ -556,6 +647,7 @@ impl EventSet {
         seed: f64,
         label_dims: Vec<String>,
         label_values: List,
+        occurrence_ids: Robj,
     ) -> Result<Self> {
         let years = years
             .iter()
@@ -568,7 +660,15 @@ impl EventSet {
             })
             .collect::<Result<Vec<_>>>()?;
         let (n_years, seed) = (whole(n_years, "n_years")? as usize, whole(seed, "seed")?);
-        let inner = if label_dims.is_empty() {
+        let ids = occurrence_ids_from(&occurrence_ids)?;
+        let inner = if ids.is_some() {
+            let labels = if label_dims.is_empty() {
+                Vec::new()
+            } else {
+                labels_from(label_dims, label_values)?
+            };
+            EventSetInner::from_long_with(&years, losses, n_years, seed, labels, ids)
+        } else if label_dims.is_empty() {
             EventSetInner::from_long(&years, losses, n_years, seed)
         } else {
             let labels = labels_from(label_dims, label_values)?;
@@ -602,8 +702,9 @@ impl EventSet {
         expected_values: List,
         source_hash: Robj,
         losses_negative: bool,
+        occurrence_ids: Robj,
     ) -> Result<Self> {
-        use prospicio_aggregate::ylt::{Expansion, YearLossTable};
+        use prospicio_aggregate::ylt::Expansion;
         let seed = whole(seed, "seed")?;
         let expansion = match expand {
             "tile" => Expansion::Tile,
@@ -614,51 +715,20 @@ impl EventSet {
                 )));
             }
         };
-        let years = years
-            .iter()
-            .map(|&y| whole(y, "years").map(|y| y as usize))
-            .collect::<Result<Vec<_>>>()?;
-        let mut ylt = if losses_negative {
-            YearLossTable::from_negative_losses(&years, losses)
-        } else {
-            YearLossTable::new(&years, losses)
-        }
-        .map_err(to_r)?;
         let has_slots = !slots.is_null();
-        if has_slots {
-            let slots = slots
-                .as_real_vector()
-                .or_else(|| {
-                    slots
-                        .as_integer_vector()
-                        .map(|v| v.into_iter().map(f64::from).collect())
-                })
-                .ok_or_else(|| Error::Other("slots must be numeric or NULL".into()))?
-                .into_iter()
-                .map(|s| whole(s, "slots"))
-                .collect::<Result<Vec<_>>>()?;
-            ylt = ylt.with_slots(slots).map_err(to_r)?;
-        }
-        if let Nullable::NotNull(times) = times {
-            ylt = ylt.with_times(times).map_err(to_r)?;
-        }
         let dims = label_dims.clone();
-        if !label_dims.is_empty() {
-            ylt = ylt
-                .with_labels(labels_from(label_dims, label_values)?)
-                .map_err(to_r)?;
-        }
-        if let Nullable::NotNull(n_years) = n_years {
-            ylt = ylt
-                .with_n_years(whole(n_years, "n_years")? as usize)
-                .map_err(to_r)?;
-        }
-        if !source_hash.is_null() {
-            let h = source_hash
-                .as_str()
-                .ok_or_else(|| Error::Other("source_hash must be a string or NULL".into()))?;
-            ylt = ylt.with_source_hash(h);
-        }
+        let ylt = ylt_table(
+            years,
+            losses,
+            slots,
+            times,
+            label_dims,
+            label_values,
+            n_years,
+            source_hash,
+            losses_negative,
+            occurrence_ids,
+        )?;
         if has_slots {
             let by: Vec<String> = if unique_by.is_null() {
                 dims
@@ -979,8 +1049,16 @@ impl EventSet {
         self.inner.n_sims() as f64
     }
 
-    fn seed(&self) -> f64 {
-        self.inner.seed() as f64
+    // R's own inputs are below 2^53. Years imported from Rust or
+    // Python can carry any u64, including adjacent values that would
+    // round to the same double.
+    fn seed(&self) -> Robj {
+        let key = self.inner.seed();
+        if key < 1u64 << 53 {
+            Robj::from(key as f64)
+        } else {
+            Robj::from(key.to_string())
+        }
     }
 
     /// The hash of the years' source, or NULL.
@@ -1007,6 +1085,48 @@ impl EventSet {
         self.inner.counts().into_iter().map(|c| c as f64).collect()
     }
 
+    /// The same events with occurrence ids (#1383), one per loss, `NA` for
+    /// a loss that is its own occurrence.
+    fn with_occurrence_ids(&self, ids: Robj) -> Result<Self> {
+        let ids = occurrence_ids_from(&ids)?
+            .ok_or_else(|| Error::Other("give one occurrence id per loss".into()))?;
+        Ok(Self {
+            inner: self.inner.clone().with_occurrence_ids(ids).map_err(to_r)?,
+        })
+    }
+
+    fn without_occurrence_ids(&self) -> Self {
+        Self {
+            inner: self.inner.clone().without_occurrence_ids(),
+        }
+    }
+
+    fn has_occurrence_ids(&self) -> bool {
+        self.inner.has_occurrence_ids()
+    }
+
+    /// Year `sim`'s occurrence ids (1-based `sim`), `NULL` without ids.
+    fn occurrence_ids(&self, sim: f64) -> Result<Robj> {
+        let sim = year_index(&self.inner, sim)?;
+        Ok(occurrence_ids_robj(
+            self.inner.occurrence_ids(sim).as_deref(),
+        ))
+    }
+
+    fn occurrence_counts(&self) -> Vec<f64> {
+        self.inner
+            .occurrence_counts()
+            .into_iter()
+            .map(|c| c as f64)
+            .collect()
+    }
+
+    /// Year `sim`'s occurrence totals (1-based `sim`).
+    fn occurrence_losses(&self, sim: f64) -> Result<Vec<f64>> {
+        let sim = year_index(&self.inner, sim)?;
+        Ok(self.inner.occurrence_losses(sim).into_owned())
+    }
+
     fn totals(&self) -> Result<PredictiveDistribution> {
         let inner = self.inner.totals().map_err(to_r)?;
         Ok(PredictiveDistribution { inner })
@@ -1016,6 +1136,53 @@ impl EventSet {
         let inner = self.inner.maxima().map_err(to_r)?;
         Ok(PredictiveDistribution { inner })
     }
+}
+
+/// Simulated attritional losses by class (#1344), `copula` `NULL` for
+/// independent classes; `R/aggregate.R`'s `attritional_losses()` documents
+/// the arguments.
+#[extendr]
+fn attritional_losses_rust(
+    names: Vec<String>,
+    premiums: &[f64],
+    loss_ratios: List,
+    n_sims: f64,
+    seed: f64,
+    copula: Robj,
+) -> Result<PredictiveDistribution> {
+    if premiums.len() != names.len() || loss_ratios.len() != names.len() {
+        return Err(Error::Other(format!(
+            "{} names, {} premiums and {} loss ratios; one of each per class",
+            names.len(),
+            premiums.len(),
+            loss_ratios.len()
+        )));
+    }
+    let classes = names
+        .into_iter()
+        .zip(premiums)
+        .zip(loss_ratios.values())
+        .map(|((name, &premium), ratio)| {
+            let ratio = severity_from_robj(&ratio)?;
+            prospicio_aggregate::AttritionalClass::new(name, premium, ratio).map_err(to_r)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let copula = if copula.is_null() {
+        None
+    } else {
+        Some(
+            <&crate::risk::RiskCopula>::try_from(&copula)
+                .map_err(|_| Error::Other("copula must be a copula".into()))?,
+        )
+    };
+    let inner = prospicio_aggregate::attritional_losses(
+        &classes,
+        copula.map(|c| c.inner.as_copula()),
+        whole(n_sims, "n_sims")? as usize,
+        whole(seed, "seed")?,
+    )
+    .map_err(to_r)?;
+    Ok(PredictiveDistribution { inner })
 }
 
 /// A hash of the file at `path`, as `ylt::hash_bytes` gives it.
@@ -1381,7 +1548,8 @@ fn aggregate_elt_values(
 }
 
 /// Event loss tables of several units: the rolled columns, each unit's
-/// columns, the units, events and the count of shared events.
+/// columns, the units, events, the count of shared events and the long table
+/// as stored (each row with its event's rate).
 #[extendr]
 #[allow(clippy::too_many_arguments)]
 fn aggregate_elt_units(
@@ -1420,13 +1588,295 @@ fn aggregate_elt_units(
         let (_, c) = t.unit_columns(u).map_err(to_r)?;
         per_unit.push(Robj::from(cols(c)));
     }
+    let (long_event, long_unit, [rate, mean, sdi, sdc, exposure]) = t.long_columns();
     Ok(list!(
         units = t.units().to_vec(),
         events = t.events().to_vec(),
         shared_events = t.shared_events() as f64,
         rolled = cols(t.rolled_columns()),
-        unit_columns = List::from_values(per_unit)
+        unit_columns = List::from_values(per_unit),
+        long = list!(
+            event = long_event,
+            unit = long_unit,
+            rate = rate,
+            mean = mean,
+            sd_independent = sdi,
+            sd_correlated = sdc,
+            exposure = exposure
+        )
     ))
+}
+
+/// A 1-based year of `events` as an index, or an error out of range.
+fn year_index(events: &EventSetInner, sim: f64) -> Result<usize> {
+    let sim = whole(sim, "sim")? as usize;
+    if sim == 0 || sim > events.n_sims() {
+        return Err(Error::Other(format!(
+            "year {sim} out of range for {} simulated years",
+            events.n_sims()
+        )));
+    }
+    Ok(sim - 1)
+}
+
+/// Occurrence ids from R (#1383): `NULL` for none, otherwise a double
+/// vector, `NA` for a loss that is an occurrence of its own and whole
+/// numbers for the rest (the core refuses one at or above 2^53).
+fn occurrence_ids_from(ids: &Robj) -> Result<Option<Vec<Option<u64>>>> {
+    if ids.is_null() {
+        return Ok(None);
+    }
+    let values = ids
+        .as_real_vector()
+        .ok_or_else(|| Error::Other("occurrence ids must be numeric or NULL".into()))?;
+    values
+        .iter()
+        .enumerate()
+        .map(|(k, &x)| {
+            if x.is_nan() {
+                Ok(None)
+            } else if x.is_finite() && x >= 0.0 && x.fract() == 0.0 {
+                Ok(Some(x as u64))
+            } else {
+                Err(Error::Other(format!(
+                    "occurrence id {} is {x}, not a non-negative whole number or NA",
+                    k + 1
+                )))
+            }
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
+}
+
+/// Occurrence ids for R: `NULL` for none, otherwise doubles with `NA` for
+/// a loss that is its own occurrence (every id is below 2^53, so exact).
+fn occurrence_ids_robj(ids: Option<&[Option<u64>]>) -> Robj {
+    match ids {
+        None => NULL.into(),
+        Some(ids) => Doubles::from_values(
+            ids.iter()
+                .map(|id| id.map_or(Rfloat::na(), |i| Rfloat::from(i as f64))),
+        )
+        .into(),
+    }
+}
+
+/// A year loss table from R's columns, as `EventSet$from_ylt` and
+/// `aggregate_ylt_to_json` take them.
+#[allow(clippy::too_many_arguments)]
+fn ylt_table(
+    years: &[f64],
+    losses: &[f64],
+    slots: Robj,
+    times: Nullable<Vec<f64>>,
+    label_dims: Vec<String>,
+    label_values: List,
+    n_years: Nullable<f64>,
+    source_hash: Robj,
+    losses_negative: bool,
+    occurrence_ids: Robj,
+) -> Result<prospicio_aggregate::ylt::YearLossTable> {
+    use prospicio_aggregate::ylt::YearLossTable;
+    let years = years
+        .iter()
+        .map(|&y| whole(y, "years").map(|y| y as usize))
+        .collect::<Result<Vec<_>>>()?;
+    let mut ylt = if losses_negative {
+        YearLossTable::from_negative_losses(&years, losses)
+    } else {
+        YearLossTable::new(&years, losses)
+    }
+    .map_err(to_r)?;
+    if !slots.is_null() {
+        let slots = slots
+            .as_real_vector()
+            .or_else(|| {
+                slots
+                    .as_integer_vector()
+                    .map(|v| v.into_iter().map(f64::from).collect())
+            })
+            .ok_or_else(|| Error::Other("slots must be numeric or NULL".into()))?
+            .into_iter()
+            .map(|s| whole(s, "slots"))
+            .collect::<Result<Vec<_>>>()?;
+        ylt = ylt.with_slots(slots).map_err(to_r)?;
+    }
+    if let Nullable::NotNull(times) = times {
+        ylt = ylt.with_times(times).map_err(to_r)?;
+    }
+    if !label_dims.is_empty() {
+        ylt = ylt
+            .with_labels(labels_from(label_dims, label_values)?)
+            .map_err(to_r)?;
+    }
+    if let Nullable::NotNull(n_years) = n_years {
+        ylt = ylt
+            .with_n_years(whole(n_years, "n_years")? as usize)
+            .map_err(to_r)?;
+    }
+    if !source_hash.is_null() {
+        let h = source_hash
+            .as_str()
+            .ok_or_else(|| Error::Other("source_hash must be a string or NULL".into()))?;
+        ylt = ylt.with_source_hash(h);
+    }
+    if let Some(ids) = occurrence_ids_from(&occurrence_ids)? {
+        ylt = ylt.with_occurrence_ids(ids).map_err(to_r)?;
+    }
+    Ok(ylt)
+}
+
+/// A year loss table's `risk_rs.year_loss_table` document, from the
+/// columns `EventSet$from_ylt` takes.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn aggregate_ylt_to_json(
+    years: &[f64],
+    losses: &[f64],
+    slots: Robj,
+    times: Nullable<Vec<f64>>,
+    label_dims: Vec<String>,
+    label_values: List,
+    n_years: Nullable<f64>,
+    source_hash: Robj,
+    losses_negative: bool,
+    occurrence_ids: Robj,
+) -> Result<String> {
+    Ok(ylt_table(
+        years,
+        losses,
+        slots,
+        times,
+        label_dims,
+        label_values,
+        n_years,
+        source_hash,
+        losses_negative,
+        occurrence_ids,
+    )?
+    .to_json())
+}
+
+/// A year loss table document's columns: `years`, `losses`, `slots` and
+/// `times` (NULL when not set), `label_dims` and `label_values` (the values
+/// of each dimension), `n_years`, `source_hash` and `occurrence_ids` (NULL
+/// when not set).
+#[extendr]
+fn aggregate_ylt_from_json(text: &str) -> Result<List> {
+    let ylt = prospicio_aggregate::ylt::YearLossTable::from_json(text).map_err(to_r)?;
+    // R holds whole numbers exactly only below 2^53, the bound `whole`
+    // applies on the way in: a larger year or slot is refused, not rounded.
+    let exact = |x: u64, name: &str| -> Result<f64> {
+        if x >= 1u64 << 53 {
+            return Err(Error::Other(format!(
+                "{name} {x} is at or above 2^53, which R cannot hold exactly"
+            )));
+        }
+        Ok(x as f64)
+    };
+    let years = ylt
+        .years()
+        .into_iter()
+        .map(|y| exact(y as u64, "year"))
+        .collect::<Result<Vec<f64>>>()?;
+    let slots: Robj = match ylt.slots() {
+        Some(s) => s
+            .iter()
+            .map(|&x| exact(x, "slot"))
+            .collect::<Result<Vec<f64>>>()?
+            .into(),
+        None => NULL.into(),
+    };
+    let times: Robj = match ylt.times() {
+        Some(t) => t.to_vec().into(),
+        None => NULL.into(),
+    };
+    let dims: Vec<String> = ylt.labels().iter().map(|(d, _)| d.clone()).collect();
+    let values = List::from_values(ylt.labels().iter().map(|(_, v)| v.clone()));
+    let hash: Robj = match ylt.source_hash() {
+        Some(h) => h.into(),
+        None => NULL.into(),
+    };
+    Ok(list!(
+        years = years,
+        losses = ylt.losses().to_vec(),
+        slots = slots,
+        times = times,
+        label_dims = dims,
+        label_values = values,
+        n_years = ylt.n_years() as f64,
+        source_hash = hash,
+        occurrence_ids = occurrence_ids_robj(ylt.occurrence_ids())
+    ))
+}
+
+/// An event loss table's `risk_rs.event_loss_table` document.
+#[extendr]
+fn aggregate_elt_to_json(
+    rate: &[f64],
+    mean: &[f64],
+    sd_independent: &[f64],
+    sd_correlated: &[f64],
+    exposure: &[f64],
+) -> Result<String> {
+    Ok(elt(rate, mean, sd_independent, sd_correlated, exposure)?.to_json())
+}
+
+/// Unit event loss tables' `risk_rs.unit_event_loss_tables` document, from
+/// the long table.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn aggregate_unit_elt_to_json(
+    event: Vec<String>,
+    unit: Vec<String>,
+    rate: &[f64],
+    mean: &[f64],
+    sd_independent: &[f64],
+    sd_correlated: &[f64],
+    exposure: &[f64],
+) -> Result<String> {
+    let ev: Vec<&str> = event.iter().map(String::as_str).collect();
+    let un: Vec<&str> = unit.iter().map(String::as_str).collect();
+    Ok(prospicio_aggregate::UnitEventLossTables::new(
+        &ev,
+        &un,
+        rate,
+        mean,
+        sd_independent,
+        sd_correlated,
+        exposure,
+    )
+    .map_err(to_r)?
+    .to_json())
+}
+
+/// The columns of an event loss table document (`unit = FALSE`) or of a
+/// unit event loss tables document, the latter with each row's `event` and
+/// `unit` first.
+#[extendr]
+fn aggregate_elt_from_json(text: &str, unit: bool) -> Result<List> {
+    if unit {
+        let t = prospicio_aggregate::UnitEventLossTables::from_json(text).map_err(to_r)?;
+        let (event, unit, [rate, mean, sdi, sdc, exposure]) = t.long_columns();
+        Ok(list!(
+            event = event,
+            unit = unit,
+            rate = rate,
+            mean = mean,
+            sd_independent = sdi,
+            sd_correlated = sdc,
+            exposure = exposure
+        ))
+    } else {
+        let t = EventLossTable::from_json(text).map_err(to_r)?;
+        Ok(list!(
+            rate = t.rates().to_vec(),
+            mean = t.means().to_vec(),
+            sd_independent = t.sd_independent().to_vec(),
+            sd_correlated = t.sd_correlated().to_vec(),
+            exposure = t.exposures().to_vec()
+        ))
+    }
 }
 
 /// The first three raw moments of one event's loss given that it occurs.
@@ -1515,9 +1965,49 @@ fn aggregate_elt_simulate(
     Ok(list!(events = EventSet { inner }, ids = ids))
 }
 
+/// Simulated years from event loss tables of several units (#1383): the
+/// rolled table's draws split by unit pro rata to their means, labelled
+/// `unit`, the units of one draw sharing an occurrence id; `list(events,
+/// ids)` with `ids` a list per year of each draw's event, from 1, in the
+/// order of the tables' events.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn aggregate_unit_elt_simulate(
+    event: Vec<String>,
+    unit: Vec<String>,
+    rate: &[f64],
+    mean: &[f64],
+    sd_independent: &[f64],
+    sd_correlated: &[f64],
+    exposure: &[f64],
+    n_years: f64,
+    seed: f64,
+) -> Result<List> {
+    let ev: Vec<&str> = event.iter().map(String::as_str).collect();
+    let un: Vec<&str> = unit.iter().map(String::as_str).collect();
+    let t = prospicio_aggregate::UnitEventLossTables::new(
+        &ev,
+        &un,
+        rate,
+        mean,
+        sd_independent,
+        sd_correlated,
+        exposure,
+    )
+    .map_err(to_r)?;
+    let (inner, ids) = t
+        .simulate(whole(n_years, "n_years")? as usize, whole(seed, "seed")?)
+        .map_err(to_r)?;
+    let ids = List::from_values(
+        ids.into_iter()
+            .map(|y| y.into_iter().map(|k| k as i32 + 1).collect::<Vec<i32>>()),
+    );
+    Ok(list!(events = EventSet { inner }, ids = ids))
+}
+
 /// A joint grid's results for R: the density row by row with its shape and
 /// steps, both marginals and the total as grids, and the moments.
-fn joint_list(
+pub(crate) fn joint_list(
     joint: &prospicio_aggregate::JointGrid,
     report: Option<&prospicio_aggregate::BivariateReport>,
 ) -> Result<List> {
@@ -1547,6 +2037,29 @@ fn joint_list(
         correlation = joint.correlation(),
         report = report
     ))
+}
+
+/// Conditional mean using the density returned by a joint calculation.
+#[extendr]
+fn joint_mean_above_rust(
+    probs: &[f64],
+    rows: f64,
+    cols: f64,
+    steps: &[f64],
+    axis: f64,
+    threshold: f64,
+) -> Result<f64> {
+    let steps: [f64; 2] = steps
+        .try_into()
+        .map_err(|_| Error::Other("joint grid needs two steps".into()))?;
+    let shape = [whole(rows, "rows")? as usize, whole(cols, "cols")? as usize];
+    let joint = prospicio_aggregate::JointGrid::new(steps, shape, probs.to_vec()).map_err(to_r)?;
+    let axis = match whole(axis, "axis")? {
+        1 => 0,
+        2 => 1,
+        _ => return Err(Error::Other("axis must be 1 or 2".into())),
+    };
+    joint.conditional_mean_above(axis, threshold).map_err(to_r)
 }
 
 /// The joint annual loss of two lines by a 2-D FFT; `probs` is the
@@ -1768,6 +2281,7 @@ extendr_module! {
     fn finite_horizon_ruin_rust;
     fn wiener_hopf_rust;
     fn fft_bivariate_rust;
+    fn joint_mean_above_rust;
     fn clash_rust;
     fn clash_aggregate_rust;
     fn compound_moments_rust;
@@ -1787,6 +2301,7 @@ extendr_module! {
     fn round_bucket_rust;
     fn occurrence_exceedance_rust;
     fn occurrence_pml_rust;
+    fn attritional_losses_rust;
     fn ylt_file_hash_rust;
     fn year_correlation_for_ratio_rust;
     fn exposure_uniform_rust;
@@ -1794,9 +2309,15 @@ extendr_module! {
     impl Timeline;
     fn aggregate_elt_values;
     fn aggregate_elt_units;
+    fn aggregate_elt_to_json;
+    fn aggregate_unit_elt_to_json;
+    fn aggregate_elt_from_json;
+    fn aggregate_ylt_to_json;
+    fn aggregate_ylt_from_json;
     fn aggregate_elt_severity_moments;
     fn aggregate_elt_grid;
     fn aggregate_elt_simulate;
+    fn aggregate_unit_elt_simulate;
 }
 
 /// Labels from dimension names and a list of character vectors.

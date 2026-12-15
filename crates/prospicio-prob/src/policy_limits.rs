@@ -44,7 +44,48 @@ impl PolicyLimits {
     /// `base` capped at `limits[j]` with weight `weights[j]`: limits
     /// positive (infinity for no limit), weights non-negative with a
     /// positive sum, normalized to 1 (counts of policies or of losses do).
+    /// Fails for a `base` that can be negative
+    /// ([`Distribution::require_non_negative`]): the limited moments are
+    /// taken from zero.
     pub fn new(base: SeverityDist, limits: Vec<f64>, weights: Vec<f64>) -> Result<Self> {
+        let total = Self::check(&base, &limits, &weights)?;
+        let weights = weights.iter().map(|w| w / total).collect();
+        Ok(Self {
+            base,
+            limits,
+            weights,
+        })
+    }
+
+    /// As [`PolicyLimits::new`], for the distribution document's reader:
+    /// weights that already sum to 1 within `1e-12` (as written by
+    /// [`PolicyLimits::weights`]) are kept as they are, so a saved
+    /// distribution reloads bit for bit. Dividing them by their sum again
+    /// can move the last bit, since normalised weights need not sum to
+    /// exactly 1 in floating point (`[3, 3, 3, 1]` sum to
+    /// `0.9999999999999999` once divided). Other weights (counts written
+    /// by hand) are normalised as `new` does.
+    pub(crate) fn from_saved(
+        base: SeverityDist,
+        limits: Vec<f64>,
+        weights: Vec<f64>,
+    ) -> Result<Self> {
+        let total = Self::check(&base, &limits, &weights)?;
+        let weights = if (total - 1.0).abs() <= 1e-12 {
+            weights
+        } else {
+            weights.iter().map(|w| w / total).collect()
+        };
+        Ok(Self {
+            base,
+            limits,
+            weights,
+        })
+    }
+
+    /// Validates the terms and returns the weights' sum.
+    fn check(base: &SeverityDist, limits: &[f64], weights: &[f64]) -> Result<f64> {
+        base.require_non_negative("base")?;
         if limits.is_empty() || limits.len() != weights.len() {
             return Err(Error::InvalidParameter {
                 name: "weights",
@@ -52,7 +93,7 @@ impl PolicyLimits {
                 reason: "must have one entry per limit, and at least one",
             });
         }
-        for &l in &limits {
+        for &l in limits {
             if l.is_nan() || l <= 0.0 {
                 return Err(Error::InvalidParameter {
                     name: "limits",
@@ -61,7 +102,7 @@ impl PolicyLimits {
                 });
             }
         }
-        for &w in &weights {
+        for &w in weights {
             if !(w.is_finite() && w >= 0.0) {
                 return Err(Error::InvalidParameter {
                     name: "weights",
@@ -78,12 +119,7 @@ impl PolicyLimits {
                 reason: "must have a positive sum",
             });
         }
-        let weights = weights.iter().map(|w| w / total).collect();
-        Ok(Self {
-            base,
-            limits,
-            weights,
-        })
+        Ok(total)
     }
 
     /// The severity before the limits.
@@ -108,6 +144,11 @@ impl PolicyLimits {
             .copied()
             .zip(self.limits.iter().copied())
             .filter(|&(w, _)| w > 0.0)
+    }
+
+    /// The lowest limit that has a weight.
+    fn lowest_limit(&self) -> f64 {
+        self.each().map(|(_, l)| l).fold(f64::INFINITY, f64::min)
     }
 }
 
@@ -180,6 +221,16 @@ impl Distribution for PolicyLimits {
     fn is_parallel_safe(&self) -> bool {
         self.base.is_parallel_safe()
     }
+
+    /// The base severity's, or the lowest limit when that is lower still:
+    /// a limit below the base severity's lower end holds its whole weight
+    /// (a Pareto from 100 capped at 50 pays 50). `quantile(0)` differs
+    /// there: it gives the base severity's lower end as it did before this
+    /// method existed, which the shape statistics take as a start and test
+    /// before they use it.
+    fn lower_bound(&self) -> f64 {
+        self.base.lower_bound().min(self.lowest_limit())
+    }
 }
 
 impl Severity for PolicyLimits {
@@ -225,6 +276,50 @@ impl Severity for PolicyLimits {
             .filter(|&(_, l)| l > a)
             .map(|(w, l)| w * self.base.layer_second_moment(limit.min(l - a), a))
             .sum()
+    }
+
+    /// The finite limits, where the capped losses sit as atoms, and the
+    /// base severity's own points and ends.
+    fn breaks(&self) -> Vec<f64> {
+        let mut points = crate::severity::breaks_and_ends(&self.base);
+        points.extend(self.each().map(|(_, l)| l).filter(|l| l.is_finite()));
+        points
+    }
+
+    fn survival_rounding(&self) -> f64 {
+        self.base.survival_rounding()
+    }
+
+    /// The weighted sum of the base severity's layer third moments, as the
+    /// first two: no quadrature runs across the atoms at the limits.
+    fn layer_third_moment(&self, limit: f64, attachment: f64) -> f64 {
+        if limit.is_nan() || attachment.is_nan() {
+            return f64::NAN;
+        }
+        let a = attachment.max(0.0);
+        self.each()
+            .filter(|&(_, l)| l > a)
+            .map(|(w, l)| w * self.base.layer_third_moment(limit.min(l - a), a))
+            .sum()
+    }
+
+    /// `Σ w_j E[min(X, L_j)³]`, from the base severity's limited third
+    /// moments ([`Severity::layer_third_moment`]): its closed form where it
+    /// has one, a quadrature of its survival function otherwise. Infinite
+    /// when an unlimited band's is.
+    fn third_moment(&self) -> Option<f64> {
+        Some(self.layer_third_moment(f64::INFINITY, 0.0))
+    }
+
+    /// `Σ w_j E[min(X, L_j)⁴]`, from the base severity's limited fourth
+    /// moments: its closed fourth moment under an infinite limit when it
+    /// has one, a quadrature of its survival function otherwise.
+    fn fourth_moment(&self) -> Option<f64> {
+        Some(
+            self.each()
+                .map(|(w, l)| w * crate::severity::limited_fourth(&self.base, l))
+                .sum(),
+        )
     }
 }
 

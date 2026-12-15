@@ -1,6 +1,8 @@
 //! The tower: layers in stages applied to simulated years.
 
 use super::*;
+use crate::monte_carlo::OccurrenceView;
+use prospicio_core::{RunObserver, observe::run_blocks};
 
 /// Which entries of a year each [scoped](Layer::scope) layer sees: each
 /// entry's label combination and, for each layer, whether each
@@ -36,6 +38,40 @@ pub(crate) struct YearScratch {
     all_of: Vec<usize>,
     all_times: Vec<f64>,
     all_lf: Vec<f64>,
+    /// A year's occurrence totals as a layer sees them, before a drop (#1383).
+    occ_seen: Vec<f64>,
+    /// The same after a top-and-drop layer's shift.
+    occ_x: Vec<f64>,
+    occ_times: Vec<f64>,
+    occ_lf: Vec<f64>,
+    occ_under: Vec<f64>,
+    occ_under_lf: Vec<f64>,
+    occ_out: Vec<f64>,
+}
+
+/// The entries `src[..lead]`, then each occurrence's first loss's value
+/// in `src[lead..]`, into `out`: an occurrence's time or limit factor.
+fn first_members(src: &[f64], lead: usize, of: &[u32], out: &mut Vec<f64>) {
+    out.clear();
+    out.extend_from_slice(&src[..lead]);
+    let mut next = 0u32;
+    for (&x, &o) in src[lead..].iter().zip(of) {
+        if o == next {
+            out.push(x);
+            next += 1;
+        }
+    }
+}
+
+/// The entries `x[..lead]`, then each occurrence's total of `x[lead..]`
+/// (its losses added in their order), into `out`.
+fn collapse(x: &[f64], lead: usize, v: OccurrenceView<'_>, out: &mut Vec<f64>) {
+    out.clear();
+    out.extend_from_slice(&x[..lead]);
+    out.resize(lead + v.n, 0.0);
+    for (&xe, &o) in x[lead..].iter().zip(v.of) {
+        out[lead + o as usize] += xe;
+    }
 }
 
 /// [`YearScratch`] with what a labelled year adds: each entry's label
@@ -63,29 +99,43 @@ pub(crate) fn fill_rows<S: Default>(
     width: usize,
     fill: impl Fn(&mut S, &mut Vec<f64>, usize) + Sync,
 ) -> Vec<f64> {
+    fill_rows_observed(n_rows, width, None, fill).expect("unobserved rows cannot be cancelled")
+}
+
+fn fill_rows_observed<S: Default>(
+    n_rows: usize,
+    width: usize,
+    observer: Option<&dyn RunObserver>,
+    fill: impl Fn(&mut S, &mut Vec<f64>, usize) + Sync,
+) -> Result<Vec<f64>> {
     use rayon::prelude::*;
     let mut draws = vec![0.0; n_rows * width];
     if width == 0 {
-        return draws;
+        return Ok(draws);
     }
-    draws
-        .par_chunks_mut(width)
-        .enumerate()
-        .with_min_len(MIN_ROWS_PER_TASK)
-        .for_each_init(
-            || (S::default(), Vec::with_capacity(width)),
-            |(state, row), (i, out)| {
-                row.clear();
-                fill(state, row, i);
-                out.copy_from_slice(row);
-            },
-        );
-    draws
+    run_blocks(n_rows, 4096, observer, |range| {
+        draws[range.start * width..range.end * width]
+            .par_chunks_mut(width)
+            .enumerate()
+            .with_min_len(MIN_ROWS_PER_TASK)
+            .for_each_init(
+                || (S::default(), Vec::with_capacity(width)),
+                |(state, row), (i, out)| {
+                    row.clear();
+                    fill(state, row, range.start + i);
+                    out.copy_from_slice(row);
+                },
+            );
+        Ok(())
+    })?;
+    Ok(draws)
 }
 
-/// A reinsurance programme: layers in inuring stages.
+/// A reinsurance programme with stages or an explicit [inuring graph](Tower::inuring_graph).
+/// For a graph each depth groups layers for reporting. Only predecessors
+/// reduce the loss seen by a layer. For a tower built by stages,
 ///
-/// Layers in the same stage see the same losses: the gross losses in the
+/// layers in the same stage see the same losses: the gross losses in the
 /// first stage, and in each later stage the losses net of every earlier
 /// stage, event by event (see [`Layer::ceded_by_event`]). Within a stage,
 /// layers that overlap would both pay.
@@ -104,6 +154,7 @@ pub struct Tower {
     /// Whether the programme's contracts interlock under risks attaching
     /// ([`Tower::interlocking`]); off by default.
     pub interlocking: bool,
+    pub(super) graph: Option<super::inuring::Graph>,
 }
 
 impl Tower {
@@ -172,6 +223,7 @@ impl Tower {
             deals: Vec::new(),
             cover_basis: None,
             interlocking: false,
+            graph: None,
         })
     }
 
@@ -216,6 +268,9 @@ impl Tower {
                  no order of events",
                 l.name
             )));
+        }
+        if let Some(prior) = self.predecessors() {
+            return Ok(self.graph_occurrence(loss, prior, self.layers.len()).1);
         }
         let (mut seen, mut total, mut stage, mut stage_ceded) = (loss, 0.0, 0usize, 0.0);
         for (l, &s) in self.layers.iter().zip(&self.stages) {
@@ -360,7 +415,7 @@ impl Tower {
         times: Option<&[f64]>,
     ) -> Vec<(f64, f64)> {
         let mut w = YearScratch::default();
-        self.year_by_event(&mut w, &[], losses, si, times, None, None, false);
+        self.year_by_event(&mut w, &[], losses, si, times, None, None, None, false);
         w.ceded
     }
 
@@ -370,7 +425,7 @@ impl Tower {
     /// share of the year's recoveries before the annual terms.
     pub(crate) fn year_keyed(&self, losses: &[f64]) -> (Vec<(f64, f64)>, Vec<f64>) {
         let mut w = YearScratch::default();
-        self.year_by_event(&mut w, &[], losses, None, None, None, None, false);
+        self.year_by_event(&mut w, &[], losses, None, None, None, None, None, false);
         (w.ceded, w.keys)
     }
 
@@ -386,6 +441,15 @@ impl Tower {
     /// only layers that [see it](Layer::sees_aggregate_part) cede from it.
     /// `w`'s buffers keep their memory from one year to the next, so a
     /// simulation allocates nothing per year (#970).
+    ///
+    /// With `occ`, the year's occurrences when two of its losses share an
+    /// occurrence id (#1383), each layer on the loss basis reads each
+    /// occurrence's total (its losses as the layer sees them, added in
+    /// their order), dated and with the limit factor of its first loss,
+    /// runs its terms on those totals as on events, and splits each
+    /// occurrence's ceded loss back to its losses pro rata to what each
+    /// contributed; a surplus layer reads the losses one by one, as without
+    /// `occ`. Without `occ` the year runs as before #1383, bit for bit.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn year_by_event(
         &self,
@@ -396,6 +460,7 @@ impl Tower {
         times: Option<&[f64]>,
         lf: Option<&[f64]>,
         scope: Option<ScopeView<'_>>,
+        occ: Option<OccurrenceView<'_>>,
         by_event: bool,
     ) {
         let YearScratch {
@@ -412,7 +477,17 @@ impl Tower {
             all_of,
             all_times,
             all_lf,
+            occ_seen,
+            occ_x,
+            occ_times,
+            occ_lf,
+            occ_under,
+            occ_under_lf,
+            occ_out,
         } = w;
+        let prior = self.predecessors();
+        // A graph reuses the event splits even for an unlabelled summary.
+        let by_event = by_event || prior.is_some();
         ceded.clear();
         keys.clear();
         if by_event {
@@ -463,6 +538,15 @@ impl Tower {
                 stage_by_event.resize(seen.len(), 0.0);
             }
             for (li, layer) in self.layers.iter().enumerate().take(end).skip(i) {
+                if let Some(prior) = prior {
+                    seen.clear();
+                    seen.extend(aggregate.iter().chain(losses).copied());
+                    for &ancestor in &prior[li] {
+                        for (x, c) in seen.iter_mut().zip(&by_event_out[ancestor]) {
+                            *x -= c;
+                        }
+                    }
+                }
                 let sees = n_agg > 0 && layer.sees_aggregate_part();
                 let (mut x, s, t, f) = if sees {
                     (&seen[..], None, all_times, all_lf)
@@ -481,6 +565,104 @@ impl Tower {
                             .map(|(&v, &c)| if mask[c] { v } else { 0.0 }),
                     );
                     x = &masked[..];
+                }
+                // A layer on the loss basis reads occurrences when the year
+                // shares one (#1383).
+                if let Some(v) = occ.filter(|_| layer.basis == Basis::Loss) {
+                    let lead = x.len() - losses.len();
+                    collapse(x, lead, v, occ_seen);
+                    let tg: Option<&[f64]> = t.map(|t| {
+                        first_members(t, lead, v.of, occ_times);
+                        &occ_times[..]
+                    });
+                    let fg: Option<&[f64]> = f.map(|f| {
+                        first_members(f, lead, v.of, occ_lf);
+                        &occ_lf[..]
+                    });
+                    occ_x.clear();
+                    occ_x.extend_from_slice(occ_seen);
+                    // A top-and-drop layer: the underlying layer's annual
+                    // limit used up occurrence by occurrence (both on the
+                    // loss basis, which `refuse_occurrence_drops` checks).
+                    if let Some(d) = &layer.drop_down {
+                        let u = self
+                            .layers
+                            .iter()
+                            .position(|l| l.name == d.underlying)
+                            .expect("Tower::inuring checks the underlying layer");
+                        let under = &self.layers[u];
+                        under_seen.clear();
+                        under_seen.extend_from_slice(&seen[n_agg..]);
+                        if let (Some(view), Some(of)) = (scope, all_of)
+                            && let Some(mask) = &view.masks[u]
+                        {
+                            for (x, &c) in under_seen.iter_mut().zip(&of[n_agg..]) {
+                                if !mask[c] {
+                                    *x = 0.0;
+                                }
+                            }
+                        }
+                        collapse(under_seen, 0, v, occ_under);
+                        let lfu: Option<&[f64]> = lf.map(|f| {
+                            first_members(f, 0, v.of, occ_under_lf);
+                            &occ_under_lf[..]
+                        });
+                        used.clear();
+                        used.extend(under.cumulative(occ_under, None, lfu));
+                        let shift = layer.attachment - d.attachment;
+                        let offset = occ_x.len() - used.len();
+                        let mut exhausted = false;
+                        for (o, cum) in used.iter().enumerate() {
+                            if exhausted {
+                                occ_x[offset + o] += shift;
+                            }
+                            exhausted |= *cum >= under.aggregate_limit;
+                        }
+                    }
+                    let g = &occ_x[..];
+                    let before = layer.before_terms(g, None, fg);
+                    let layer_loss = layer.after_terms(before);
+                    let layer_ceded = layer.share * layer_loss;
+                    let reinstatement = if layer.pro_rata_time {
+                        layer.reinstatement_premium_at(g, None, tg, fg)
+                    } else {
+                        layer.reinstatement_premium_on(layer_loss)
+                    };
+                    ceded.push((layer_ceded, reinstatement));
+                    keys.push(if layer.scales_before_annual_terms {
+                        layer.share * before
+                    } else {
+                        layer_ceded
+                    });
+                    if split {
+                        let out = if by_event {
+                            &mut by_event_out[li]
+                        } else {
+                            &mut *layer_by_event
+                        };
+                        out.clear();
+                        if !sees && n_agg > 0 {
+                            out.extend(std::iter::repeat_n(0.0, n_agg));
+                        }
+                        occ_out.clear();
+                        layer.ceded_by_event_into(g, None, fg, occ_out);
+                        out.extend_from_slice(&occ_out[..lead]);
+                        // Each loss's part of its occurrence's ceded loss,
+                        // pro rata to what it contributed before any drop.
+                        for (&xe, &o) in x[lead..].iter().zip(v.of) {
+                            let o = lead + o as usize;
+                            let total = occ_seen[o];
+                            out.push(if total == 0.0 {
+                                0.0
+                            } else {
+                                occ_out[o] * (xe / total)
+                            });
+                        }
+                        for (total, c) in stage_by_event.iter_mut().zip(out.iter()) {
+                            *total += c;
+                        }
+                    }
+                    continue;
                 }
                 // A top-and-drop layer sees each event after its underlying
                 // layer's annual limit is used up shifted up by the drop, so
@@ -551,7 +733,7 @@ impl Tower {
                     }
                 }
             }
-            if stage < last_stage {
+            if stage < last_stage && prior.is_none() {
                 for (x, c) in seen.iter_mut().zip(stage_by_event.iter()) {
                     *x -= c;
                 }
@@ -594,6 +776,16 @@ impl Tower {
     /// get `""` in every label dimension. `aggregate(&["kind", "layer"])`
     /// gives back the unlabelled result.
     ///
+    /// With occurrence ids ([`EventSet::with_occurrence_ids`], #1383) the
+    /// losses of a year with one id are one occurrence, a storm across two
+    /// classes say: each layer on the loss basis reads the occurrence's
+    /// total (dated by its first loss) and splits its cession back to the
+    /// losses pro rata to their parts, so ceded and net by label still add
+    /// up to the totals; a surplus reads each risk. A one-stage tower on an
+    /// unlabelled set cedes what it cedes on the set with each occurrence
+    /// rolled up into one loss, bit for bit; elsewhere to rounding. A year
+    /// in which no two losses share an id runs as without ids, bit for bit.
+    ///
     /// Take one kind with `select("kind", ...)` before joining it to
     /// another distribution (the ceded part to a book, say): `aggregate(&[])`
     /// or summing over `kind` adds gross, ceded and net together, which is
@@ -620,6 +812,16 @@ impl Tower {
     /// assert_eq!(by_kind.n_components(), 3); // gross, ceded, net
     /// ```
     pub fn apply(&self, events: &EventSet) -> Result<PredictiveDistribution> {
+        self.apply_observed(events, None)
+    }
+
+    /// [`Self::apply`] reporting progress before the first simulated year
+    /// and after each block of up to 4,096 years, with or without labels.
+    pub fn apply_observed(
+        &self,
+        events: &EventSet,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<PredictiveDistribution> {
         if self.needs_sums_insured() && !events.has_sums_insured() {
             return Err(Error::Data(
                 "a surplus treaty needs each event's sum insured: use \
@@ -635,11 +837,12 @@ impl Tower {
             ));
         }
         self.refuse_lookback("a single year")?;
+        self.refuse_occurrence_drops(events)?;
         // The events' seed, stream scheme and samplers (none for years
         // from elsewhere).
         let provenance = events.provenance("reinsurance_tower");
         if events.has_labels() {
-            return self.apply_labeled(events, provenance);
+            return self.apply_labeled(events, provenance, observer);
         }
         self.refuse_scope("unlabelled events")?;
         self.apply_years(
@@ -650,10 +853,35 @@ impl Tower {
                     events.events(i),
                     events.sums_insured(i),
                     events.times(i),
+                    events.occurrence_view(i),
                 )
             },
             provenance,
+            observer,
         )
+    }
+
+    /// An error when `events` share occurrence ids (#1383) and a top-and-drop
+    /// layer or its underlying layer is a surplus: a surplus's limit is
+    /// used up risk by risk, an occurrence layer's occurrence by
+    /// occurrence, so the drop would read one against the other.
+    pub(crate) fn refuse_occurrence_drops(&self, events: &EventSet) -> Result<()> {
+        if !events.shares_occurrences() {
+            return Ok(());
+        }
+        for layer in &self.layers {
+            let Some(d) = &layer.drop_down else { continue };
+            let under = self.layers.iter().find(|l| l.name == d.underlying);
+            if layer.basis != Basis::Loss || under.is_some_and(|u| u.basis != Basis::Loss) {
+                return Err(Error::Data(format!(
+                    "layer {:?} drops down on layer {:?}, and one of them is a surplus, which \
+                     reads each risk while the events share occurrence ids; apply the surplus \
+                     in an earlier stage",
+                    layer.name, d.underlying
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Applies the tower to any predictive distribution, taking each
@@ -710,15 +938,21 @@ impl Tower {
             .draws_from(source);
         self.apply_years(
             totals.len(),
-            |i| (&[][..], std::slice::from_ref(&totals[i]), None, None),
+            |i| (&[][..], std::slice::from_ref(&totals[i]), None, None, None),
             provenance,
+            None,
         )
     }
 
     /// [`apply`](Self::apply) on labelled events: gross, each layer's
     /// ceded loss and net by label combination, the other components with
     /// `""` labels.
-    fn apply_labeled(&self, events: &EventSet, base: Provenance) -> Result<PredictiveDistribution> {
+    fn apply_labeled(
+        &self,
+        events: &EventSet,
+        base: Provenance,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<PredictiveDistribution> {
         let labels = events.label_set().expect("the events carry labels");
         let masks = self.scope_masks(events)?;
         let n_labels = labels.combinations.len();
@@ -745,9 +979,10 @@ impl Tower {
         }
         let n_sims = events.n_sims();
         let agg_of = events.aggregate_part_indices().unwrap_or(&[]);
-        let draws = fill_rows(
+        let draws = fill_rows_observed(
             n_sims,
             components.len(),
+            observer,
             |r: &mut LabeledScratch, row, i| {
                 let LabeledScratch {
                     year: w,
@@ -771,7 +1006,8 @@ impl Tower {
                     events: &of[agg_of.len()..],
                     masks,
                 });
-                self.year_by_event(w, aggregate, losses, si, times, None, scope, true);
+                let occ = events.occurrence_view(i);
+                self.year_by_event(w, aggregate, losses, si, times, None, scope, occ, true);
                 // Gross, then each layer's ceded loss, summed by label in
                 // the order of the entries; `by_label` keeps them, gross
                 // first, for the net.
@@ -798,7 +1034,7 @@ impl Tower {
                 self.reset_carries(carried);
                 self.push_terms(&columns, row, &w.ceded, &w.keys, 0, carried);
             },
-        );
+        )?;
         let mut dims = vec!["kind".to_string(), "layer".to_string()];
         dims.extend(labels.dims.iter().cloned());
         PredictiveDistribution::from_draws(dims, components, draws, self.terms_provenance(base))
@@ -859,6 +1095,7 @@ impl Tower {
                 "reinstatements pro rata as to time need each event's time".into(),
             ));
         }
+        self.refuse_occurrence_drops(events)?;
         let masks = self.scope_masks(events)?;
         let agg_of = events.aggregate_part_indices().unwrap_or(&[]);
         // Year `i`'s entries start at `start[i]` of one flat vector, its
@@ -902,6 +1139,7 @@ impl Tower {
                             events.times(i),
                             None,
                             scope,
+                            events.occurrence_view(i),
                             true,
                         );
                         let row = &mut block[start[i] - first..start[i + 1] - first];
@@ -989,8 +1227,9 @@ impl Tower {
             .param("loss", "annual losses");
         self.apply_years(
             losses.len(),
-            |i| (&[][..], std::slice::from_ref(&losses[i]), None, None),
+            |i| (&[][..], std::slice::from_ref(&losses[i]), None, None, None),
             provenance,
+            None,
         )
     }
 
@@ -1002,28 +1241,38 @@ impl Tower {
     }
 
     /// One row per simulated year, `year(i)` giving year `i`'s aggregate
-    /// part, losses, sums insured and times; the years run in parallel
-    /// ([`fill_rows`]).
+    /// part, losses, sums insured, times and occurrences; the years run in
+    /// parallel ([`fill_rows`]).
     #[allow(clippy::type_complexity)]
     fn apply_years<'a>(
         &self,
         n_sims: usize,
-        year: impl Fn(usize) -> (&'a [f64], &'a [f64], Option<&'a [f64]>, Option<&'a [f64]>) + Sync,
+        year: impl Fn(
+            usize,
+        ) -> (
+            &'a [f64],
+            &'a [f64],
+            Option<&'a [f64]>,
+            Option<&'a [f64]>,
+            Option<OccurrenceView<'a>>,
+        ) + Sync,
         base: Provenance,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<PredictiveDistribution> {
         let columns = Columns::new(self);
-        let draws = fill_rows(
+        let draws = fill_rows_observed(
             n_sims,
             columns.len(self),
+            observer,
             |(w, carried): &mut (YearScratch, Vec<Carried>), row, i| {
-                let (aggregate, losses, si, times) = year(i);
+                let (aggregate, losses, si, times, occ) = year(i);
                 // A single year starts with nothing carried.
                 self.reset_carries(carried);
                 self.push_year(
-                    &columns, row, w, aggregate, losses, si, times, None, None, 0, carried,
+                    &columns, row, w, aggregate, losses, si, times, None, None, occ, 0, carried,
                 );
             },
-        );
+        )?;
         let components = columns.keys(self);
         PredictiveDistribution::from_draws(
             vec!["kind".into(), "layer".into()],
@@ -1050,12 +1299,13 @@ impl Tower {
         times: Option<&[f64]>,
         lf: Option<&[f64]>,
         scope: Option<ScopeView<'_>>,
+        occ: Option<OccurrenceView<'_>>,
         t: usize,
         carried: &mut [Carried],
     ) {
         let gross: f64 = aggregate.iter().chain(losses).sum();
         draws.push(gross);
-        self.year_by_event(w, aggregate, losses, si, times, lf, scope, false);
+        self.year_by_event(w, aggregate, losses, si, times, lf, scope, occ, false);
         let ceded_total: f64 = w.ceded.iter().map(|(c, _)| c).sum();
         draws.extend(w.ceded.iter().map(|(c, _)| c));
         draws.push(gross - ceded_total);
@@ -1155,11 +1405,18 @@ impl Tower {
     /// The provenance of a result: `base` with every layer's terms.
     pub(crate) fn terms_provenance(&self, base: Provenance) -> Provenance {
         let mut provenance = base;
-        for (l, stage) in self.layers.iter().zip(&self.stages) {
+        for (i, (l, stage)) in self.layers.iter().zip(&self.stages).enumerate() {
             let mut terms = format!(
                 "{} xs {}, share {}, aad {}, aal {}, stage {stage}",
                 l.limit, l.attachment, l.share, l.aggregate_deductible, l.aggregate_limit
             );
+            if let Some(prior) = self.predecessors() {
+                let sources: Vec<_> = prior[i]
+                    .iter()
+                    .map(|&j| self.layers[j].name.as_str())
+                    .collect();
+                terms += &format!(", net of {sources:?}");
+            }
             if let Basis::Surplus { retention, lines } = l.basis {
                 terms += &format!(", surplus retention {retention}, lines {lines}");
             }

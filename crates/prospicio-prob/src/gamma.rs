@@ -221,6 +221,12 @@ impl Severity for Gamma {
         Some(t.powi(3) * a * (a + 1.0) * (a + 2.0))
     }
 
+    /// `θ⁴ α (α + 1) (α + 2) (α + 3)`.
+    fn fourth_moment(&self) -> Option<f64> {
+        let (a, t) = (self.shape, self.scale);
+        Some(t.powi(4) * a * (a + 1.0) * (a + 2.0) * (a + 3.0))
+    }
+
     /// `E[min(X, u)] = αθ P(α + 1, u/θ) + u Q(α, u/θ)`.
     fn lev(&self, limit: f64) -> f64 {
         if limit.is_nan() {

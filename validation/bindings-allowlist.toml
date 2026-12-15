@@ -17,6 +17,9 @@
 # added twice makes the file invalid TOML, which fails it too.
 
 [python.prospicio_aggregate]
+"fft_with_moments" = "Rust adapter for hosts supplying raw moments, including Excel. This binding accepts the original distribution in fft (#1367, docs/design/aggregate.md)."
+"ExactCompound" = "Rust reference for validating bounded lattice calculations with u128 rational coefficients (#1370)"
+"simulate_events" = "bound through simulate_events_observed to support cancellation"
 "ValidationFlag" = "bound as its name: Validation.flags is a list of strings"
 "Basis" = "unbound on 2026-10-28 (seed); review"
 "CarryForward" = "unbound on 2026-10-28 (seed); review"
@@ -24,6 +27,7 @@
 "DealColumn" = "unbound on 2026-10-28 (seed); review"
 "DealColumns" = "unbound on 2026-10-28 (seed); review"
 "NoClaimsBonus" = "unbound on 2026-10-28 (seed); review"
+"PerRiskEvents" = "a result type: per_risk_inuring_events returns its fields as a dict"
 "PerRiskInuring" = "a result type: per_risk_inuring returns its fields as a dict"
 "ProfitCommission" = "unbound on 2026-10-28 (seed); review"
 "RenewalCount" = "unbound on 2026-10-28 (seed); review"
@@ -52,6 +56,9 @@
 "ppc::check_with" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::StanFit" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
+
+[python.prospicio_core]
+"observe::run_blocks" = "Rust scheduling helper taking a closure over index ranges"
 
 [python.prospicio_esg]
 
@@ -113,6 +120,7 @@
 "roots::illinois" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
 "roots::Stop" = "numerical building block shared by the crates (#843); the bindings do not depend on prospicio-math"
 "roots::try_bisect" = "numerical building block shared by the crates (#843); the bindings do not depend on prospicio-math"
+"special::beta_fraction" = "numerical building block; the bindings do not depend on prospicio-math"
 "special::beta_inc" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
 "special::beta_lower" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
 "special::bivariate_norm_cdf" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
@@ -153,6 +161,8 @@
 "artifact::object" = "unbound on 2026-10-28 (seed); review"
 "artifact::parse" = "unbound on 2026-10-28 (seed); review"
 "artifact::provenance" = "unbound on 2026-10-28 (seed); review"
+"artifact::seed" = "internal: the artifact readers' random number seed rule (#1322)"
+"artifact::seed_json" = "internal: the artifact writers' random number seed rule (#1322)"
 "artifact::strings" = "unbound on 2026-10-28 (seed); review"
 "artifact::uint" = "unbound on 2026-10-28 (seed); review"
 "calibrate::Balanced" = "a wrapper of a Rust Fitted model; Python applies balance_correction to any model's predictions"
@@ -248,11 +258,15 @@
 "LocalParetoApproximation" = "unbound on 2026-10-28 (seed); review"
 "TailRow" = "unbound on 2026-10-28 (seed); review"
 "copula::iman_conover" = "unbound on 2026-10-28 (seed); review"
+"correlation::ExpandedCorrelation" = "a result type: risk.expand_correlation returns its fields as a dict"
+"correlation::NearestCorrelation" = "a result type: risk.nearest_correlation returns its fields as a dict"
+"correlation::nearest_correlation" = "nearest_correlation_with at its defaults: risk.nearest_correlation calls that one, with the same defaults as keyword arguments"
 "count_families::Gig" = "unbound on 2026-10-28 (seed); review"
 "discrete::return_period" = "unbound on 2026-10-28 (seed); review"
 "evt::ThresholdDiagnostic" = "unbound on 2026-10-28 (seed); review"
 "ipc::IpcError" = "error type: the bindings turn it into an exception or an R error (seed); review"
 "provenance::current_samplers" = "unbound on 2026-10-28 (seed); review"
+"provenance::build" = "set once by the Python and R modules when they load; a front end reads the identity in provenance()"
 "risk::tvar_linear_sorted" = "unbound on 2026-10-28 (seed); review"
 "risk::tvar_sorted" = "unbound on 2026-10-28 (seed); review"
 "risk::tvar_threshold" = "unbound on 2026-10-28 (seed); review"
@@ -275,6 +289,8 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as PairFit.log_likelihood"
 
 [python.prospicio_reserving]
+"Cell" = "Rust input type for Triangle::from_table. Python and R accept typed columns directly (docs/design/triangle.md decision 6, #1398)."
+"diagonal_backtest" = "bound through diagonal_backtest_observed to support cancellation"
 "CellSummary" = "a fit's stored state, read through completed(): the bootstraps' cell_levels and CompletedTriangle"
 "CellSpread" = "a result's fields: CompletedTriangle.std_dev, percentiles, levels and n_sims"
 "completed::level_name" = "internal: names the level columns of CompletedTriangle.to_frame()"
@@ -303,7 +319,9 @@
 "development::cumulative_factors" = "unbound on 2026-10-28 (seed); review"
 
 [r.prospicio_aggregate]
-"Validation" = "a result type: validate_grid() returns its fields as a list"
+"fft_with_moments" = "Rust adapter for hosts supplying raw moments, including Excel. This binding accepts the original distribution in fft (#1367, docs/design/aggregate.md)."
+"ExactCompound" = "Rust reference for validating bounded lattice calculations with u128 rational coefficients (#1370)"
+"simulate_events" = "bound through simulate_events_observed to support cancellation"
 "ValidationFlag" = "bound as its name: validate_grid()$flags is a character vector"
 "AggregateLayerStatistics" = "unbound on 2026-10-28 (seed); review"
 "AnnualGrids" = "unbound on 2026-10-28 (seed); review"
@@ -317,6 +335,7 @@
 "HawkesFit" = "unbound on 2026-10-28 (seed); review"
 "LayerStatistics" = "unbound on 2026-10-28 (seed); review"
 "NoClaimsBonus" = "unbound on 2026-10-28 (seed); review"
+"PerRiskEvents" = "a result type: per_risk_inuring_events() returns its fields as a list"
 "PerRiskInuring" = "a result type: per_risk_inuring() returns its fields as a list"
 "LatticeBucket" = "a result type: lattice_bucket() returns its fields as a list"
 "Picks" = "unbound on 2026-10-28 (seed); review"
@@ -353,6 +372,9 @@
 "ppc::check_with" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::StanFit" = "unbound on 2026-10-28 (seed); review"
 "stan_csv::parse" = "unbound on 2026-10-28 (seed); review"
+
+[r.prospicio_core]
+"observe::run_blocks" = "Rust scheduling helper taking a closure over index ranges"
 
 [r.prospicio_esg]
 
@@ -419,6 +441,7 @@
 "roots::illinois" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
 "roots::Stop" = "numerical building block shared by the crates (#843); the bindings do not depend on prospicio-math"
 "roots::try_bisect" = "numerical building block shared by the crates (#843); the bindings do not depend on prospicio-math"
+"special::beta_fraction" = "numerical building block; the bindings do not depend on prospicio-math"
 "special::beta_inc" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
 "special::beta_lower" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
 "special::bivariate_norm_cdf" = "numerical building block; the bindings do not depend on prospicio-math (seed); review"
@@ -462,6 +485,8 @@
 "artifact::object" = "unbound on 2026-10-28 (seed); review"
 "artifact::parse" = "unbound on 2026-10-28 (seed); review"
 "artifact::provenance" = "unbound on 2026-10-28 (seed); review"
+"artifact::seed" = "internal: the artifact readers' random number seed rule (#1322)"
+"artifact::seed_json" = "internal: the artifact writers' random number seed rule (#1322)"
 "artifact::strings" = "unbound on 2026-10-28 (seed); review"
 "artifact::uint" = "unbound on 2026-10-28 (seed); review"
 "calibrate::Balanced" = "a wrapper of a Rust Fitted model; R applies balance_correction() to any model's predictions"
@@ -517,7 +542,6 @@
 "book::Distribution" = "unbound on 2026-10-28 (seed); review"
 "bounds::PriceRange" = "unbound on 2026-10-28 (seed); review"
 "cashflow::AvEReport" = "unbound on 2026-10-28 (seed); review"
-"cashflow::Cashflows" = "unbound on 2026-10-28 (seed); review"
 "cashflow::Conditioned" = "unbound on 2026-10-28 (seed); review"
 "cashflow::Forward" = "unbound on 2026-10-28 (seed); review"
 "cashflow::LimitSwitch" = "unbound on 2026-10-28 (seed); review"
@@ -567,12 +591,16 @@
 "LocalParetoApproximation" = "unbound on 2026-10-28 (seed); review"
 "capital::Allocation" = "unbound on 2026-10-28 (seed); review"
 "copula::iman_conover" = "unbound on 2026-10-28 (seed); review"
+"correlation::ExpandedCorrelation" = "a result type: expand_correlation() returns its fields as a list"
+"correlation::NearestCorrelation" = "a result type: nearest_correlation() returns its fields as a list"
+"correlation::nearest_correlation" = "nearest_correlation_with at its defaults: nearest_correlation() calls that one, with the same defaults as arguments"
 "count_families::Gig" = "unbound on 2026-10-28 (seed); review"
 "discrete::return_period" = "unbound on 2026-10-28 (seed); review"
 "grouped_fit::GroupedFit" = "unbound on 2026-10-28 (seed); review"
 "grouped_fit::LevDistanceFit" = "unbound on 2026-10-28 (seed); review"
 "ipc::IpcError" = "error type: the bindings turn it into an exception or an R error (seed); review"
 "provenance::current_samplers" = "unbound on 2026-10-28 (seed); review"
+"provenance::build" = "set once by the Python and R modules when they load; a front end reads the identity in provenance()"
 "rearrangement::Rearrangement" = "unbound on 2026-10-28 (seed); review"
 "risk::tvar_linear_sorted" = "unbound on 2026-10-28 (seed); review"
 "risk::tvar_sorted" = "unbound on 2026-10-28 (seed); review"
@@ -596,6 +624,8 @@
 "vine_fit::log_likelihood" = "internal: a pair fit reports it as its log_likelihood"
 
 [r.prospicio_reserving]
+"Cell" = "Rust input type for Triangle::from_table. Python and R accept typed columns directly (docs/design/triangle.md decision 6, #1398)."
+"diagonal_backtest" = "bound through diagonal_backtest_observed to support cancellation"
 "CellSummary" = "a fit's stored state, read through completed(): cell_levels of odp_bootstrap() and mack_bootstrap() and completed_triangle"
 "CellSpread" = "a result's fields: completed_triangle's std_dev, percentiles, levels and n_sims"
 "completed::level_name" = "internal: names the level columns of as.data.frame() of a completed_triangle"

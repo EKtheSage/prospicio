@@ -108,6 +108,32 @@ impl PyLognormal {
         self.inner.std_dev()
     }
 
+    /// Skewness of the distribution, ``(w + 2) * sqrt(w - 1)`` with
+    /// ``w = exp(sdlog**2)``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import Lognormal
+    /// >>> round(Lognormal.from_mean_cv(100.0, 1.0).skewness(), 6)  # w = 2
+    /// 4.0
+    fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+    }
+
+    /// Excess kurtosis of the distribution,
+    /// ``w**4 + 2 * w**3 + 3 * w**2 - 6`` with ``w = exp(sdlog**2)``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
+    }
+
     /// Distribution function ``P(X <= x)``.
     ///
     /// Parameters
@@ -288,8 +314,9 @@ impl PyLognormal {
 pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
     use crate::pareto::{
         PyAffine, PyBeta, PyBurr, PyCustom, PyExponential, PyGamma, PyGeneralizedPareto,
-        PyInverseGamma, PyInverseGaussian, PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto,
-        PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull,
+        PyInverseGamma, PyInverseGaussian, PyKappa, PyKumaraswamy, PyLogAffinePareto,
+        PyLoglogistic, PyMixture, PyPareto, PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss,
+        PyTruncated, PyTweedie, PyWeibull,
     };
     if let Ok(d) = obj.extract::<PyRef<'_, PyLognormal>>() {
         return Ok(d.inner.into());
@@ -336,6 +363,12 @@ pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
     if let Ok(d) = obj.extract::<PyRef<'_, PyBeta>>() {
         return Ok(d.inner.into());
     }
+    if let Ok(d) = obj.extract::<PyRef<'_, PyKumaraswamy>>() {
+        return Ok(d.inner.into());
+    }
+    if let Ok(d) = obj.extract::<PyRef<'_, PyKappa>>() {
+        return Ok(d.inner.into());
+    }
     if let Ok(d) = obj.extract::<PyRef<'_, PyTruncated>>() {
         return Ok(Dist::Truncated(d.inner.clone()));
     }
@@ -367,8 +400,9 @@ pub(crate) fn extract_dist(obj: &Bound<'_, PyAny>) -> PyResult<Dist> {
 pub(crate) fn dist_to_py(py: Python<'_>, d: Dist) -> PyResult<Py<PyAny>> {
     use crate::pareto::{
         PyAffine, PyBeta, PyBurr, PyExponential, PyGamma, PyGeneralizedPareto, PyInverseGamma,
-        PyInverseGaussian, PyLogAffinePareto, PyLoglogistic, PyMixture, PyPareto,
-        PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie, PyWeibull,
+        PyInverseGaussian, PyKappa, PyKumaraswamy, PyLogAffinePareto, PyLoglogistic, PyMixture,
+        PyPareto, PyPiecewisePareto, PyPolicyLimits, PySizeOfLoss, PyTruncated, PyTweedie,
+        PyWeibull,
     };
     Ok(match d {
         Dist::Lognormal(inner) => Py::new(py, PyLognormal { inner })?.into_any(),
@@ -385,6 +419,8 @@ pub(crate) fn dist_to_py(py: Python<'_>, d: Dist) -> PyResult<Py<PyAny>> {
         Dist::InverseGaussian(inner) => Py::new(py, PyInverseGaussian { inner })?.into_any(),
         Dist::Burr(inner) => Py::new(py, PyBurr { inner })?.into_any(),
         Dist::Beta(inner) => Py::new(py, PyBeta { inner })?.into_any(),
+        Dist::Kumaraswamy(inner) => Py::new(py, PyKumaraswamy { inner })?.into_any(),
+        Dist::Kappa(inner) => Py::new(py, PyKappa { inner })?.into_any(),
         Dist::Truncated(inner) => Py::new(py, PyTruncated { inner })?.into_any(),
         Dist::Affine(inner) => Py::new(py, PyAffine { inner })?.into_any(),
         Dist::PolicyLimits(inner) => Py::new(py, PyPolicyLimits { inner })?.into_any(),
@@ -452,9 +488,76 @@ pub(crate) fn from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
     dist_to_py(py, Dist::from_json(text).map_err(to_py)?)
 }
 
+/// A provenance record read from a document written by
+/// ``PredictiveDistribution.provenance_to_json``, as the dict
+/// ``PredictiveDistribution.provenance`` returns: ``model``,
+/// ``parameters``, ``seed``, ``stream_scheme``, ``samplers``, ``versions``,
+/// ``input_hash`` and ``build``. The random number seed is an int, exact for every
+/// 64-bit value; ``parameters``, ``samplers`` and ``versions`` are lists of
+/// ``(name, value)`` pairs, so two parameters of the same name are both
+/// kept. A missing or ``null`` optional key reads as ``None``.
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// dict
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the text is not such a document, is of another format, or has a
+///     ``format_version`` that is missing, 0 or newer than 1.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.distributions import provenance_from_json
+/// >>> text = (
+/// ...     '{"format": "risk_rs.provenance", "format_version": 1, "model": "m",'
+/// ...     ' "parameters": [["layer", "1"], ["layer", "2"]],'
+/// ...     ' "seed": "18446744073709551615", "versions": [["prospicio-prob", "0.6.0"]]}'
+/// ... )
+/// >>> p = provenance_from_json(text)
+/// >>> p["seed"], p["parameters"]
+/// (18446744073709551615, [('layer', '1'), ('layer', '2')])
+#[pyfunction]
+pub(crate) fn provenance_from_json<'py>(
+    py: Python<'py>,
+    text: &str,
+) -> PyResult<Bound<'py, PyDict>> {
+    provenance_dict(py, &Provenance::from_json(text).map_err(to_py)?)
+}
+
+/// `p` as the dict that `PredictiveDistribution.provenance` returns.
+fn provenance_dict<'py>(py: Python<'py>, p: &Provenance) -> PyResult<Bound<'py, PyDict>> {
+    let d = PyDict::new(py);
+    d.set_item("model", &p.model)?;
+    d.set_item("parameters", p.model_parameters())?;
+    d.set_item("seed", p.seed)?;
+    d.set_item("stream_scheme", p.stream_scheme.clone())?;
+    d.set_item("samplers", p.samplers.clone())?;
+    d.set_item("versions", p.versions.clone())?;
+    d.set_item("input_hash", p.input_hash.clone())?;
+    d.set_item("build", p.build.clone())?;
+    let sources = p.source_records();
+    if !sources.is_empty() {
+        d.set_item(
+            "sources",
+            sources
+                .iter()
+                .map(|source| provenance_dict(py, source))
+                .collect::<PyResult<Vec<_>>>()?,
+        )?;
+    }
+    Ok(d)
+}
+
 /// The classes accepted as a severity, for error messages.
 const SEVERITIES: &str = "Lognormal, Exponential, Gamma, Tweedie, Weibull, Loglogistic, InverseGamma, \
-                          InverseGaussian, Burr, Beta, Truncated, Affine, PolicyLimits, Mixture, Grid, \
+                          InverseGaussian, Burr, Beta, Kumaraswamy, Kappa, Truncated, Affine, \
+                          PolicyLimits, Mixture, Grid, \
                           SizeOfLoss, Pareto, \
                           PiecewisePareto, LogAffinePareto, GeneralizedPareto or Custom";
 
@@ -466,7 +569,8 @@ fn type_name(obj: &Bound<'_, PyAny>) -> String {
 
 /// A severity accepted wherever a parametric or discretized loss
 /// distribution can be used: any distribution but ``Sampled``, which has no
-/// exact layer moments.
+/// exact layer moments, and a ``Kappa`` that is not a severity (a support
+/// without a lower end, or a shape above 1).
 pub(crate) fn extract_severity(obj: &Bound<'_, PyAny>) -> PyResult<SeverityDist> {
     let dist = extract_dist(obj).map_err(|_| {
         PyTypeError::new_err(format!(
@@ -474,10 +578,15 @@ pub(crate) fn extract_severity(obj: &Bound<'_, PyAny>) -> PyResult<SeverityDist>
             type_name(obj)
         ))
     })?;
-    SeverityDist::try_from(dist).map_err(|_| {
-        PyTypeError::new_err(format!(
-            "expected a severity ({SEVERITIES}); a Sampled has no exact layer moments"
-        ))
+    SeverityDist::try_from(dist).map_err(|dist| {
+        let reason = match dist {
+            Dist::Kappa(_) => {
+                "a Kappa is a severity only where its support has a lower end (h > 0, or k < 0), \
+                 neither shape is above 1 and its parameters are in the range its tests cover"
+            }
+            _ => "a Sampled has no exact layer moments",
+        };
+        PyTypeError::new_err(format!("expected a severity ({SEVERITIES}); {reason}"))
     })
 }
 
@@ -817,6 +926,12 @@ impl PyDiscretizationReport {
         self.inner.tail_mass
     }
 
+    /// Probability below the first point, collected there.
+    #[getter]
+    fn lower_tail_mass(&self) -> f64 {
+        self.inner.lower_tail_mass
+    }
+
     /// Mean of the source distribution.
     #[getter]
     fn source_mean(&self) -> f64 {
@@ -849,19 +964,19 @@ impl PyDiscretizationReport {
     }
 }
 
-/// A distribution on the points ``0, step, 2*step, ...``: the discretized
-/// representation that FFT and Panjer aggregation work on.
+/// A distribution on evenly spaced points with zero on the lattice.
 ///
 /// Parameters
 /// ----------
 /// step : float
 ///     Grid step; must be positive.
 /// probs : list of float
-///     Probabilities at ``0, step, ...``; non-negative, summing to 1 within
-///     1e-9.
+///     Non-negative probabilities starting at ``origin`` and summing to 1 within 1e-9.
 /// normalize : bool, default False
 ///     Divide ``probs`` by their sum first, for hand-built or rounded
-///     probabilities; the sum must be positive.
+///     probabilities. The sum must be positive.
+/// zero_index : int, default 0
+///     Number of points below zero. The first amount is ``-zero_index * step``.
 ///
 /// Raises
 /// ------
@@ -879,6 +994,8 @@ pub(crate) struct PyGrid {
     pub(crate) inner: Grid,
 }
 
+type GridArgs = ((f64, Vec<f64>), std::collections::BTreeMap<String, usize>);
+
 fn discretized(
     py: Python<'_>,
     run: impl FnOnce() -> prospicio_core::Result<(Grid, DiscretizationReport)> + Send,
@@ -891,13 +1008,14 @@ fn discretized(
 #[pymethods]
 impl PyGrid {
     #[new]
-    #[pyo3(signature = (step, probs, *, normalize = false))]
-    fn new(step: f64, probs: Vec<f64>, normalize: bool) -> PyResult<Self> {
+    #[pyo3(signature = (step, probs, *, normalize = false, zero_index = 0))]
+    fn new(step: f64, probs: Vec<f64>, normalize: bool, zero_index: usize) -> PyResult<Self> {
         let inner = if normalize {
             Grid::normalized(step, probs)
         } else {
             Grid::new(step, probs)
         }
+        .and_then(|g| g.with_zero_index(zero_index))
         .map_err(to_py)?;
         Ok(Self { inner })
     }
@@ -913,7 +1031,7 @@ impl PyGrid {
     /// Parameters
     /// ----------
     /// f : callable
-    ///     Maps a loss to a finite, non-negative value.
+    ///     A finite value. A signed grid also allows negative results.
     ///
     /// Returns
     /// -------
@@ -923,7 +1041,7 @@ impl PyGrid {
     /// Raises
     /// ------
     /// ValueError
-    ///     If ``f`` returns a negative or non-finite value.
+    ///     For a non-finite value, or a negative one on a grid starting at zero.
     ///
     /// Examples
     /// --------
@@ -957,6 +1075,8 @@ impl PyGrid {
     /// severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
     /// step : float
     /// points : int
+    /// zero_index : int, optional
+    ///     Number of points below zero. The default starts at zero.
     ///
     /// Returns
     /// -------
@@ -967,14 +1087,16 @@ impl PyGrid {
     /// ValueError
     ///     If ``step`` is not positive or ``points`` is 0.
     #[staticmethod]
+    #[pyo3(signature = (severity, step, points, *, zero_index = 0))]
     fn local_moment(
         py: Python<'_>,
         severity: &Bound<'_, PyAny>,
         step: f64,
         points: usize,
+        zero_index: usize,
     ) -> PyResult<(PyGrid, PyDiscretizationReport)> {
         let sev = extract_severity(severity)?;
-        discretized(py, || Grid::local_moment(&sev, step, points))
+        discretized(py, || Grid::local_moment_on(&sev, step, points, zero_index))
     }
 
     /// Discretizes a severity by rounding each loss to the nearest point.
@@ -984,6 +1106,8 @@ impl PyGrid {
     /// severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
     /// step : float
     /// points : int
+    /// zero_index : int, optional
+    ///     Number of points below zero. The default starts at zero.
     ///
     /// Returns
     /// -------
@@ -994,14 +1118,16 @@ impl PyGrid {
     /// ValueError
     ///     If ``step`` is not positive or ``points`` is 0.
     #[staticmethod]
+    #[pyo3(signature = (severity, step, points, *, zero_index = 0))]
     fn rounding(
         py: Python<'_>,
         severity: &Bound<'_, PyAny>,
         step: f64,
         points: usize,
+        zero_index: usize,
     ) -> PyResult<(PyGrid, PyDiscretizationReport)> {
         let sev = extract_severity(severity)?;
-        discretized(py, || Grid::rounding(&sev, step, points))
+        discretized(py, || Grid::rounding_on(&sev, step, points, zero_index))
     }
 
     /// Discretizes a severity by moving each cell's mass to its left end: a
@@ -1012,6 +1138,8 @@ impl PyGrid {
     /// severity : Lognormal, Grid, Pareto, PiecewisePareto, LogAffinePareto or GeneralizedPareto
     /// step : float
     /// points : int
+    /// zero_index : int, optional
+    ///     Number of points below zero. The default starts at zero.
     ///
     /// Returns
     /// -------
@@ -1022,14 +1150,28 @@ impl PyGrid {
     /// ValueError
     ///     If ``step`` is not positive or ``points`` is 0.
     #[staticmethod]
+    #[pyo3(signature = (severity, step, points, *, zero_index = 0))]
     fn lower(
         py: Python<'_>,
         severity: &Bound<'_, PyAny>,
         step: f64,
         points: usize,
+        zero_index: usize,
     ) -> PyResult<(PyGrid, PyDiscretizationReport)> {
         let sev = extract_severity(severity)?;
-        discretized(py, || Grid::lower(&sev, step, points))
+        discretized(py, || Grid::lower_on(&sev, step, points, zero_index))
+    }
+
+    /// Number of points below zero.
+    #[getter]
+    fn zero_index(&self) -> usize {
+        self.inner.zero_index()
+    }
+
+    /// Amount at the first grid point.
+    #[getter]
+    fn origin(&self) -> f64 {
+        self.inner.origin()
     }
 
     /// Grid step.
@@ -1038,7 +1180,7 @@ impl PyGrid {
         self.inner.step()
     }
 
-    /// Probabilities at ``0, step, 2*step, ...``.
+    /// Probabilities in increasing order, starting at ``origin``.
     #[getter]
     fn probs(&self) -> Vec<f64> {
         self.inner.probs().to_vec()
@@ -1060,6 +1202,27 @@ impl PyGrid {
     /// float
     fn variance(&self) -> f64 {
         self.inner.variance()
+    }
+
+    /// Skewness of the distribution, from the sums of ``(x - mean)**k * p``
+    /// over the grid points; ``nan`` when all the mass is on one point.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+    }
+
+    /// Excess kurtosis of the distribution, from the sums of
+    /// ``(x - mean)**k * p`` over the grid points; ``nan`` when all the mass
+    /// is on one point.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
     }
 
     /// Distribution function ``P(X <= x)``.
@@ -1233,13 +1396,22 @@ impl PyGrid {
         self.inner.len()
     }
 
-    fn __getnewargs__(&self) -> (f64, Vec<f64>) {
-        (self.inner.step(), self.inner.probs().to_vec())
+    fn __getnewargs_ex__(&self) -> GridArgs {
+        let mut kwargs = std::collections::BTreeMap::new();
+        if self.zero_index() != 0 {
+            kwargs.insert("zero_index".into(), self.zero_index());
+        }
+        ((self.inner.step(), self.inner.probs().to_vec()), kwargs)
     }
 
     fn __repr__(&self) -> String {
+        let start = if self.zero_index() == 0 {
+            String::new()
+        } else {
+            format!(", zero_index={}", self.zero_index())
+        };
         format!(
-            "Grid(step={:?}, points={})",
+            "Grid(step={:?}, points={}{start})",
             self.inner.step(),
             self.inner.len()
         )
@@ -1299,6 +1471,26 @@ impl PySampled {
     /// float
     fn variance(&self) -> f64 {
         self.inner.variance()
+    }
+
+    /// Skewness of the draws, ``mean((x - mean)**3) / std**3`` (dividing by
+    /// ``n``); ``nan`` when the draws are all equal.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn skewness(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.skewness())
+    }
+
+    /// Excess kurtosis of the draws, ``mean((x - mean)**4) / std**4 - 3``
+    /// (dividing by ``n``); ``nan`` when the draws are all equal.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    fn excess_kurtosis(slf: &Bound<'_, Self>) -> PyResult<f64> {
+        Ok(crate::distributions::extract_dist(slf.as_any())?.excess_kurtosis())
     }
 
     /// Empirical distribution function ``P(X <= x)``.
@@ -1392,6 +1584,72 @@ impl PySampled {
     fn tvar(&self, p: f64, method: &str) -> PyResult<f64> {
         self.inner
             .tvar_with(p, crate::risk::tvar_method(method)?)
+            .map_err(to_py)
+    }
+
+    /// The excess of the value at risk at level ``p`` over the mean,
+    /// ``var(p, method) - mean()``: a capital measure such as the 99.5th
+    /// percentile less the expected loss. It is negative when the quantile
+    /// is below the mean.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    /// method : str, default "inverted_cdf"
+    ///     As ``var``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import Sampled
+    /// >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+    /// >>> s.mean(), s.var(0.75), s.var_excess(0.75)
+    /// (4.0, 3.0, -1.0)
+    /// >>> s.var_excess(0.5, method="linear")
+    /// -1.5
+    #[pyo3(signature = (p, method = "inverted_cdf"))]
+    fn var_excess(&self, p: f64, method: &str) -> PyResult<f64> {
+        self.inner
+            .var_excess_with(p, crate::risk::quantile_method(method)?)
+            .map_err(to_py)
+    }
+
+    /// The excess of the tail value at risk at level ``p`` over the mean,
+    /// ``tvar(p, method) - mean()``.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    /// method : str, default "exact"
+    ///     As ``tvar``.
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]`` or ``method`` is unknown.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import Sampled
+    /// >>> s = Sampled([1.0, 2.0, 3.0, 10.0])
+    /// >>> s.tvar(0.5), s.tvar_excess(0.5)
+    /// (6.5, 2.5)
+    #[pyo3(signature = (p, method = "exact"))]
+    fn tvar_excess(&self, p: f64, method: &str) -> PyResult<f64> {
+        self.inner
+            .tvar_excess_with(p, crate::risk::tvar_method(method)?)
             .map_err(to_py)
     }
 
@@ -1609,6 +1867,54 @@ impl PyPredictiveDistribution {
     fn from_json(text: &str) -> PyResult<Self> {
         Ok(Self {
             inner: PredictiveDistribution::from_json(text).map_err(to_py)?,
+        })
+    }
+
+    /// Write the joint draws, typed component keys and provenance to an Arrow IPC file.
+    /// A file at the same path is replaced.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Destination for the file, readable by Rust, Python and R.
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be written.
+    fn write_ipc(&self, py: Python<'_>, path: std::path::PathBuf) -> PyResult<()> {
+        py.detach(|| {
+            let file = std::fs::File::create(path)?;
+            self.inner
+                .write_ipc(std::io::BufWriter::new(file))
+                .map_err(|e| pyo3::exceptions::PyOSError::new_err(e.to_string()))
+        })
+    }
+
+    /// Read a PredictiveDistribution saved by ``write_ipc`` in Rust, Python or R.
+    ///
+    /// Parameters
+    /// ----------
+    /// path : str or os.PathLike
+    ///     Path to the Arrow IPC file.
+    ///
+    /// Returns
+    /// -------
+    /// PredictiveDistribution
+    ///
+    /// Raises
+    /// ------
+    /// OSError
+    ///     If the file cannot be opened.
+    /// ValueError
+    ///     If the file is malformed or has another format or version.
+    #[staticmethod]
+    fn read_ipc(py: Python<'_>, path: std::path::PathBuf) -> PyResult<Self> {
+        py.detach(|| {
+            let file = std::fs::File::open(path)?;
+            let inner = PredictiveDistribution::read_ipc(file)
+                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+            Ok(Self { inner })
         })
     }
 
@@ -2265,34 +2571,97 @@ impl PyPredictiveDistribution {
         self.inner.tvar(p).map_err(to_py)
     }
 
+    /// The excess of the total's value at risk at level ``p`` over its
+    /// mean, ``var(p) - mean()``.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]``.
+    fn var_excess(&self, p: f64) -> PyResult<f64> {
+        self.inner.var_excess(p).map_err(to_py)
+    }
+
+    /// The excess of the total's tail value at risk at level ``p`` over
+    /// its mean, ``tvar(p) - mean()``.
+    ///
+    /// Parameters
+    /// ----------
+    /// p : float
+    ///
+    /// Returns
+    /// -------
+    /// float
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If ``p`` is outside ``[0, 1]``.
+    fn tvar_excess(&self, p: f64) -> PyResult<f64> {
+        self.inner.tvar_excess(p).map_err(to_py)
+    }
+
     /// Where this result came from: model, parameters, seed, stream scheme,
-    /// samplers, crate versions and input hash.
+    /// samplers, crate versions, input hash and build.
     ///
     /// ``stream_scheme`` names how simulations map to random-number
     /// streams; ``samplers`` lists ``(family, sampler id)`` pairs, e.g.
-    /// ``[("gamma", "marsaglia-tsang/2026-10")]``: the sampler table of the
-    /// build that made the draws, so every sampler they may have used. A
-    /// family not listed uses its first sampler (inverse transform for a
-    /// distribution, the documented method for a copula's frailty). A
-    /// result replays only with the same seed, stream scheme and samplers.
+    /// ``[("gamma", "marsaglia-tsang/2026-10")]``, or a model's draw order
+    /// such as ``("hawkes_event_set", "substreams/2026-12")``: the sampler
+    /// table of the build that made the draws, so every sampler they may
+    /// have used. A family not listed uses its first sampler (inverse
+    /// transform for a distribution, the documented method for a copula's
+    /// frailty), and a model not listed its first draw order. A result
+    /// replays only with the same seed, stream scheme and samplers.
     /// ``samplers`` is ``None`` when not recorded: a result without draws,
     /// one computed from draws made elsewhere, or one made by a build from
     /// before samplers were recorded (2026-10-08).
+    ///
+    /// Merged event sets and joined distributions also give ``sources``,
+    /// a list of the input records in order. Their individual random
+    /// streams remain available after saving and reading the result.
+    ///
+    /// ``versions`` holds release numbers; ``build`` names the build of the
+    /// library that made the record when the release number does not:
+    /// ``"git:"`` and the 40 hex digits of the commit it was built from
+    /// (uncommitted changes are not marked), or ``None`` for a release
+    /// build, a build without git, or a record from before the key. Two
+    /// records that differ only in ``build`` describe the same result, but
+    /// their dicts differ.
     ///
     /// Returns
     /// -------
     /// dict
     fn provenance<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let p = self.inner.provenance();
-        let d = PyDict::new(py);
-        d.set_item("model", &p.model)?;
-        d.set_item("parameters", p.parameters.clone())?;
-        d.set_item("seed", p.seed)?;
-        d.set_item("stream_scheme", p.stream_scheme.clone())?;
-        d.set_item("samplers", p.samplers.clone())?;
-        d.set_item("versions", p.versions.clone())?;
-        d.set_item("input_hash", p.input_hash.clone())?;
-        Ok(d)
+        provenance_dict(py, self.inner.provenance())
+    }
+
+    /// The provenance as a JSON document of its own
+    /// (``risk_rs.provenance``, version 1), to keep apart from the draws:
+    /// the record ``provenance`` returns, with the random number seed as a
+    /// decimal string. ``provenance_from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.distributions import PredictiveDistribution, provenance_from_json
+    /// >>> pd = PredictiveDistribution(["line"], [("A",), ("B",)], [[1.0, 2.0], [3.0, 4.5]])
+    /// >>> text = pd.provenance_to_json()
+    /// >>> provenance_from_json(text) == pd.provenance()
+    /// True
+    fn provenance_to_json(&self) -> String {
+        self.inner.provenance().to_json()
     }
 
     fn __repr__(&self) -> String {

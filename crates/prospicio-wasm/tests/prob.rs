@@ -54,7 +54,6 @@ fn a_distribution_round_trips_its_json_and_equals_the_core() {
     assert_eq!(ok(d.quantile(0.99)), native.quantile(0.99).unwrap());
     let (var, tvar) = (ok(d.quantile(0.99)), ok(d.tvar(0.99)));
     assert!(tvar > var);
-    // From the saved text too.
     let again = ok(Dist::from_json(JsValue::from_str(&ok(d.to_json()))));
     assert_eq!(again.mean(), d.mean());
 }

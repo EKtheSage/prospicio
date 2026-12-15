@@ -995,7 +995,6 @@ fn chainladder_python_berquist_sherman() {
                 let rows = cells(&incurred, "incurred");
                 let paid = cells(&settled, "paid");
                 let closed = cells(&settled, "closed");
-                // Assemble the three adjusted columns on one triangle.
                 rebuild(
                     &tri,
                     &[("incurred", rows), ("paid", paid), ("closed", closed)],

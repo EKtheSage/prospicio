@@ -22,7 +22,9 @@ mack(
   ldf_underwriting = NULL,
   n_periods = NULL,
   drop_high = 0,
-  drop_low = 0
+  drop_low = 0,
+  exclude = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -129,6 +131,26 @@ views accept them (the bootstraps and views keep the link ratios that
 the observed triangle keeps), and \code{\link[=claims_development_result]{claims_development_result()}}
 rejects any of them, even one that removes nothing. The fit's
 \code{n_links} and \code{excluded} report what was used.}
+
+\item{exclude}{\code{NULL} (the default), or link ratios to leave out by name,
+before \code{n_periods} and the drops (which rank only the rest): a data
+frame with a \code{kind} column and the columns its kinds need. \code{"link"}
+leaves out one origin's link from \code{age} months to the next age,
+\code{"origin"} every link of \code{origin}, \code{"valuation"} every link whose
+starting cell is valued at \code{valuation} (chainladder-python's
+\code{drop_valuation}). \code{origin} is a year or any Date in the origin's
+period, \code{valuation} a Date; unused columns are \code{NA}. For example
+\code{data.frame(kind = "link", origin = 1982, age = 12)}. \code{\link[=mack]{mack()}} and the
+bootstraps take the same argument, so the standard errors follow it.
+An exclusion that names no observed link ratio is an error, and so is
+an age left with none, unless \code{ldf} fully selects that age.
+\code{\link[=kept_links]{kept_links()}} shows which link ratios are kept.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 A \code{mack_fit} object.
@@ -153,7 +175,8 @@ read where a tail of 1.001 would be. R's \code{MackChainLadder()} ignores a
 tail below 1 altogether.
 
 The fit has the properties of a \link{chain_ladder_fit} (and the fit itself
-as \code{m@chain_ladder}), plus per origin \code{process_risk}, \code{parameter_risk}
+as \code{m@chain_ladder}), plus \code{alpha_by_age} (the regression exponent of each
+link), per origin \code{process_risk}, \code{parameter_risk}
 and \code{standard_error}, and \code{total_process_risk}, \code{total_parameter_risk},
 \code{total_standard_error} and \code{total_cv} (the total standard error over the
 total reserve). Risks are standard errors, not variances. Its

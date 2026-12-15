@@ -2,7 +2,7 @@
 
 2026-10-09. Where the project stands against the release plan in
 [`architecture.md`](architecture.md#roadmap-and-releases), and what each
-crate should do next. Lanes and owners are in [`AGENTS.md`](../AGENTS.md);
+crate should do next. Lanes and owners are in the lane files, [`docs/lanes/`](lanes/);
 each lane's details are in its note under `docs/design/`. Update this file
 when a milestone closes or the plan changes.
 
@@ -21,6 +21,9 @@ the broker's raw files to a decision on each layer, and compares its
 estimates with the generator's true parameters. The [guides](guides/README.md) explain
 the ideas in prose for actuaries, starting with
 [what a reinsurance price is](guides/reinsurance-price.md); CI runs their code.
+The [plotting examples](guides/plotting-results.md) compare cumulative
+triangles and ultimate loss ratios in Python and R. The
+[design note](design/plotting.md) assesses trend and model diagnostics.
 Next for the guides, waiting on the user: when to price with a distortion
 and when with a capital standard, when to rate with an exposure curve and
 when from experience, and which pricing method fits which scenario.
@@ -76,17 +79,19 @@ what it is aiming for by v1.0.
 ### `prospicio-prob` (Probability lane)
 
 - **Now:**
-  - Distributions in three representations (parametric, `Grid`,
-    `Sampled`), plus counts, the Pareto family, the inverse gamma,
-    inverse Gaussian, Burr and scaled beta, mixtures, truncation and
-    splicing, a severity under a mix of policy limits, `Custom` and the
-    `Dist` enum with JSON save and load; standard errors of the Pareto
+  - Distributions in three representations (parametric, `Grid` with a
+    zero or negative origin, `Sampled`), plus counts, the Pareto family, the inverse gamma,
+    inverse Gaussian, Burr, scaled beta, Kumaraswamy and Hosking's kappa, mixtures, truncation and
+    splicing, a severity under a mix of policy limits, `Custom`, frozen
+    continuous SciPy laws in Python (`from_scipy`, #1369) and the
+    `Dist` enum with JSON save and load for native families. Standard errors of the Pareto
     fits, and maximum likelihood fits of the lognormal, gamma, Weibull and
     Burr with reporting thresholds and censoring.
     Third raw moments on `Severity` and `Counting`; `aggregate`'s named
     fixed, Bernoulli and geometric counts.
   - `PredictiveDistribution`: join, reorder, blend, select (one part of a
-    result, such as a tower's cession, before joining it), Arrow IPC; provenance
+    result, such as a tower's cession, before joining it), Arrow IPC and
+    JSON in Rust, Python and R (#1389). Provenance
     records the stream scheme and, apart from it, the sampler versions
     (`docs/design/rng.md`).
   - Risk measures and distortions, copulas (Gaussian, t, Archimedean,
@@ -108,6 +113,11 @@ what it is aiming for by v1.0.
     `fit_severity`, truncation from above, and grouped losses by maximum
     likelihood or minimum chi-square with the minimum limited-mean
     distance (`grouped_fit`; Bahnemann's printed fits).
+  - A severity fitted to target statistics (`fit_targets`, #1315): a mean,
+    standard deviation, coefficient of variation, skewness, excess kurtosis
+    or quantiles, each weighted, for the body families, also under a fixed
+    truncation, scale and shift or policy limits (`fit_targets_wrapped`,
+    #1339), with the skewness and the excess kurtosis of any severity.
   - A severity from a size-of-loss table (`SizeOfLoss`, #338).
   - The loglogistic and exponential fits and the Pareto families scored on
     the body likelihood, for one AIC ranking (#800).
@@ -129,12 +139,23 @@ what it is aiming for by v1.0.
 ### `prospicio-aggregate` (Aggregate lane)
 
 - **Now:**
-  - Panjer, FFT (with the grid sized automatically, as `aggregate`, and
-    audited afterwards as its `sharpen` does),
+  - Exact rational compound probabilities on a bounded integer lattice for checking FFT and Panjer tails (#1370).
+  - Panjer and FFT with moment checks on every compound report. FFT grids
+    can be sized automatically and audited as `aggregate`'s `sharpen` does,
     Monte Carlo event sets (with sums insured and times), the collective
-    model.
+    model. Saved event sets in Arrow IPC and JSON reopen in Rust, Python
+    and R with occurrence ids, labels, aggregate amounts and provenance.
+    R displays all digits of an imported 64-bit random number key (#1389).
   - Layers on the loss or surplus basis, with annual terms and
     reinstatements pro rata as to amount and time.
+  - Compound outcomes on either side of zero, with two-sided FFT sizing
+    and validation and reflected Panjer recursion for nonpositive claims.
+    Grid audits in Python and R keep the existing columns in order.
+    R reports append new fields after the original entries.
+  - Named inuring pairs for programmes with independent branches.
+    A programme saves the graph as well as the order of its layers.
+  - Joint gross, ceded and net annual losses from one bivariate FFT,
+    with conditional means and correlations (#1372).
   - Inuring towers, applied to events, to aggregates, or exactly on the
     grid.
   - Contract terms on a layer, with `aggregate`'s definitions: premium
@@ -145,6 +166,9 @@ what it is aiming for by v1.0.
     to extinction or for a number of years. Franchise deductibles,
     nth-event and top-and-drop covers (#591). (Also done: towers saved
     as JSON, seasonal event times, loss corridors.)
+  - The investor after outwards cover (`Tower::investor_columns`, #1384).
+    Each simulation has its own premium after deposits and reinstatements,
+    retained loss and commission credits.
   - The occurrence exceedance (OEP) curve and occurrence PMLs for any
     count, exact and simulated; compound moments to third order and the
     moment approximations (normal, gamma, lognormal, shifted gamma and
@@ -168,7 +192,9 @@ what it is aiming for by v1.0.
     a price, with capital held over the payout (#195,
     `docs/design/time-value.md`); catastrophe event loss tables with
     secondary uncertainty, year loss tables, merged event sets and the
-    hours clause (#196, `docs/design/cat-inputs.md`); two lines hit by the
+    hours clause (#196, `docs/design/cat-inputs.md`), and one cat event
+    across several classes as one occurrence, its recovery split back by
+    class (#1383); two lines hit by the
     same events, by a 2-D compound FFT, `aggregate`'s clash model, and
     the two lines' losses in an event coupled by a copula; renewal claim
     counts, with any law for the waits between claims, and their eventual
@@ -196,6 +222,9 @@ what it is aiming for by v1.0.
 
 - **Now:**
   - Layer rating, ILFs and Pareto extrapolation, tower matching.
+  - A deal's collateral and monthly investor flows at each simulation's
+    own premium and rates (`CashflowTerms::run_deal`, #1384, Rust,
+    Python and R).
   - Exposure curves (MBBEFD, tabulated, from a severity, with the Swiss
     Re `c` calibrated to a mean rate or a layer's share) and risk
     profiles with spread sums insured.
@@ -244,6 +273,9 @@ what it is aiming for by v1.0.
   - `Triangle`, Chain Ladder, Mack, ODP bootstrap and ODP GLM (its
     analytic prediction error, residuals, custom designs and gamma or
     Tweedie errors, #333), segment fits, the diagonal backtest.
+  - An intake report for a triangle (#1386, `triangle.md` decision 7):
+    every finding listed before a user accepts it, summed duplicate rows
+    included, in Rust, Python and R.
   - v0.2 methods: expected loss, BF, Benktander, Cape Cod, tails, Clark,
     Merz–Wüthrich.
   - The completed triangle of a fit (`reserving-v02.md` decision 38,
@@ -265,10 +297,20 @@ what it is aiming for by v1.0.
     each segment's completed triangle by label and one long table with the
     key columns, and a fit of a latest diagonal completed on its pattern's
     grid (#1250).
+  - The outcome of a new diagonal (`reserving-v02.md` decision 41, #1388):
+    from the opening and the refitted completed triangles, per origin the
+    expected and actual increments, actual less expected, the opening and
+    closing ultimates and the claims development result, in Rust, Python
+    and R.
   - The simulated one-year view, re-reserving on the ODP or Mack bootstrap
     for any method, weighting, tail or grain (#150, #156, #157), and
     `MackBootstrap`'s run-off view with centred residuals by default,
     reconciled with Mack and Merz–Wüthrich (#159, #160, #163).
+  - Annual and cumulative claims development results over several years
+    on a single segment, with successive refits on the same ODP or Mack
+    bootstrap path. An average, window and high or low exclusions chosen
+    by age apply to the opening and all refits (#1393, #1399, Rust, Python
+    and R).
   - Tails in both bootstraps, lifetime and one-year view: an estimated
     tail refitted on each simulation's pseudo factors, a constant one drawn
     from the lognormal with its standard error, and process error past the
@@ -503,6 +545,13 @@ what it is aiming for by v1.0.
     not zero under the exclusions. Merz and Wüthrich's closed form and the
     geometric average still reject them. Parity with chainladder-python's
     `BootstrapODPSample` on the deterministic steps.
+  - Link ratios left out by name (`reserving-v02.md`, decision 40; branch
+    `t3/link-exclusions-1387`, issue #1387, in Rust, Python and R):
+    `Development::exclude` and `OdpBootstrap::exclude` leave out one
+    origin's link, a whole origin or the links that start on a valuation,
+    before `n_periods` and the drops, and Mack's standard errors and both
+    bootstraps follow them; `Development::kept_links` gives the mask. R's
+    `MackChainLadder(weights = W)` to 1e-9 on RAA and GenIns.
   - A latest diagonal with a selected pattern (`reserving-v02.md`,
     decision 15; branch `claude/diagonal-pr1`, issue #544, in Rust): a
     fully selected age with no link ratio is missing instead of an error,
@@ -599,8 +648,12 @@ what it is aiming for by v1.0.
     ratio residuals together gives the paid and incurred reserves'
     predictive distributions, their correlation and completed triangles
     with each cell's spread; checked against exact moments enumerated on
-    small triangles, a numpy port of the paper and its Table 8 Munich
-    reserves on the Lloyd's data.
+    small triangles, a numpy port of the paper, its Table 8 Munich
+    reserves and conditional variance bounds for all projected Lloyd's
+    cells and both totals. A fixed pair of final link sigmas reproduces
+    the numeric R reference on both examples. Table 10's Munich
+    percentages are consistent with Tables 8 and 9 after rounding.
+    The simulated prediction errors still differ from Table 9.
   - Friedland's exhibits and a weighted selection of ultimates
     (`reserving-v02.md`, decision 34; branch `claude/friedland-exhibits`,
     issue #557, in Rust, Python and R): `DevelopmentExhibit` (link ratios,
@@ -786,7 +839,9 @@ what it is aiming for by v1.0.
 ### `prospicio-python`, `prospicio-r`, `python/`, `R/` (each lane its own module)
 
 - **Now:** every crate's API in both languages; docs generated from the
-  doc comments (great-docs, pkgdown).
+  doc comments (great-docs, pkgdown). Both bindings read and write Arrow
+  IPC files and JSON documents for event sets and predictive distributions
+  (#1389).
 - **Next:**
   1. (Done, #576: the JavaScript package over the WASM scope, its own
      section below.)
@@ -856,7 +911,9 @@ what it is aiming for by v1.0.
   `PRO.CAP.TOWER.SIM`) and counterparty reinsurer `Panel` default
   (`PRO.CAP.PANEL.APPLY`, `PRO.CAP.PANEL.REINSURERS`) via spilled
   year-by-year tables and summary exhibits with explicit `seed` handling
-  (decision 69, #1223).
+  (decision 69, #1223). `PRO.CAP.TOWER.INVESTOR` gives the investor's
+  amounts, rates and monthly flows from a tower's year table
+  (decision 71, #1384).
 - **Next:**
   1. Parity with the Python and R packages where a function has a sheet
      form (`xll.md`, parity plan): all nine groups done (the eighth,

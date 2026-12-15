@@ -134,7 +134,11 @@ impl InsuranceCharge {
     /// grid, so the charge carries the grid's discretization error and
     /// adds none.
     ///
-    /// Fails when the mean is not positive and finite.
+    /// Fails when the mean is not positive and finite, and for an
+    /// aggregate that can be negative
+    /// ([`require_non_negative`](prospicio_prob::Distribution::require_non_negative)):
+    /// the charge is 1 and the savings 0 at an entry ratio of zero only
+    /// for a loss from zero up.
     ///
     /// ```
     /// use prospicio_pricing::retro::InsuranceCharge;
@@ -151,6 +155,7 @@ impl InsuranceCharge {
         S: Severity + Send + Sync + 'static,
     {
         let expected = check_expected(aggregate.mean())?;
+        aggregate.require_non_negative("aggregate")?;
         Ok(Self {
             expected,
             stop_loss: Arc::new(move |d| aggregate.stop_loss(d)),

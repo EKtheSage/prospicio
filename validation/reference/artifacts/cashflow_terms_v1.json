@@ -1,0 +1,132 @@
+{
+  "format": "risk_rs.cashflow_terms",
+  "format_version": 1,
+  "terms": {
+    "collateral_release": {
+      "dates": {
+        "first": 0,
+        "kind": "every",
+        "months": 3
+      },
+      "kind": "at"
+    },
+    "commutation_month": 5,
+    "commutation_requirement": {
+      "floor": 0.0,
+      "limit": null,
+      "terms": [
+        {
+          "base": "fixed",
+          "load": 7.0
+        }
+      ]
+    },
+    "funding": {
+      "dates": {
+        "kind": "months",
+        "months": [
+          0,
+          2,
+          4
+        ]
+      },
+      "rule": {
+        "kind": "obligation-increase",
+        "premium_offset": 0.7,
+        "reference": "running-max"
+      },
+      "source": "operating-first"
+    },
+    "interest": {
+      "annual_yield": 0.035,
+      "basis": "closing"
+    },
+    "operating": {
+      "buffer": {
+        "expenses": false,
+        "months": 2,
+        "paid": true
+      },
+      "expense_rate": 0.01,
+      "fee": {
+        "basis": "profit-over-capital",
+        "breakpoints": [
+          0.0,
+          0.1
+        ],
+        "slopes": [
+          0.1,
+          0.2
+        ]
+      },
+      "opening_fixed": 5.0,
+      "opening_share": 0.1,
+      "release": {
+        "kind": "at-commutation"
+      }
+    },
+    "patterns": {
+      "earned": [
+        0.3333333333333333,
+        0.6666666666666666,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "paid": [
+        0.14285714285714285,
+        0.2857142857142857,
+        0.42857142857142855,
+        0.5714285714285714,
+        0.7142857142857143,
+        0.8571428571428571,
+        1.0,
+        1.0
+      ],
+      "written": [
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    "premium": 100.0,
+    "premium_flow": {
+      "adjustments": [
+        {
+          "base": "to-date",
+          "less_commission": true,
+          "month": 3,
+          "written_rate": 0.3
+        }
+      ],
+      "collected_rate": 0.9,
+      "deduct_commission": true,
+      "lag": 1
+    },
+    "requirement": {
+      "floor": 2.5,
+      "limit": {
+        "cap": 1.5,
+        "trigger": 1.2
+      },
+      "terms": [
+        {
+          "base": "unearned-premium",
+          "load": 0.3
+        },
+        {
+          "base": "outstanding",
+          "load": 0.3333333333333333
+        }
+      ]
+    }
+  }
+}

@@ -40,11 +40,18 @@
 //! trust plus its interest ([`Trace::conservation_error`]).
 
 use prospicio_core::{Error, Result};
+use prospicio_core::{RunObserver, observe::run_blocks};
 
+use crate::book::DealRun;
 use crate::payout::{Interpolation, PaymentPattern};
+use prospicio_prob::PredictiveDistribution;
 use prospicio_prob::statistics::QuantileMethod;
 
 use crate::returns::{Irr, IrrOptions, TieredFee, TimeUnit, irr_rows, moic, npv_rows};
+
+mod class_patterns;
+mod json;
+pub(crate) use json::{patterns_from, patterns_value};
 
 /// Monthly cumulative shares of the premium written and earned and of the
 /// ultimate loss paid, each at the end of month `t = 0, 1, ...` from
@@ -252,7 +259,7 @@ impl MonthlyPatterns {
         self.written.is_empty()
     }
 
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         let n = self.written.len();
         if n == 0 || self.earned.len() != n || self.paid.len() != n {
             return Err(Error::Data(format!(
@@ -995,15 +1002,73 @@ impl CashflowTerms {
     /// (`prospicio_reserving::UltimateDraws`) and a tower's terms on the
     /// same draws keep that order.
     pub fn run(&self, u: &[f64], commission: &[f64]) -> Result<Cashflows> {
+        self.run_observed(u, commission, None)
+    }
+
+    /// [`Self::run`] reporting completed simulations in blocks of up to 256.
+    pub fn run_observed(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<Cashflows> {
+        self.run_at(u, commission, |_| self.premium, observer)
+    }
+
+    /// Runs the deal at each simulation's own premium, in place of the
+    /// terms' fixed premium, for every account including collateral.
+    /// [`DealRun::cashflow_rates`] supplies the loss ratio and the total
+    /// deduction rate. As in [`run`](Self::run), set
+    /// [`PremiumFlow::deduct_commission`] to include deductions in premium
+    /// collections. A negative deduction then increases collections.
+    ///
+    /// ```
+    /// use prospicio_aggregate::{Layer, Tower};
+    /// use prospicio_pricing::book::DealRun;
+    /// use prospicio_pricing::cashflow::{CashflowTerms, MonthlyPatterns, Requirement};
+    ///
+    /// let layer = Layer::xol("cat", 10.0, 10.0).unwrap()
+    ///     .paid_reinstatements(2.0, vec![1.0]).unwrap();
+    /// let tower = Tower::new(vec![layer]).unwrap();
+    /// let years = tower.apply_annual(&[0.0, 15.0]).unwrap();
+    /// let run = DealRun::from_outwards("fund", &tower, &years, 20.0).unwrap();
+    /// let patterns = MonthlyPatterns::new(vec![1.0], vec![1.0], vec![1.0]).unwrap();
+    /// let terms = CashflowTerms::new(20.0, 1, patterns, Requirement::new(vec![])).unwrap();
+    /// // Net premiums 18 and 17, retained losses 0 and 10.
+    /// assert_eq!(terms.run_deal(&run).unwrap().flows(), [18.0, 7.0]);
+    /// ```
+    pub fn run_deal(&self, deal: &DealRun) -> Result<Cashflows> {
+        self.run_deal_observed(deal, None)
+    }
+
+    /// [`Self::run_deal`] reporting completed simulations in blocks of up to 256.
+    pub fn run_deal_observed(
+        &self,
+        deal: &DealRun,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<Cashflows> {
+        let (u, commission) = deal.cashflow_rates()?;
+        self.run_at(&u, &commission, |j| deal.premium()[j], observer)
+    }
+
+    fn run_at(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        premium: impl Fn(usize) -> f64,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
-        let t_n = self.commutation_month;
-        let mut out = Cashflows::empty(t_n, u.len());
+        let mut out = Cashflows::empty(self.commutation_month, u.len());
         let req = |_: usize, m: &Month| self.requirement.at(m);
-        for (&u, &c) in u.iter().zip(commission) {
-            let path = PaidPath::new(u, self.premium, &self.patterns.paid);
-            out.push(self.simulate(&path, c, &req, None, None));
-        }
+        run_blocks(u.len(), 256, observer, |range| {
+            for j in range {
+                let path = PaidPath::new(u[j], premium(j), &self.patterns.paid);
+                out.push(self.simulate(&path, commission[j], &req, None, None));
+            }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -1024,15 +1089,30 @@ impl CashflowTerms {
         commission: &[f64],
         paid: &PatternDraws,
     ) -> Result<Cashflows> {
+        self.run_with_patterns_observed(u, commission, paid, None)
+    }
+
+    /// [`Self::run_with_patterns`] with progress in blocks of up to 256 simulations.
+    pub fn run_with_patterns_observed(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        paid: &PatternDraws,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
         paid.check_against(&self.patterns, u.len())?;
         let mut out = Cashflows::empty(self.commutation_month, u.len());
         let req = |_: usize, m: &Month| self.requirement.at(m);
-        for (j, (&u, &c)) in u.iter().zip(commission).enumerate() {
-            let path = PaidPath::new(u, self.premium, paid.pattern(j));
-            out.push(self.simulate(&path, c, &req, None, None));
-        }
+        run_blocks(u.len(), 256, observer, |range| {
+            for j in range {
+                let (u, c) = (u[j], commission[j]);
+                let path = PaidPath::new(u, self.premium, paid.pattern(j));
+                out.push(self.simulate(&path, c, &req, None, None));
+            }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -1045,6 +1125,17 @@ impl CashflowTerms {
         u: &[f64],
         commission: &[f64],
         requirement: &[f64],
+    ) -> Result<Cashflows> {
+        self.run_with_requirement_observed(u, commission, requirement, None)
+    }
+
+    /// [`Self::run_with_requirement`] with progress in blocks of up to 256 simulations.
+    pub fn run_with_requirement_observed(
+        &self,
+        u: &[f64],
+        commission: &[f64],
+        requirement: &[f64],
+        observer: Option<&dyn RunObserver>,
     ) -> Result<Cashflows> {
         self.check()?;
         check_sims(u, commission)?;
@@ -1060,12 +1151,16 @@ impl CashflowTerms {
             return Err(Error::Data("the requirement must be finite".into()));
         }
         let mut out = Cashflows::empty(self.commutation_month, u.len());
-        for (j, (&u, &c)) in u.iter().zip(commission).enumerate() {
-            let row = &requirement[j * width..(j + 1) * width];
-            let req = |t: usize, _: &Month| row[t];
-            let path = PaidPath::new(u, self.premium, &self.patterns.paid);
-            out.push(self.simulate(&path, c, &req, None, None));
-        }
+        run_blocks(u.len(), 256, observer, |range| {
+            for j in range {
+                let (u, c) = (u[j], commission[j]);
+                let row = &requirement[j * width..(j + 1) * width];
+                let req = |t: usize, _: &Month| row[t];
+                let path = PaidPath::new(u, self.premium, &self.patterns.paid);
+                out.push(self.simulate(&path, c, &req, None, None));
+            }
+            Ok(())
+        })?;
         Ok(out)
     }
 
@@ -1096,10 +1191,10 @@ impl CashflowTerms {
     fn month(&self, t: usize, path: &PaidPath) -> Month {
         let p = &self.patterns;
         Month {
-            premium: self.premium,
+            premium: path.premium,
             u: path.u,
-            written: self.premium * p.written[t],
-            earned: self.premium * p.earned[t],
+            written: path.premium * p.written[t],
+            earned: path.premium * p.earned[t],
             paid: path.cum(t),
         }
     }
@@ -1116,7 +1211,7 @@ impl CashflowTerms {
     ) -> Sim {
         let t_n = self.commutation_month;
         let v = start.map_or(0, |s| s.month);
-        let pr = self.premium;
+        let pr = path.premium;
         let pat = &self.patterns;
         let last = pat.len() - 1;
         let at = |v: &[f64], t: isize| if t < 0 { 0.0 } else { v[t as usize] };
@@ -1509,6 +1604,19 @@ impl Cashflows {
     /// read as twelfths of a year.
     pub fn npv(&self, rate: f64) -> Result<Vec<f64>> {
         npv_rows(&self.flows, &self.years(), rate)
+    }
+
+    /// Value all simulations on a single curve. The function returns
+    /// the discount factor at a time in years and runs once per month.
+    pub fn npv_with(&self, discount: &dyn Fn(f64) -> f64) -> Result<Vec<f64>> {
+        let factors: Vec<_> = self.years().into_iter().map(discount).collect();
+        crate::returns::npv_rows_with(&self.flows, &factors)
+    }
+
+    /// Value each simulation on its own monthly discount path, including
+    /// month zero. See [`crate::returns::npv_rows_deflated`] for alignment.
+    pub fn npv_deflated(&self, deflators: &PredictiveDistribution) -> Result<Vec<f64>> {
+        crate::returns::npv_rows_deflated(&self.flows, self.months, deflators)
     }
 
     /// Each simulation's internal rate of return, the months read as
@@ -3305,7 +3413,6 @@ mod tests {
         assert!((p.paid[t] - want).abs() < 1e-15);
         assert!(p.paid.windows(2).all(|w| w[1] >= w[0] - 1e-15));
         assert!((p.paid[n - 1] - 1.0).abs() < 1e-12);
-        // It runs in the engine.
         let req = Requirement::new(vec![Term::new(Base::Outstanding, 1.0)]);
         let terms = CashflowTerms::new(100.0, 48, p, req).unwrap();
         assert!(terms.run(&[0.7], &[0.0]).is_ok());

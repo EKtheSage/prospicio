@@ -1,6 +1,7 @@
 //! The normal distribution, on the whole real line: asset returns, log
 //! returns and other outcomes of either sign. It is a [`Distribution`] but
-//! not a [`Severity`](crate::Severity), whose losses are non-negative.
+//! not a [`Severity`](crate::Severity), whose losses start at a finite lower
+//! end.
 
 use prospicio_core::{Error, Result};
 use prospicio_math::special::{mills_ratio, norm_cdf, norm_pdf, norm_quantile};

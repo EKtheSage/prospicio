@@ -340,9 +340,17 @@ pub fn layer_cv<S: Severity + ?Sized>(severity: &S, limit: f64, attachment: f64)
 /// assert!(f > 1.0);
 /// assert_eq!(ilf(&sev, 1e5, 1e5).unwrap(), 1.0);
 /// ```
+///
+/// # Errors
+///
+/// A limit that is not positive, a basic limit that is not finite, or a
+/// severity that can be negative
+/// ([`Distribution::require_non_negative`]), whose limited expected value
+/// is not a loss cost from zero.
 pub fn ilf<S: Severity + ?Sized>(severity: &S, limit: f64, basic_limit: f64) -> Result<f64> {
     positive("limit", limit)?;
     positive("basic_limit", basic_limit)?;
+    severity.require_non_negative("severity")?;
     if !basic_limit.is_finite() {
         return Err(Error::InvalidParameter {
             name: "basic_limit",
@@ -365,6 +373,11 @@ pub fn ilf<S: Severity + ?Sized>(severity: &S, limit: f64, basic_limit: f64) -> 
 /// let ler = loss_elimination_ratio(&sev, 1_000.0).unwrap();
 /// assert!(ler > 0.0 && ler < 0.1);
 /// ```
+///
+/// # Errors
+///
+/// A negative deductible, or a severity that can be negative
+/// ([`Distribution::require_non_negative`]).
 pub fn loss_elimination_ratio<S: Severity + ?Sized>(severity: &S, deductible: f64) -> Result<f64> {
     if deductible.is_nan() || deductible < 0.0 {
         return Err(Error::InvalidParameter {
@@ -373,6 +386,7 @@ pub fn loss_elimination_ratio<S: Severity + ?Sized>(severity: &S, deductible: f6
             reason: "must be non-negative",
         });
     }
+    severity.require_non_negative("severity")?;
     Ok(severity.lev(deductible) / severity.mean())
 }
 

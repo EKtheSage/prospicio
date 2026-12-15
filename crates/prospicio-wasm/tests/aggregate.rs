@@ -150,6 +150,5 @@ fn a_year_past_the_last_is_an_error_that_counts_the_years() {
         Err(e) => common::message(e),
     };
     assert!(e.contains("year 3") && e.contains("3 years"), "{e}");
-    // No years at all is refused when the set is built.
     assert!(EventSet::from_years(js_sys::Array::new().into(), JsValue::UNDEFINED).is_err());
 }

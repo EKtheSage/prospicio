@@ -5,8 +5,11 @@ description: aggregate 2.1.0's valid flags a built aggregate when a severity or 
 tags: [validation, fft, grid, aggregate, parity]
 status: stable
 generated: { by: claude-code/cloud-session, at: 2026-11-09T23:00:00Z }
-verified: { by: process:ci, at: 2026-11-09T23:00:00Z }
+verified: { by: process:ci, at: 2026-12-14T09:15:00Z }
 sources:
+  - id: reports
+    resource: ../validation/tests/aggregate_compound_report.rs
+    title: Original and discretized laws on the same grid
   - id: script
     resource: ../validation/scripts/aggregate_validation.py
     title: validation/scripts/aggregate_validation.py (aggregate 2.1.0's Aggregate.valid)
@@ -36,3 +39,25 @@ sources:
   defective.[^script]
 
 [^script]: validation/scripts/aggregate_validation.py, run 2026-11-09.
+## What the input grid can establish
+
+For a Poisson count with mean 50 and a gamma severity with mean 10 and
+coefficient of variation 0.5, rounding to step 4 on 512 points produces
+the same annual probabilities with or without the original severity.
+Comparing to the original reveals failures in all three severity terms
+and the aggregate mean and coefficient of variation. Comparing to the
+discrete law alone cannot discover the rounding errors. A step of 0.5
+on 2,048 points passes all six checks.[^reports]
+
+Splitting a recovery between neighbouring points preserves its mean but
+can change the second and third moments. When a per-loss payment falls
+between points, the original recovery amounts supply the reference for
+that compound. An annual deductible changes the law after compounding.
+A pre-deductible verdict only applies to that earlier law.
+
+For event losses of 11 and 23, a layer of 50 excess of 5 pays 6 and
+18. Rounding the losses first to multiples of 10 changes the layer
+payments to 5 and 15. Checking the original point or beta law for each
+row exposes the difference even if the annual convolution is accurate.
+
+[^reports]: validation/tests/aggregate_compound_report.rs, including the event table and layer cases.

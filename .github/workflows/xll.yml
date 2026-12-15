@@ -7,7 +7,7 @@ name: XLL
 #
 # The build, the smoke test and the bundle are `cargo xtask` tasks, so
 # that another build system working from a copy of the repository runs the
-# same commands (decision 70); only the signing and the upload are here.
+# same commands (decision 72); only the signing and the upload are here.
 #
 # Cost: Ubuntu only, and on PRs and main only when the add-in's inputs
 # change. Signing runs only when the XLL_SIGNING_PFX secret is set.

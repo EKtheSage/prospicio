@@ -5,8 +5,10 @@
 use prospicio_pricing::cashflow::{MonthlyPatterns, WrittenTiming};
 use prospicio_pricing::payout::{self, Interpolation, PaymentPattern, PayoutPrice};
 use prospicio_pricing::returns::{self, IrrOptions, TieredFee, TimeUnit};
+use prospicio_prob::{PredictiveDistribution, Provenance};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use std::borrow::Cow;
 
 use crate::pricing::{PyPrice, premium_rule};
 use crate::risk::PyDistortion;
@@ -125,6 +127,60 @@ pub(crate) fn monthly_patterns(
     Ok((p.written, p.earned, p.paid))
 }
 
+/// The monthly written, earned and paid patterns as a versioned JSON
+/// document (format ``risk_rs.monthly_patterns``), numbers bit for bit:
+/// the object a ``DealRun``'s document nests. ``monthly_patterns_from_json``
+/// reads it back.
+///
+/// Parameters
+/// ----------
+/// written, earned, paid : list of float
+///     Cumulative monthly shares, finite and of one length, as
+///     ``monthly_patterns`` returns them.
+///
+/// Returns
+/// -------
+/// str
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import monthly_patterns_from_json, monthly_patterns_to_json
+/// >>> text = monthly_patterns_to_json([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+/// >>> monthly_patterns_from_json(text)
+/// ([1.0, 1.0], [0.5, 1.0], [0.1, 0.4])
+#[pyfunction]
+pub(crate) fn monthly_patterns_to_json(
+    written: Vec<f64>,
+    earned: Vec<f64>,
+    paid: Vec<f64>,
+) -> PyResult<String> {
+    Ok(MonthlyPatterns::new(written, earned, paid)
+        .map_err(to_py)?
+        .to_json())
+}
+
+/// Reads a document written by ``monthly_patterns_to_json``.
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// tuple of list of float
+///     ``(written, earned, paid)``.
+///
+/// Raises
+/// ------
+/// ValueError
+///     For malformed JSON, another format, a ``format_version`` other than
+///     1, or patterns that are empty, of different lengths or not finite.
+#[pyfunction]
+pub(crate) fn monthly_patterns_from_json(text: &str) -> PyResult<(Vec<f64>, Vec<f64>, Vec<f64>)> {
+    let p = MonthlyPatterns::from_json(text).map_err(to_py)?;
+    Ok((p.written, p.earned, p.paid))
+}
+
 fn written_timing_arg(name: &str) -> PyResult<WrittenTiming> {
     match name {
         "through_month" => Ok(WrittenTiming::ThroughMonth),
@@ -211,6 +267,46 @@ impl PyPaymentPattern {
     fn new(times: Vec<f64>, shares: Vec<f64>) -> PyResult<Self> {
         Ok(Self {
             inner: PaymentPattern::new(times, shares).map_err(to_py)?,
+        })
+    }
+
+    /// The pattern as a versioned JSON document (format
+    /// ``risk_rs.payment_pattern``), its times and shares bit for bit.
+    /// ``from_json`` reads it back.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.pricing import PaymentPattern
+    /// >>> p = PaymentPattern([1.0, 2.0, 3.0, 4.0], [0.3, 0.3, 0.3, 0.1])
+    /// >>> PaymentPattern.from_json(p.to_json()).shares == p.shares
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
+    /// Reads a document written by ``to_json``.
+    ///
+    /// Parameters
+    /// ----------
+    /// text : str
+    ///
+    /// Returns
+    /// -------
+    /// PaymentPattern
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     For malformed JSON, another format, a ``format_version`` other
+    ///     than 1, or times and shares the constructor refuses.
+    #[staticmethod]
+    fn from_json(text: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: PaymentPattern::from_json(text).map_err(to_py)?,
         })
     }
 
@@ -629,6 +725,84 @@ pub(crate) fn npv(
     let times = time_unit(unit)?.years(&times);
     let flows = flow_matrix(flows, times.len())?;
     py.detach(|| returns::npv_rows(&flows, &times, rate))
+        .map_err(to_py)
+}
+
+pub(crate) fn curve_factors(discount: &Bound<'_, PyAny>, months: usize) -> PyResult<Vec<f64>> {
+    (0..months)
+        .map(|month| discount.call1((month as f64 / 12.0,))?.extract())
+        .collect()
+}
+
+// A keyed distribution keeps its frequency and column order. A raw matrix
+// is an explicitly monthly series starting at zero.
+pub(crate) fn monthly_paths<'a>(
+    obj: &'a Bound<'_, PyAny>,
+) -> PyResult<Cow<'a, PredictiveDistribution>> {
+    if let Ok(pd) = obj.cast::<crate::distributions::PyPredictiveDistribution>() {
+        return Ok(Cow::Borrowed(&pd.get().inner));
+    }
+    if let Ok(paths) = obj.cast::<crate::esg::PyScenarios>() {
+        return paths.get().inner.deflators().map(Cow::Owned).map_err(to_py);
+    }
+    let values: Vec<Vec<f64>> = obj.extract()?;
+    let width = values.first().map_or(0, Vec::len);
+    let columns = (0..width).map(|m| vec![(m as i64).into()]).collect();
+    PredictiveDistribution::from_draws(
+        vec!["month".into()],
+        columns,
+        flow_matrix(values, width)?,
+        Provenance::new("monthly_deflators"),
+    )
+    .map(Cow::Owned)
+    .map_err(to_py)
+}
+
+/// Net present value of each row of monthly flows on a shared curve.
+///
+/// ``flows`` starts at month zero. ``discount(t)`` returns a positive
+/// discount factor at time ``t`` in years. It runs once per column.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import npv_with
+/// >>> npv_with([[-10, 12]], lambda years: 1 - 3 * years)
+/// [-1.0]
+#[pyfunction]
+pub(crate) fn npv_with(
+    py: Python<'_>,
+    flows: Vec<Vec<f64>>,
+    discount: &Bound<'_, PyAny>,
+) -> PyResult<Vec<f64>> {
+    let months = flows.first().map_or(0, Vec::len);
+    let flows = flow_matrix(flows, months)?;
+    let factors = curve_factors(discount, months)?;
+    py.detach(|| returns::npv_rows_with(&flows, &factors))
+        .map_err(to_py)
+}
+
+/// Net present value of monthly flows using one path per simulation.
+///
+/// Supply monthly ESG ``Scenarios``, a ``PredictiveDistribution`` with
+/// integer ``step`` or ``month`` keys, or a matrix of monthly discount factors.
+/// Match rows by simulation order. Both series start at month zero.
+/// Paths may extend past the last month of ``flows``.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.pricing import npv_deflated
+/// >>> npv_deflated([[-10, 12], [-10, 12]], [[1, 0.75], [1, 1.0]])
+/// [-1.0, 2.0]
+#[pyfunction]
+pub(crate) fn npv_deflated(
+    py: Python<'_>,
+    flows: Vec<Vec<f64>>,
+    deflators: &Bound<'_, PyAny>,
+) -> PyResult<Vec<f64>> {
+    let months = flows.first().map_or(0, Vec::len);
+    let flows = flow_matrix(flows, months)?;
+    let paths = monthly_paths(deflators)?;
+    py.detach(|| returns::npv_rows_deflated(&flows, months, &paths))
         .map_err(to_py)
 }
 

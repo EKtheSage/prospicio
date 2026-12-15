@@ -21,6 +21,40 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
 ## What exists
 
 - `prospicio_prob::risk::{var_sorted, tvar_sorted}`.
+- The excess of a quantile and of a TVaR over the mean (#1343), the
+  capital measure "the 99.5th percentile less the expected loss".
+  `Empirical::var_excess(p)` is `var(p) - mean` and `tvar_excess(p)` is
+  `tvar(p) - mean`, with `var_excess_with` and `tvar_excess_with` under a
+  `QuantileMethod` or a `TvarMethod`; each fails as the measure it is built
+  on does. The word is the one `TailRow::excess` already uses for a
+  quantile less the mean. On a `PredictiveDistribution` they read the
+  total, as `var` and `tvar` do. `StatisticsGrid::var_excess_levels` and
+  `tvar_excess_levels` (levels in percent, none by default, and not
+  required to be among the percentiles or the TVaR levels) add the cells
+  `"Percentile <q> - Mean"` after the percentiles and `"TVaR <q> - Mean"`
+  after the TVaRs, before mean ± k SD, with `<q>` written as the other
+  cells write it. A grid without them gives the table it gave, name for
+  name and bit for bit. One rule holds on every path that computes the
+  cells: an excess cell is that table's reading of the measure less that
+  table's `"Mean"`. So `of` and the bootstrap (`bootstrap_se`, each
+  resample's own quantile less its own mean) read the grid's quantile and
+  TVaR methods less the mean of the draws, equal to the `Empirical`
+  methods; `co_statistics` reads the item at the driver's rank less the
+  item at the driver's mean (its `"Mean"`), since its cells are selections
+  by rank and not the grid's methods; and the book's distribution
+  (`time-value.md`, decisions 26 and 27) reads each deal less the deal's
+  own mean and turns the cell back with the others on the lower tail. Not
+  built: a variant of `LevelMeasure`, an allocation by these measures and
+  closed forms on `Distribution`, where a caller has `quantile(p) -
+  mean()`. Python `Sampled.var_excess(p, method)` and `tvar_excess(p,
+  method)`, the same without `method` on `PredictiveDistribution`, and
+  the keywords `var_excess_levels` and `tvar_excess_levels` of
+  `statistics`, `co_statistics`, `bootstrap_se` and
+  `DealBook.distribution`. R `var_excess()` and `tvar_excess()`, generics
+  with methods for a `sampled` and a `predictive_distribution`, and the
+  same two arguments, last so that calls by position still work, on
+  `statistics()`, `co_statistics()`, `bootstrap_se()` and
+  `book_distribution()`.
 - `prospicio_prob::Distortion`: `Tvar(p)`, `Wang(λ)`, `ProportionalHazard(ρ)`,
   `DualPower(β)`, `Exponential(k)`, and the families of Mildenhall and
   Major (*Pricing Insurance Risk*, 2022) and CAS Monograph 15: `Ccoc(r)`
@@ -68,6 +102,211 @@ already has: sampled draws, grids, and the joint `PredictiveDistribution`.
   `NestedArchimedeanCopula(family, (theta, [members]))` with members
   dimensions or nodes; R `nested_archimedean_copula(family, nac_node(theta,
   leaves, children))` with 1-based leaves.
+- The copulas' saved document (#1317, `prospicio_prob::copula_serial`).
+  `format: "risk_rs.copula"`, `format_version: 1` (checked as the severity
+  and count documents are) and a `family`: `gaussian` (`dim`, `factor`),
+  `student_t` (`dim`, `factor`, `nu`), `archimedean` (`generator`, `theta`,
+  `dim`) and `nested_archimedean` (`generator` and a `root` node of `theta`,
+  `leaves` and `children`, nested to at most 63 levels, the nodes on the
+  path from the root to the deepest node: `serde_json` reads 127 levels of
+  nesting and each level of the tree takes two, so `to_json` refuses a
+  deeper tree, which `NestedArchimedeanCopula::new` still builds, rather
+  than write a document `from_json` cannot read). The elliptical copulas
+  save the Cholesky factor, row-major, and not the correlation matrix: only
+  the factor is stored, and `L Lᵀ` followed by a new factorisation gave a
+  different factor in 288 of 600 random matrices tried
+  (`knowledge/findings/cholesky-factor-round-trip.md`), so only the factor
+  reloads bit for bit, through `from_factor`. A document with `correlation`
+  (row-major) and no `factor`, for one written by hand or by another
+  program, is read through `new` with its validation; both keys, or
+  neither, is an error, and either key counts as given when it is
+  present, whatever it holds; any other key a family does not use is
+  ignored. A reader does not know the family in advance, so
+  the module adds `AnyCopula`, a `#[non_exhaustive]` enum over the four
+  types (six with the vines, below) with `From` for each, the `Copula`
+  trait by dispatch, `to_json` and `from_json`; each type also has its own
+  `to_json`, which returns a `Result` for the enum and the nested type (the
+  depth) and a `String` for the others. Every object is
+  rebuilt through its validated constructor. Python `to_json()` on each
+  class and `risk.copula_from_json(text)`, which returns the class of the
+  document's family. R `copula_to_json(copula)` and
+  `copula_from_json(text)` (#1325), which returns the package's one
+  `copula` class; the R crate's own enum over its copulas also holds the
+  vines, so it converts to and from `AnyCopula`.
+  The `Copula` trait has a provided method `document() -> Option<String>`
+  (#1344) for code that holds a `&dyn Copula` and records what it
+  simulated: the six types and `AnyCopula` return their document (`None`
+  for a nested tree too deep to save), and any other copula keeps the
+  default `None`. `prospicio_aggregate::attritional_losses` writes it to
+  its provenance and its input hash.
+- The vines' saved document (#1318): two more families of the same
+  document at format version 1. A new family is a new `family` string and
+  not a new version, as for the severity document (`distributions.md`): a
+  reader that does not know it refuses it by name. `vine`, a C- or D-vine
+  (`VineCopula`): `kind` (`canonical` or `drawable`, as `VineKind`, not
+  Python's `"c"` and `"d"`), `order` (0-based, as `VineCopula::new` takes
+  it), `trunc_level` and `pairs`. `r_vine` (`RVineCopula`): `matrix`, a
+  list of `d` rows of `d` integers in vinecopulib's convention, 1-based,
+  as `RVineCopula::matrix()` gives it and `RVineCopula::new` takes it, 0
+  in the rows of the trees not kept, so a matrix pasted from pyvinecopulib
+  reads as it is; `trunc_level` and `pairs`. The reader does not read the
+  rows of the trees not kept or the entries below the antidiagonal, so a
+  full matrix with a lower `trunc_level` is accepted and written back with
+  0 there. Each takes the index base of
+  its constructor rather than one convention for both. `pairs` is a list
+  per tree of pair objects `{"family", "parameter", "rotation"}` with
+  `family` as `PairFamily::name` and `nu` added for `student`; every pair
+  writes all three keys (independence parameter 0 and rotation 0).
+  `trunc_level` is the number of trees in `pairs`, redundant but checked:
+  a document where the two differ is refused, so a hand-edited one that
+  drops a tree fails loudly. No `dim` key: the order or the matrix gives
+  it. Every object is rebuilt through its validated constructor
+  (`PairCopula::new`, `PairCopula::student(parameter, nu)` for the
+  Student t, whose `nu` is required and whose rotation must be 0, then
+  `VineCopula::new` or `RVineCopula::new`); integers are non-negative
+  whole numbers, rotations fit 16 bits, and anything else is an error
+  that names the key. A C- or D-vine reloads as a `VineCopula`; the reader
+  converts nothing between the two families. A vine is at most four levels
+  of JSON deep, so both types' `to_json` return a `String`. Both implement
+  `Copula::document`, which changes recorded output and not draws:
+  `attritional_losses` with a vine copula records the vine's document in
+  its provenance and its input hash, where it recorded `dimension d`.
+  Python `to_json()` on `VineCopula` and `RVineCopula`, and
+  `copula_from_json` returns the class of the family; R `copula_to_json()`
+  writes a vine and `copula_from_json()` reads one into the package's
+  `copula` class. A fitted vine (`VineFit`) has no document.
+- The nearest correlation matrix (#1341, `prospicio_prob::correlation`).
+  `nearest_correlation(matrix, dim)` and `nearest_correlation_with(matrix,
+  dim, min_eigenvalue, tolerance, max_iterations)` return a
+  `NearestCorrelation`: the nearest matrix in the Frobenius norm that is
+  symmetric, has a unit diagonal and has every eigenvalue at or above a
+  floor, with its distance from the matrix given (the Frobenius norm of
+  the change), the largest change of an entry, the smallest eigenvalue
+  before and after, the sweeps run and whether they converged. Nothing
+  repairs a matrix silently: `GaussianCopula::new` and
+  `StudentTCopula::new` keep refusing an invalid one, so a repair is a step
+  the caller takes and can inspect. The method is Higham's alternating
+  projections with Dykstra's correction (Higham 2002, "Computing the
+  nearest correlation matrix: a problem from finance", IMA Journal of
+  Numerical Analysis 22, algorithm 3.3). One projection sets the diagonal
+  to 1; the other raises the eigenvalues below `min_eigenvalue` to it,
+  through `linalg::symmetric_eigen`. With a floor of zero that is Higham's
+  projection onto the positive semi-definite matrices, whose result is
+  singular whenever the matrix given, made symmetric and with its diagonal
+  set to 1, is not positive semi-definite, so the constructors' Cholesky
+  factorisation refuses it or accepts it only by rounding. The matrices
+  with eigenvalues at or above a positive floor are a convex set too, so
+  the same iteration converges to the nearest of them, which is positive
+  definite: the default floor is `1e-8` (with a tolerance of `1e-10` and at
+  most 1000 sweeps), and a floor must be below 1, where only the identity
+  is left. The iteration stops when two Frobenius norms are each at most
+  the tolerance times the norm of the unit-diagonal iterate: its change
+  over a sweep, and its distance from the clipped iterate, as in Higham's
+  test. The change alone is not enough: where the iteration is slow, as
+  with entries far outside `[-1, 1]`, it is small long before the two
+  iterates meet (on a 4 by 4 matrix with entries of about 20, at a
+  tolerance of `1e-6`, it stops after 51 sweeps `2.5e-5` from the answer,
+  where both stop after 205, `1.4e-7` away). The tolerance is relative, so
+  it must be below 1: at 1 or more it asks for no digit of the result
+  (the 0.9, 0.9, -0.9 matrix stopped on its first sweep). Reaching the
+  sweep limit is reported by `converged()` and is not an error. The matrix
+  given need not be symmetric or have a unit diagonal: the iteration starts
+  from `(A + Aᵀ) / 2` with its diagonal set to 1. The diagonal given cannot
+  change the answer, since it adds the same constant to the squared
+  distance of every matrix with a unit diagonal, and started from it the
+  iteration took about as many sweeps as the diagonal was below zero. The
+  eigenvalue before is that of `(A + Aᵀ) / 2`, and the distance and the
+  largest change are from the matrix as given. The result is the last
+  clipped iterate scaled to a unit diagonal, `x_ij / sqrt(x_ii x_jj)`, and
+  not the unit-diagonal iterate: the scaling is a congruence, which leaves
+  the smallest eigenvalue below the floor by a share of the floor of at
+  most the tolerance times the norm, where the unit-diagonal iterate ended
+  0.5% to 28% below a floor of `1e-8` on the matrices tried
+  (`knowledge/findings/nearest-correlation-floor.md`). What is left
+  (`4e-11` under a floor of 0.5 on Higham's matrix, and the whole floor
+  where entries of `1e8` round it away) is closed by mixing in the
+  identity: `(1 − t) C + t I` keeps the unit diagonal and has the
+  eigenvalues `(1 − t) λ + t`, and `t` is the smallest that takes them to
+  the floor. So the result is at the floor to rounding under any floor and
+  tolerance, also at the sweep limit. It is exactly symmetric with a
+  diagonal of exactly 1 and entries in `[-1, 1]`, which the constructors
+  test exactly, and the smallest eigenvalue reported is computed from the
+  matrix returned. Its entries are right to about the tolerance, or to
+  about `1e-15` times the largest absolute entry given where that is more,
+  since Dykstra's correction grows to the size of the entries. A matrix
+  that passes already (symmetric, a diagonal of exactly 1, entries in
+  `[-1, 1]`, the smallest eigenvalue at or above the floor) is returned bit
+  for bit with no sweep and `changed()` false. That test is against the
+  floor and not against the constructors: a positive definite matrix
+  whose smallest eigenvalue is `1e-9` is moved under the default. It is
+  made to the accuracy of the eigenvalue routine (64 ulps times the
+  dimension), so a result given back with its floor is not moved again,
+  and a valid singular matrix passes under a floor of zero. Refused: a
+  `dim` of zero, a length other than `dim × dim`, an entry that is not
+  finite or entries whose squares overflow, a floor outside `[0, 1)`, a
+  tolerance outside `(0, 1)`, and a sweep limit of zero. Weights and fixed
+  entries (Higham's weighted norm) are out of scope. Python
+  `risk.nearest_correlation(matrix, *, min_eigenvalue, tolerance,
+  max_iterations)` returns a dict with `matrix` as a 2-d array; R
+  `nearest_correlation()` returns a list with `matrix` as a matrix under
+  the dimension names of the one given.
+- A correlation matrix between classes, expanded to their members (#1342,
+  `prospicio_prob::correlation`). `expand_correlation(classes, n_classes,
+  class_of, within)` returns an `ExpandedCorrelation`: the matrix between
+  the members, with 1 on the diagonal, `within[c]` between two different
+  members of the same class `c` and `classes[c][d]` between members of the
+  different classes `c` and `d`. `class_of` holds the class index of each
+  member, in member order, and `within` one value per class. A class may
+  have no member, and the value of `within` for a class with fewer than two
+  members is not used. The eigenvalues of the member matrix follow from its
+  blocks: a vector that is zero outside one class and sums to zero is an
+  eigenvector with the eigenvalue `1 − within[c]`, `n_c − 1` times for a
+  class of `n_c` members, and on the vectors that are constant on each
+  class the matrix acts as the reduced matrix `B` over the classes that
+  have members, with `B[c][c] = 1 + (n_c − 1) within[c]` and
+  `B[c][d] = sqrt(n_c n_d) classes[c][d]`. So the member matrix is
+  positive definite exactly when `within[c] < 1` for every class with two
+  or more members and `B` is positive definite, which is what
+  `is_positive_definite()` reports, from a Cholesky factorisation of `B`
+  and not of the member matrix: within rounding of the boundary a copula's
+  own factorisation can decide the other way. A grid test over classes of
+  1, 2 and 4 members confirms the eigenvalues to `1e-12` and the flag
+  against `linalg::cholesky` on the member matrix
+  (`knowledge/findings/block-correlation-eigenvalues.md`). Definiteness is
+  reported and not refused, so that a caller can pass the matrix to
+  `nearest_correlation` on purpose; nothing repairs it for the caller.
+  `defect()` is `None` for a positive definite matrix and else the first
+  reason that applies, in words, for the first class it applies to: a
+  within-class correlation of 1 in a class of two or more members; a
+  within-class correlation too low for its class, at or below
+  `−1 / (n_c − 1)`, where `B[c][c]` is zero or less (the matrix is singular
+  at the bound); or a reduced matrix that is not positive definite, which
+  is to say correlations between classes that are too strong for those
+  within them, or for one another. The reasons name the size of the class
+  and its value and not its index, which counts from zero in Rust and
+  Python and from one in R. Refused, as bad input: a class matrix that is
+  empty or of the wrong length, has an entry that is not finite or outside
+  `[-1, 1]`, a diagonal that is not exactly 1 or is not exactly symmetric
+  (the tests of the copula constructors short of the factorisation, with
+  the finite test first so that a NaN is not reported as asymmetry);
+  `within` not one value in `[-1, 1]` per class, the classes without
+  members included; `class_of` empty or with an index at or above
+  `n_classes`. The class matrix itself need not be positive definite, and
+  its diagonal is tested and not used. Python `risk.expand_correlation(
+  classes, class_of, within)` takes zero-based class indices and `within`
+  as one float for every class or a sequence with one per class, and
+  returns a dict with `matrix` as a 2-d array, `is_positive_definite` and
+  `defect` (`None` when there is none). R `expand_correlation(classes,
+  class_of, within)` takes one-based indices, or a factor or character
+  vector matched against the dimension names of `classes` (a factor by its
+  labels, never by its codes, since the order of its levels need not be the
+  matrix's), and returns a list with `matrix` under the names of `class_of`
+  when it has them, `is_positive_definite` and `defect` (`NA` when there is
+  none). A `within` of one value per class that has names is matched by
+  them against the same dimension names, and refused when `classes` has
+  none or a class has no name among them: read by position, values named
+  in another order than the matrix would go to the wrong classes and give
+  a plausible matrix.
 - `prospicio_prob::vine` (decided 2026-10-14): `PairCopula` (independence,
   Gaussian, Student t (#568), Clayton, Gumbel, Frank, Joe; Clayton, Gumbel
   and Joe rotated by 90, 180 or 270 degrees) with its cdf, density, `h₂(u | v) = ∂C/∂v`,

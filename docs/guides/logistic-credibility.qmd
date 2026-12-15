@@ -1,0 +1,434 @@
+---
+title: "Logistic credibility with temporal decay"
+subtitle: "R version, with the prospicio R package"
+format:
+  html:
+    toc: true
+    code-tools: true
+    embed-resources: true
+execute:
+  warning: false
+  output: false
+---
+
+<!-- site: execute -->
+
+## Pricing a fleet renewal
+
+Mid-size commercial fleet `A16` has projected on-level earned premium of 408,000
+for its 2025 renewal. It was insured in 2020, 2021, 2023, and 2024 (it left
+the book in 2022). Its recent loss ratios were `0.4869` in 2024 and `0.3466` in
+2023, well below the portfolio complement of `0.8724` for an account of its
+size.
+
+Logistic credibility with temporal decay (Morris, 2026) estimates three
+quantities together in one likelihood:
+
+- the **complement** `mu = 0.8724` for an account with no history;
+- the **experience decay** `lambda = 0.5075`, which weights lag `k` by
+  `lambda^(k - 1)` times lag premium to produce decayed experience
+  `f_hat = 0.4650`;
+- the **credibility weight** `Z = 0.6489`, a logistic function of log lookback
+  exposure.
+
+The indicated 2025 loss ratio is 60.8%:
+
+`(1 - 0.6489) * 0.8724 + 0.6489 * 0.4650 = 0.3063 + 0.3017 = 0.6080`.
+
+This is the R twin of the Python guide
+[`logistic-credibility.md`](logistic-credibility.md), with the same sections,
+seeds and numbers. Every record below is synthetic. Earned premium and incurred
+losses are in thousands of currency units; loss ratios are dimensionless
+(incurred loss divided by earned premium).
+
+**How the numbers here are checked.** CI (`R/prospicio/tests/test-guides.R`)
+runs each chunk that has a text block after it and compares its output with
+that text.
+
+## 1. Choosing the response and likelihood family
+
+`experience_panel()` builds strictly time-aligned lags (`t - 1` through
+`t - max_lags`). Match `input` and `family` to the response you price:
+
+| Family | Panel `input` | Training zeros | Exposure role | Dispersion |
+|---|---|---|---|---|
+| `"gamma"` | `"amount"` or `"ratio"` | Not allowed (`y > 0`) | Case weight `E^omega` and covariates | `"constant"` or `"by_exposure"` |
+| `"tweedie"` | `"amount"` or `"ratio"` | Allowed (`y >= 0`) | Case weight `E^omega` and covariates | `"constant"` or `"by_exposure"` (`1 < power < 2`) |
+| `"poisson"` | `"count"` | Allowed (`C >= 0`) | Offset (`mean = E * rate`, unit weights) | None |
+| `"negative_binomial"` | `"count"` | Allowed (`C >= 0`) | Offset (`mean = E * rate`, unit weights) | `"constant"` or `"by_exposure"` |
+
+Keep `calendar_normalization = FALSE` (the default) when losses and premiums
+are already trended and on-level. If you normalize by calendar-year portfolio
+means, use `calendar_normalization = "training_only"` and pass explicit
+`period_means` for warmup and future renewal years so future outcomes cannot
+leak into pricing.
+
+## 2. Fit on earlier years and price 2025 renewals
+
+We simulate 36 commercial fleets across 2019 to 2025 (12 Small, 12 Mid, 12
+Large; `A16` absent in 2022) and split the history by what is known at renewal:
+
+- **Warmup (`2019` to `2020`, `is_train = FALSE`):** supplies lags for early
+  training rows without entering estimation or standardization.
+- **Training (`2021` to `2024`, `is_train = TRUE`):** fits standardization
+  constants, exposure terciles (`Small`, `Mid`, `Large`), and model parameters.
+- **Renewal (`2025`):** priced through `experience_panel_new()` using only
+  history through 2024 and 2025 exposure.
+
+Each training row has equal weight. The fleets share a decay rate, and Gamma
+dispersion varies with exposure. At quotation, use historical losses valued by
+that date and prospective premium available for the renewal. The panel requires
+a loss amount for every row. We enter zero for the unknown 2025 losses,
+including the new fleet `NEW1`, then replace those entries with 999 to check
+that every renewal price stays the same.
+
+```{r}
+library(prospicio)
+library(ggplot2, exclude = "layer")
+library(gt)
+
+N_ACCOUNTS <- 36L
+YEARS <- 2019:2025
+N_YEARS <- length(YEARS)
+NORM <- normal_distribution(0, 1)
+
+z_perm <- draws(NORM, N_ACCOUNTS, seed = 201)
+z_trans <- matrix(draws(NORM, N_ACCOUNTS * N_YEARS, seed = 202), nrow = N_ACCOUNTS, byrow = TRUE)
+u_gamma <- matrix(draws(NORM, N_ACCOUNTS * N_YEARS, seed = 203), nrow = N_ACCOUNTS, byrow = TRUE)
+base_prem <- c(
+  seq(50, 125, length.out = 12),
+  seq(250, 580, length.out = 12),
+  seq(1200, 2800, length.out = 12)
+)
+
+accounts <- character()
+periods <- integer()
+premium <- numeric()
+realized_losses <- numeric()
+
+for (i in seq_len(N_ACCOUNTS)) {
+  aid <- sprintf("A%02d", i)
+  perm <- 0.22 * z_perm[i]
+  trans <- 0.32 * z_trans[i, 1]
+  for (j in seq_len(N_YEARS)) {
+    yr <- YEARS[j]
+    if (j > 1L) trans <- 0.72 * trans + 0.32 * sqrt(1 - 0.72^2) * z_trans[i, j]
+    if (aid == "A16" && yr == 2022L) next
+    e <- round(base_prem[i] * (1 + 0.03 * (j - 1) + 0.02 * ((i * 7 + j * 3) %% 5 - 2)), 1)
+    mu <- 0.64 * (e / 400)^(-0.06) * exp(perm + trans)
+    shape <- 2.5 * (e / 100)^0.85
+    lr <- quantile(gamma_distribution(shape, mu / shape), cdf(NORM, u_gamma[i, j]))
+    accounts <- c(accounts, aid)
+    periods <- c(periods, yr)
+    premium <- c(premium, e)
+    realized_losses <- c(realized_losses, round(e * lr, 2))
+  }
+}
+
+known <- periods <= 2024L
+panel_train <- experience_panel(
+  accounts[known], periods[known], premium[known], realized_losses[known],
+  is_train = periods[known] >= 2021L,
+  input = "amount",
+  max_lags = 5
+)
+
+fit <- logistic_credibility(
+  panel_train,
+  decay_features = "scalar",
+  weight_exponent = 0,
+  dispersion = "by_exposure"
+)
+
+# Price 2025 renewals (plus unseen NEW1) with 0 placeholders for unknown 2025 losses.
+price_acc <- c(accounts, "NEW1")
+price_per <- c(periods, 2025L)
+price_prem <- c(premium, 350.0)
+price_loss_placeholder <- c(ifelse(periods <= 2024L, realized_losses, 0), 0)
+price_loss_alt <- c(ifelse(periods <= 2024L, realized_losses, 999), 999)
+
+panel_price <- experience_panel_new(
+  panel_train, price_acc, price_per, price_prem, price_loss_placeholder
+)
+panel_alt <- experience_panel_new(
+  panel_train, price_acc, price_per, price_prem, price_loss_alt
+)
+pred <- logistic_credibility_predict(fit, panel_price)
+pred_alt <- logistic_credibility_predict(fit, panel_alt)
+
+is_2025 <- price_per == 2025L
+max_diff <- max(abs(pred$rate[is_2025] - pred_alt$rate[is_2025]))
+stopifnot(max_diff == 0)
+phi1 <- fit$dispersion_coefficients[["phi1"]]
+lam_hat <- plogis(fit$coefficients[["decay.intercept"]])
+cat(sprintf("converged: %s; log-likelihood: %.3f; lambda: %.4f; dispersion phi1: %.3f\n",
+            fit$converged, fit$log_likelihood, lam_hat, phi1))
+cat(sprintf("max 2025 rate change when replacing placeholders 0.0 -> 999.0: %.1f\n", max_diff))
+```
+
+```text
+converged: TRUE; log-likelihood: -45.578; lambda: 0.5075; dispersion phi1: 0.355
+max 2025 rate change when replacing placeholders 0.0 -> 999.0: 0.0
+```
+
+```{r}
+ex_df <- do.call(rbind, lapply(c("A01", "A16", "A31", "NEW1"), function(aid) {
+  k <- which(price_acc == aid & price_per == 2025L)
+  data.frame(
+    account = aid,
+    band = panel_price$exposure_band_labels[k],
+    prem_k = panel_price$exposure[k],
+    complement = pred$complement[k],
+    z = pred$z[k],
+    experience = if (is.nan(pred$experience[k])) NA_real_ else pred$experience[k],
+    rate = pred$rate[k],
+    implied_k = if (is.nan(pred$implied_k[k])) NA_real_ else pred$implied_k[k],
+    stringsAsFactors = FALSE
+  )
+}))
+
+gt(ex_df, rowname_col = "account") |>
+  tab_header("2025 renewal rates from the fitted model",
+             "Premium and implied K in thousands; rates are dimensionless loss ratios") |>
+  cols_label(prem_k = "prem (k)", implied_k = "implied K (k)") |>
+  fmt_number(columns = prem_k, decimals = 1) |>
+  fmt_number(columns = c(complement, z, experience, rate), decimals = 4) |>
+  fmt_number(columns = implied_k, decimals = 1) |>
+  sub_missing(missing_text = "-")
+```
+
+```text
+       band  prem (k)  complement       z  experience    rate  implied K (k)
+A01   Small      60.0      0.8483  0.1063      0.2626  0.7860        2,290.5
+A16     Mid     408.0      0.8724  0.6489      0.4650  0.6080          794.6
+A31   Large   2,487.3      0.8958  0.9809      1.0460  1.0431          220.5
+NEW1    Mid     350.0      0.8705  0.0000           -  0.8705              -
+```
+
+`Z` rises from `0.1063` on small fleet `A01` to `0.9809` on large fleet `A31`.
+Unseen renewal `NEW1` has zero lookback exposure, so `Z = 0.0000` and its
+indicated rate equals its complement (`0.8705`) exactly.
+
+## 3. Check the A16 blend and score held-out 2025 outcomes
+
+Because `experience_panel()` aligns lags by calendar period, missing year 2022
+on `A16` has `lag_present = FALSE` and zero weight, while 2021 and 2020 keep
+their true decay exponents `lambda^3` and `lambda^4`.
+
+```{r}
+k16 <- which(price_acc == "A16" & price_per == 2025L)
+lam <- pred$decay[k16]
+lags <- seq_len(panel_price$max_lags)
+present <- panel_price$lag_present[k16, ]
+e_lag <- panel_price$lag_exposures[k16, ]
+lr_lag <- panel_price$lag_ratios[k16, ]
+d_wt <- lam^(lags - 1)
+eff_wt <- ifelse(present, d_wt * e_lag, 0)
+
+lag_df <- data.frame(
+  lag = sprintf("lag %d (%d)", lags, 2025L - lags),
+  present = ifelse(present, "yes", "no"),
+  prem_k = e_lag,
+  loss_ratio = ifelse(present, lr_lag, NA_real_),
+  decay_wt = d_wt,
+  eff_wt = eff_wt,
+  stringsAsFactors = FALSE
+)
+
+gt(lag_df, rowname_col = "lag") |>
+  tab_header("Lookback lags for account A16 at 2025 renewal",
+             "Premium and effective weight in thousands; missing 2022 keeps true exponents") |>
+  cols_label(prem_k = "prem (k)", loss_ratio = "loss ratio",
+             decay_wt = "lambda^(k-1)", eff_wt = "weight (k)") |>
+  fmt_number(columns = c(prem_k, eff_wt), decimals = 1) |>
+  fmt_number(columns = c(loss_ratio, decay_wt), decimals = 4) |>
+  sub_missing(missing_text = "-")
+```
+
+```text
+              present  prem (k)  loss ratio  lambda^(k-1)  weight (k)
+lag 1 (2024)      yes     377.4      0.4869        1.0000       377.4
+lag 2 (2023)      yes     380.8      0.3466        0.5075       193.2
+lag 3 (2022)       no       0.0           -        0.2575         0.0
+lag 4 (2021)      yes     353.6      0.6567        0.1307        46.2
+lag 5 (2020)      yes     357.0      0.7088        0.0663        23.7
+```
+
+```{r}
+f_hand <- sum(eff_wt[present] * lr_lag[present]) / sum(eff_wt[present])
+z16 <- pred$z[k16]
+mu16 <- pred$complement[k16]
+r_hand <- (1 - z16) * mu16 + z16 * f_hand
+k_hand <- panel_price$lookback_exposure[k16] * (1 - z16) / z16
+mean_lag <- weighted.mean(lags, eff_wt)
+
+cat(sprintf("decayed experience f_hat: hand %.4f  prospicio %.4f\n", f_hand, pred$experience[k16]))
+cat(sprintf("blended account rate:     hand %.4f  prospicio %.4f\n", r_hand, pred$rate[k16]))
+cat(sprintf("implied K (thousands):    hand %.1f   prospicio %.1f\n", k_hand, pred$implied_k[k16]))
+cat(sprintf("observed premium: %sk; after decay: %.2fk; average lag: %.2f years\n",
+            formatC(panel_price$lookback_exposure[k16], format = "f", digits = 1, big.mark = ","),
+            sum(eff_wt), mean_lag))
+```
+
+```text
+decayed experience f_hat: hand 0.4650  prospicio 0.4650
+blended account rate:     hand 0.6080  prospicio 0.6080
+implied K (thousands):    hand 794.6   prospicio 794.6
+observed premium: 1,468.8k; after decay: 640.54k; average lag: 1.67 years
+```
+
+The credibility weight uses all 1,468.8 thousand of observed premium. That
+amount and `Z` give the implied Bühlmann-Straub `K` of 794.6 thousand.
+The historical loss ratio uses the premium after decay, 640.54 thousand.
+With those weights A16's experience averages 1.67 years old. For comparison,
+at the same decay rate with equal premium every year and unlimited history,
+the mean lag is 2.03 years and the latest four years carry over 90% of the weight.
+
+Now bring in the realized 2025 loss ratios for the 36 existing accounts and
+evaluate out-of-time accuracy with `score_predictions()` (2,000 account-level
+bootstrap draws, 90% intervals).
+
+```{r}
+hold <- price_per == 2025L & price_acc != "NEW1"
+real_lr <- realized_losses[periods == 2025L] / premium[periods == 2025L]
+hold_acc <- price_acc[hold]
+hold_exp <- price_prem[hold]
+hold_pred <- pred$absolute_rate[hold]
+
+scored <- score_predictions(hold_acc, real_lr, hold_pred, hold_exp, n_draws = 2000, level = 0.90, seed = 48)
+ov <- scored$overall
+metric_df <- data.frame(
+  metric = c("wMSE", "log-wMSE", "normalized Gini", "calibration slope"),
+  estimate = c(ov$wmse$estimate, ov$log_wmse$estimate, ov$normalized_gini$estimate, ov$calibration_slope$estimate),
+  lo90 = c(ov$wmse$lower, ov$log_wmse$lower, ov$normalized_gini$lower, ov$calibration_slope$lower),
+  hi90 = c(ov$wmse$upper, ov$log_wmse$upper, ov$normalized_gini$upper, ov$calibration_slope$upper),
+  stringsAsFactors = FALSE
+)
+gt(metric_df, rowname_col = "metric") |>
+  tab_header("Out-of-time 2025 evaluation (36 existing accounts)",
+             "Exposure-weighted metrics with 90% account-level bootstrap intervals") |>
+  cols_label(lo90 = "5%", hi90 = "95%") |>
+  fmt_number(columns = c(estimate, lo90, hi90), decimals = 4)
+```
+
+```text
+                   estimate      5%     95%
+wMSE                 0.0440  0.0207  0.0754
+log-wMSE             0.0624  0.0409  0.0905
+normalized Gini      0.8895  0.7841  0.9452
+calibration slope    0.9271  0.6242  1.2243
+```
+
+## 4. Allow for uncertainty at renewal
+
+The Bayesian fit keeps the shared decay rate, equal row weights and
+exposure-dependent Gamma dispersion. We use two NUTS chains with 300 warmup
+and 300 retained draws per chain. For a longer run of this model, increase
+`chains`, `tune` and `draws`. To reproduce Morris's specification, use
+`bayes_logistic_credibility_paper()`. It uses exposure weights, separate decay rates for
+three exposure bands, and constant Gamma shape.
+
+Two 95th-percentile quantities answer different pricing questions:
+
+- **Conservative rate `R*(0.95)`** (`bayes_logistic_credibility_conservative()`
+  with `q = 0.95`): the 95th percentile of the account's posterior **expected
+  loss ratio** (Morris 2026, equation 9). It reflects parameter uncertainty
+  only.
+- **Future 95th percentile** (upper endpoint of the **90% equal-tailed
+  posterior predictive interval** from
+  `bayes_logistic_credibility_intervals(..., level = 0.90)`): the 95th
+  percentile of a single future annual loss ratio, combining parameter
+  uncertainty with Gamma process volatility.
+
+Check how well the chains agree using R-hat. The bulk and tail effective
+sample sizes describe the information in the draws about the centre and tails
+of the posterior. In one run, the maximum R-hat was 1.023, the smallest bulk
+and tail effective sample sizes were 241 and 250, and there were zero
+divergences. Use longer chains and recheck these diagnostics before relying
+on a tail estimate for pricing. Individual runs can give different estimates.
+
+```{r}
+bfit <- bayes_logistic_credibility(
+  panel_train,
+  decay_features = "scalar",
+  weight_exponent = 0,
+  dispersion = "by_exposure",
+  priors = list(preset = "listing_2", log_shape_slope = c(0, 1)),
+  chains = 2, tune = 300, draws = 300, sampler_seed = 48
+)
+
+diag <- bfit$diagnostics
+acc_post <- bayes_logistic_credibility_account(bfit, panel_price, rows = hold, level = 0.90)
+cons_95 <- bayes_logistic_credibility_conservative(bfit, panel_price, q = 0.95, rows = hold)
+pred_90 <- bayes_logistic_credibility_intervals(bfit, panel_price, level = 0.90, seed = 48)
+
+post_means <- acc_post$absolute_rate_mean
+cons_rates <- cons_95$absolute_rate
+future_q95 <- pred_90$upper[acc_post$row]
+
+cat(sprintf("Maximum R-hat: %.3f; divergences: %d\n", diag$max_rhat, bfit$divergences))
+cat(sprintf("Minimum effective sample sizes: bulk %.0f, tail %.0f\n", diag$min_ess_bulk, diag$min_ess_tail))
+j <- match("A16", acc_post$account)
+cat(sprintf("A16: mean %.1f%%, conservative %.1f%%, future 95th percentile %.1f%%\n",
+            100 * post_means[j], 100 * cons_rates[j], 100 * future_q95[j]))
+```
+
+The figure compares those three quantities across nine held-out accounts (three
+Small, three Mid, three Large), with realized 2025 loss ratios shown in grey.
+
+```{r}
+pick <- c(1L, 4L, 9L, 13L, 16L, 21L, 25L, 29L, 31L)
+labels <- sprintf("%s\n(%s)", acc_post$account[pick],
+                  substr(panel_price$exposure_band_labels[acc_post$row[pick]], 1, 1))
+obs_df <- data.frame(
+  account = factor(labels, levels = labels),
+  loss_ratio = real_lr[pick]
+)
+series_df <- rbind(
+  data.frame(account = factor(labels, levels = labels), loss_ratio = post_means[pick],
+             series = "posterior mean rate"),
+  data.frame(account = factor(labels, levels = labels), loss_ratio = cons_rates[pick],
+             series = "conservative rate R*(0.95)"),
+  data.frame(account = factor(labels, levels = labels), loss_ratio = future_q95[pick],
+             series = "future 95th pct (90% PI upper)")
+)
+
+p <- ggplot(series_df, aes(x = account, y = loss_ratio, group = series, colour = series, linetype = series)) +
+  geom_point(data = obs_df, aes(x = account, y = loss_ratio), inherit.aes = FALSE,
+             colour = "grey75", size = 2.4) +
+  geom_line() +
+  geom_point(size = 2) +
+  labs(
+    title = "95th percentile of expected rate R*(0.95) vs 95th percentile of future outcome",
+    x = NULL,
+    y = "loss ratio",
+    colour = NULL,
+    linetype = NULL
+  )
+print(p)
+```
+
+For A16, the posterior mean expected loss ratio was about 62.2%. Allowing for
+uncertainty in that expected ratio gave a conservative estimate of 69.0%.
+For one future year, annual loss volatility brought the 95th percentile to
+122.5%. The gap between the mean and conservative estimates varies by fleet,
+including among fleets in the same size band.
+
+## Further reading
+
+- Morris (2026), *Logistic Credibility with Temporal Decay: Extending
+  Bühlmann-Straub for Commercial Lines*
+  ([arXiv:2606.08692](https://arxiv.org/abs/2606.08692); companion code
+  [jakem87/logistic-credibility](https://github.com/jakem87/logistic-credibility)).
+- Rust API reference for
+  [`LogisticCredibility`](https://docs.rs/prospicio-glm/latest/prospicio_glm/logistic_credibility/struct.LogisticCredibility.html)
+  (nested Bühlmann-Straub tests, profile likelihood, Tweedie and count
+  families) and
+  [`BayesLogisticCredibility`](https://docs.rs/prospicio-bayes/latest/prospicio_bayes/credibility/struct.BayesLogisticCredibility.html)
+  (PSIS-LOO and joint posterior predictive draws).
+- [`ratemaking-werner-modlin.qmd`](ratemaking-werner-modlin.qmd): classic
+  Bühlmann-Straub and limited-fluctuation credibility on overall rate
+  indications.
+- `docs/design/logistic-credibility.md` and
+  `knowledge/references/morris-2026-logistic-credibility.md`: full model
+  specification and validation notes.

@@ -59,7 +59,10 @@ def test_events_are_reproducible_and_feed_a_tower():
     prov = result.provenance()
     assert prov["seed"] == 11
     assert prov["stream_scheme"] == "chacha20/sim-index/v1"
-    assert prov["samplers"] == [("gamma", "marsaglia-tsang/2026-10")]
+    assert prov["samplers"] == [
+        ("gamma", "marsaglia-tsang/2026-10"),
+        ("hawkes_event_set", "substreams/2026-12"),
+    ]
 
 
 def test_mean_ceded_matches_the_exact_layer_value():

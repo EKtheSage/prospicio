@@ -1,8 +1,8 @@
 //! Over-dispersed Poisson (ODP) bootstrap of the chain ladder, after England
 //! and Verrall (2002), as implemented by R ChainLadder's `BootChainLadder`.
 //!
-//! 1. Fit the volume-weighted chain ladder and back out fitted incremental
-//!    values from each origin's latest diagonal.
+//! 1. Fit the chain ladder (volume-weighted unless overridden by age) and
+//!    back out fitted incremental values from each origin's latest diagonal.
 //! 2. Pearson residuals `(X - m) / sqrt(|m|)` on every observed cell, the
 //!    scale `phi = sum(r^2) / (n - p)` and residuals adjusted by
 //!    `sqrt(n / (n - p))`, with `n` observed cells and `p = origins + ages - 1`
@@ -14,9 +14,9 @@
 //! With link ratio exclusions ([`OdpBootstrap::n_periods`],
 //! [`drop_high`](OdpBootstrap::drop_high) and
 //! [`drop_low`](OdpBootstrap::drop_low), decision 14) the chain ladder, the
-//! fitted values and the pseudo factors follow the link ratios the volume
-//! average keeps, and only the cells those link ratios end in have a
-//! residual.
+//! fitted values and the pseudo factors follow the link ratios the chosen
+//! estimator keeps. Among the later cells only those links' endpoints have
+//! a residual.
 //!
 //! Every simulation draws from its own [`StreamRng`] stream
 //! (`PredictiveDistribution::simulate`), so results do not depend on the
@@ -39,6 +39,7 @@
 //! the estimation error of the origins' levels remains even with every
 //! factor selected.
 
+use prospicio_core::RunObserver;
 use std::sync::Mutex;
 
 use prospicio_core::{Lag, Period, StreamRng};
@@ -51,7 +52,7 @@ use crate::bootstrap_cells::{CellLayout, cells_provenance, segment_cells, segmen
 use crate::chain_ladder::{ChainLadder, ChainLadderFit};
 use crate::completed::{CellSummary, DEFAULT_LEVELS, check_levels};
 use crate::dependence::{Resample, SegmentDependence, synchronize};
-use crate::development::Development;
+use crate::development::{Development, LinkExclusion};
 use crate::error::{Error, Result};
 use crate::one_year_bootstrap::Failures;
 use crate::pattern::{Blend, OneYearPattern, SelectedPattern};
@@ -233,6 +234,15 @@ pub struct OdpBootstrap {
     /// Leave out the `drop_low` lowest link ratios; see
     /// [`drop_high`](Self::drop_high).
     pub drop_low: usize,
+    /// Link ratios left out by name, as
+    /// [`Development::exclude`](crate::Development::exclude) leaves them
+    /// out: before `n_periods` and the drops, which rank the rest. They
+    /// change the fit as [`drop_high`](Self::drop_high) says, and the
+    /// simulations keep the same link ratios. In the one-year view, as the
+    /// other exclusions, the bootstrap takes the method's list when it sets
+    /// none of its own, and must set the method's (in any order) when it
+    /// does. Empty, the default, leaves out nothing.
+    pub exclude: Vec<LinkExclusion>,
     /// The percentile levels, each in `[0, 1]`, at which the lifetime fits
     /// summarise each projected cell's simulated cumulative value into the
     /// fit's `cell_summary` (or `cell_summaries` over segments), with its
@@ -262,6 +272,7 @@ impl Default for OdpBootstrap {
             n_periods: None,
             drop_high: 0,
             drop_low: 0,
+            exclude: Vec::new(),
             cell_levels: DEFAULT_LEVELS.to_vec(),
         }
     }
@@ -589,11 +600,11 @@ pub(crate) fn origin_keys(label: &Label, origins: &[Period]) -> Vec<Vec<KeyValue
 impl OdpBootstrap {
     /// Bootstraps `column` of a single-segment cumulative triangle. Every
     /// origin must be observed at every age from the first up to its latest.
-    /// With a [`tail`](Self::tail), a simulation whose pseudo factors the
-    /// tail cannot be refitted on fails, and the call returns
-    /// [`Error::TailRefit`] with the number that failed.
+    /// If any simulation fails during refitting or projection, the call
+    /// returns [`Error::TailRefit`] with the number that failed and an
+    /// example of the underlying error.
     pub fn fit(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFit> {
-        self.fit_lifetime(triangle, column, false)
+        self.fit_observed(triangle, column, false, None)
     }
 
     /// [`fit`](Self::fit), keeping each simulation's future incremental
@@ -644,15 +655,44 @@ impl OdpBootstrap {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn fit_with_cells(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFit> {
-        self.fit_lifetime(triangle, column, true)
+        self.fit_observed(triangle, column, true, None)
     }
 
     /// [`fit`](Self::fit), keeping the cells when `with_cells`.
-    fn fit_lifetime(
+    /// Observed version of [`Self::fit`]. Set `with_cells` to keep cell draws.
+    /// Progress counts simulations, in blocks of at most 256.
+    pub fn fit_observed(
         &self,
         triangle: &Triangle,
         column: &str,
         with_cells: bool,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OdpBootstrapFit> {
+        self.fit_by_age_observed(triangle, column, &[], with_cells, observer)
+    }
+
+    /// Lifetime bootstrap with age-specific link estimators in both
+    /// the observed triangle and each resample. Keys are starting ages
+    /// in months. Unlisted ages use the ordinary settings. As in [`Self::fit`],
+    /// a failed simulation fails the call, including when a simple average
+    /// would divide by zero in the resampled triangle.
+    pub fn fit_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OdpBootstrapFit> {
+        self.fit_by_age_observed(triangle, column, by_age, false, None)
+    }
+
+    /// [`Self::fit_by_age`] with optional cell draws and progress reports.
+    pub fn fit_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        with_cells: bool,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<OdpBootstrapFit> {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
@@ -662,9 +702,12 @@ impl OdpBootstrap {
         let segment = triangle.segment(column)?;
         let ages = &segment.ages;
         let exclusions = self.exclusions();
-        let (fit, pool) =
-            prepare_selected(&segment, ages, self.tail, self.pattern.as_ref(), exclusions)?;
-        let kept = exclusions.kept(&segment)?;
+        let development = exclusions.development(self.pattern.as_ref());
+        let averages = development.regression_averages(&segment, by_age, "the ODP bootstrap")?;
+        let (fit, pool) = prepare_with_estimators(&segment, ages, self.tail, development, by_age)?;
+        let kept = exclusions
+            .development(None)
+            .kept_mask_by_age(&segment, by_age)?;
         let tail = self.tail_draw(&fit.chain_ladder)?;
         let blend = Blend::of(&fit.chain_ladder.development);
 
@@ -681,6 +724,7 @@ impl OdpBootstrap {
             tail: tail.as_ref(),
             blend: blend.as_ref(),
             kept: Some(&kept),
+            averages: &averages,
         };
         let layout = PatternLayout::new(
             segment.n_origins,
@@ -714,7 +758,12 @@ impl OdpBootstrap {
             components,
             self.n_sims,
             self.seed,
-            self.provenance(column, hasher),
+            crate::development::record_estimators(
+                self.provenance(column, hasher),
+                by_age,
+                crate::AgeEstimator::of(&self.exclusions().development(None)),
+            ),
+            observer,
             |rng, row| {
                 let (reserves, rest) = row.split_at_mut(offset);
                 let (shares, values) = rest.split_at_mut(width);
@@ -767,7 +816,7 @@ impl OdpBootstrap {
     /// [`dependence`](Self::dependence) says; see [`OdpBootstrapFits`]. A
     /// failure names its segment.
     pub fn fit_segments(&self, triangle: &Triangle, column: &str) -> Result<OdpBootstrapFits> {
-        self.fit_segments_lifetime(triangle, column, false)
+        self.fit_segments_observed(triangle, column, false, None)
     }
 
     /// [`fit_segments`](Self::fit_segments), keeping each simulation's
@@ -783,16 +832,43 @@ impl OdpBootstrap {
         triangle: &Triangle,
         column: &str,
     ) -> Result<OdpBootstrapFits> {
-        self.fit_segments_lifetime(triangle, column, true)
+        self.fit_segments_observed(triangle, column, true, None)
     }
 
     /// [`fit_segments`](Self::fit_segments), keeping the cells when
     /// `with_cells`.
-    fn fit_segments_lifetime(
+    /// Observed version of [`Self::fit_segments`]. Set `with_cells` to keep cell draws.
+    /// Progress counts simulations, in blocks of at most 256.
+    pub fn fit_segments_observed(
         &self,
         triangle: &Triangle,
         column: &str,
         with_cells: bool,
+        observer: Option<&dyn RunObserver>,
+    ) -> Result<OdpBootstrapFits> {
+        self.fit_segments_by_age_observed(triangle, column, &[], with_cells, observer)
+    }
+
+    /// Lifetime bootstrap with age-specific link estimators in both
+    /// the observed triangle and each resample. Keys are starting ages
+    /// in months. Unlisted ages use the ordinary settings.
+    pub fn fit_segments_by_age(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+    ) -> Result<OdpBootstrapFits> {
+        self.fit_segments_by_age_observed(triangle, column, by_age, false, None)
+    }
+
+    /// [`Self::fit_segments_by_age`] with optional cell draws and progress reports.
+    pub fn fit_segments_by_age_observed(
+        &self,
+        triangle: &Triangle,
+        column: &str,
+        by_age: &[(crate::Lag, crate::AgeEstimator)],
+        with_cells: bool,
+        observer: Option<&dyn RunObserver>,
     ) -> Result<OdpBootstrapFits> {
         if self.n_sims == 0 {
             return Err(Error::Bootstrap("n_sims must be positive"));
@@ -801,12 +877,13 @@ impl OdpBootstrap {
         let summarise = !self.cell_levels.is_empty();
         let mut prepared = fit_each(triangle, column, |s| {
             let exclusions = self.exclusions();
-            let (fit, pool) =
-                prepare_selected(s, &s.ages, self.tail, self.pattern.as_ref(), exclusions)?;
-            let kept = exclusions.kept(s)?;
+            let development = exclusions.development(self.pattern.as_ref());
+            let averages = development.regression_averages(s, by_age, "the ODP bootstrap")?;
+            let (fit, pool) = prepare_with_estimators(s, &s.ages, self.tail, development, by_age)?;
+            let kept = exclusions.development(None).kept_mask_by_age(s, by_age)?;
             let tail = self.tail_draw(&fit.chain_ladder)?;
             let blend = Blend::of(&fit.chain_ladder.development);
-            Ok((fit, pool, (tail, blend, kept), s.clone()))
+            Ok((fit, pool, (tail, blend, kept, averages), s.clone()))
         })?;
         let shared = match self.dependence {
             SegmentDependence::Synchronized => {
@@ -829,7 +906,7 @@ impl OdpBootstrap {
         let mut sims = Vec::with_capacity(prepared.len());
         let mut layouts = Vec::with_capacity(prepared.len());
         let mut cell_segments = Vec::with_capacity(prepared.len());
-        for (label, (fit, pool, (tail, blend, kept), segment)) in prepared.iter() {
+        for (label, (fit, pool, (tail, blend, kept, averages), segment)) in prepared.iter() {
             hasher.str(&label.to_string());
             hash_segment(&mut hasher, segment, &fit.chain_ladder, &segment.ages);
             components.extend(origin_keys(label, &segment.origins));
@@ -857,6 +934,7 @@ impl OdpBootstrap {
                 tail: tail.as_ref(),
                 blend: blend.as_ref(),
                 kept: Some(kept),
+                averages,
             };
             sims.push((sim, keyed.then(|| label.to_string())));
         }
@@ -879,9 +957,14 @@ impl OdpBootstrap {
             components,
             self.n_sims,
             self.seed,
-            self.provenance(column, hasher)
-                .param("segments", prepared.len())
-                .param("dependence", format!("{:?}", self.dependence)),
+            crate::development::record_estimators(
+                self.provenance(column, hasher),
+                by_age,
+                crate::AgeEstimator::of(&self.exclusions().development(None)),
+            )
+            .param("segments", prepared.len())
+            .param("dependence", format!("{:?}", self.dependence)),
+            observer,
             |rng, row| {
                 let picks = shared.map(|s| s.picks(rng));
                 let (reserves, rest) = row.split_at_mut(n_reserves);
@@ -960,6 +1043,7 @@ impl OdpBootstrap {
             n_periods: self.n_periods,
             drop_high: self.drop_high,
             drop_low: self.drop_low,
+            exclude: normalised(&self.exclude),
         }
     }
 
@@ -974,9 +1058,14 @@ impl OdpBootstrap {
             0 => provenance,
             n => provenance.param("drop_high", n),
         };
-        match self.drop_low {
+        let provenance = match self.drop_low {
             0 => provenance,
             n => provenance.param("drop_low", n),
+        };
+        if self.exclude.is_empty() {
+            provenance
+        } else {
+            provenance.param("exclude", format!("{:?}", normalised(&self.exclude)))
         }
     }
 
@@ -1006,14 +1095,24 @@ impl OdpBootstrap {
     }
 }
 
+/// `exclude` sorted and without repeats, so that two lists that leave out
+/// the same link ratios compare equal whatever their order.
+pub(crate) fn normalised(exclude: &[LinkExclusion]) -> Vec<LinkExclusion> {
+    let mut out = exclude.to_vec();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The link ratio exclusions of a bootstrap: [`Development`]'s
-/// `n_periods`, `drop_high` and `drop_low` for the volume-weighted chain
-/// ladder it is centred on.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// `n_periods`, `drop_high`, `drop_low` and `exclude` (sorted, without
+/// repeats) for the volume-weighted chain ladder it is centred on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Exclusions {
     pub(crate) n_periods: Option<usize>,
     pub(crate) drop_high: usize,
     pub(crate) drop_low: usize,
+    pub(crate) exclude: Vec<LinkExclusion>,
 }
 
 impl Exclusions {
@@ -1023,12 +1122,21 @@ impl Exclusions {
             n_periods: development.n_periods,
             drop_high: development.drop_high,
             drop_low: development.drop_low,
+            exclude: normalised(&development.exclude),
         }
     }
 
     /// Whether none is set.
-    pub(crate) fn is_none(self) -> bool {
-        self == Self::default()
+    pub(crate) fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Sets these exclusions on `development`.
+    pub(crate) fn apply(&self, development: &mut Development) {
+        development.n_periods = self.n_periods;
+        development.drop_high = self.drop_high;
+        development.drop_low = self.drop_low;
+        development.exclude.clone_from(&self.exclude);
     }
 
     /// The exclusions a bootstrap simulates the one-year view of a method
@@ -1036,38 +1144,43 @@ impl Exclusions {
     /// must set the method's, since the re-reserving that closes
     /// each simulation would otherwise move the mean of the claims
     /// development result for a reason the user did not choose.
-    pub(crate) fn for_method(self, method: &Development) -> Result<Self> {
+    pub(crate) fn for_method(&self, method: &Development) -> Result<Self> {
         let theirs = Self::of(method);
-        if self.is_none() || self == theirs {
+        if self.is_none() || *self == theirs {
             return Ok(theirs);
         }
-        let write = |e: Self| {
-            format!(
+        let write = |e: &Self| {
+            let mut text = format!(
                 "n_periods = {:?}, drop_high = {}, drop_low = {}",
                 e.n_periods, e.drop_high, e.drop_low
-            )
+            );
+            if !e.exclude.is_empty() {
+                text.push_str(&format!(", exclude = {:?}", e.exclude));
+            }
+            text
         };
         Err(Error::ExclusionsMismatch {
             bootstrap: write(self),
-            method: write(theirs),
+            method: write(&theirs),
         })
     }
 
     /// The volume-weighted [`Development`] with these exclusions and
     /// `pattern`.
-    fn development(self, pattern: Option<&SelectedPattern>) -> Development {
+    pub(crate) fn development(&self, pattern: Option<&SelectedPattern>) -> Development {
         Development {
             pattern: pattern.cloned(),
             n_periods: self.n_periods,
             drop_high: self.drop_high,
             drop_low: self.drop_low,
+            exclude: self.exclude.clone(),
             ..Default::default()
         }
     }
 
     /// The link ratios the chain ladder keeps, indexed by `origin * (n_dev
     /// - 1) + link` ([`Development::kept_mask`]).
-    pub(crate) fn kept(self, segment: &Segment) -> Result<Vec<bool>> {
+    pub(crate) fn kept(&self, segment: &Segment) -> Result<Vec<bool>> {
         self.development(None).kept_mask(segment)
     }
 }
@@ -1183,9 +1296,9 @@ pub(crate) fn in_segment(label: &Option<String>, error: Error) -> Error {
 }
 
 /// [`PredictiveDistribution::simulate`] for a lifetime view whose
-/// simulations can fail (a tail that cannot be refitted on a simulation's
-/// pseudo factors). A failed simulation's row is zeroed, and once all have
-/// run the call returns [`Error::TailRefit`] with the number that failed
+/// simulations can fail during refitting or projection. The row of a
+/// failed simulation is zeroed. Once all simulations have run, the call
+/// returns [`Error::TailRefit`] with the number that failed
 /// and the failure whose message sorts first, so the error does not depend
 /// on the threads. Without failures the draws are `simulate`'s.
 pub(crate) fn simulate_lifetime(
@@ -1194,15 +1307,18 @@ pub(crate) fn simulate_lifetime(
     n_sims: usize,
     seed: u64,
     provenance: Provenance,
+    observer: Option<&dyn RunObserver>,
     run: impl Fn(&mut StreamRng, &mut [f64]) -> Result<()> + Sync,
 ) -> Result<PredictiveDistribution> {
     let failures = Mutex::new(Failures::default());
-    let draws = PredictiveDistribution::simulate(
+    let draws = PredictiveDistribution::simulate_observed(
+        true,
         dims,
         components,
         n_sims,
         seed,
         provenance,
+        observer,
         |rng, row| {
             if let Err(e) = run(rng, row) {
                 // Keep the draws finite; the failure is reported.
@@ -1254,7 +1370,7 @@ pub(crate) fn prepare(
     ages: &[Lag],
     tail: Tail,
 ) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
-    prepare_selected(segment, ages, tail, None, Exclusions::default())
+    prepare_selected(segment, ages, tail, None, &Exclusions::default())
 }
 
 /// [`prepare`] with a selected pattern, which the chain ladder projects
@@ -1268,7 +1384,17 @@ pub(crate) fn prepare_selected(
     ages: &[Lag],
     tail: Tail,
     pattern: Option<&SelectedPattern>,
-    exclusions: Exclusions,
+    exclusions: &Exclusions,
+) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
+    prepare_with_estimators(segment, ages, tail, exclusions.development(pattern), &[])
+}
+
+pub(crate) fn prepare_with_estimators(
+    segment: &Segment,
+    ages: &[Lag],
+    tail: Tail,
+    development: Development,
+    by_age: &[(Lag, crate::AgeEstimator)],
 ) -> Result<(OdpBootstrapSegment, Vec<f64>)> {
     let (no, nd) = (segment.n_origins, segment.n_dev);
     if segment.is_latest_diagonal_only() {
@@ -1276,9 +1402,9 @@ pub(crate) fn prepare_selected(
             method: "the ODP bootstrap",
         });
     }
-    let development = exclusions.development(pattern);
-    let kept = development.kept_mask(segment)?;
-    let chain_ladder = ChainLadder { tail, development }.fit_segment(segment, ages)?;
+    let kept = development.kept_mask_by_age(segment, by_age)?;
+    let chain_ladder =
+        ChainLadder { tail, development }.fit_segment_by_age(segment, ages, by_age)?;
     if chain_ladder.development.has_missing_factor() {
         return Err(Error::NotSupported {
             setting: "an age whose own factor could not be estimated (a fully selected sparse age)",
@@ -1379,6 +1505,8 @@ pub(crate) struct Simulation<'a> {
     /// The link ratios the pseudo factors average, as
     /// [`Exclusions::kept`] lays them out; `None` keeps every observed one.
     pub(crate) kept: Option<&'a [bool]>,
+    /// Estimator for each pseudo factor. Empty keeps the volume rule.
+    pub(crate) averages: &'a [crate::Average],
 }
 
 impl Simulation<'_> {
@@ -1407,7 +1535,7 @@ impl Simulation<'_> {
         picks: Option<&[usize]>,
     ) -> Result<()> {
         let nd = self.segment.n_dev;
-        let (pseudo, factors) = self.resample(rng, picks);
+        let (pseudo, factors) = self.resample(rng, picks)?;
         let factors = match self.blend {
             Some(blend) => blend.apply(&factors),
             None => factors,
@@ -1426,7 +1554,7 @@ impl Simulation<'_> {
             let mut total = 0.0;
             for f in factors[self.latest[o]..].iter().chain(&tail) {
                 let next = cum * f;
-                let increment = self.with_process(next - cum, rng);
+                let increment = self.with_process(next - cum, rng)?;
                 total += increment;
                 if let Some(cells) = cells.as_deref_mut() {
                     cells[at] = increment;
@@ -1442,14 +1570,15 @@ impl Simulation<'_> {
 
     /// A pseudo cumulative triangle from resampled residuals, row-major
     /// over origin × development (zero where not observed), and its
-    /// volume-weighted factors: the parameter error of one replicate. The
+    /// factors under the selected estimators. A failed refit is reported
+    /// before a factor can reach the tail or process sampler. The
     /// residual of the `c`-th observed cell (row-major) is drawn from `rng`,
     /// or, synchronized, is `pool[picks[c]]`.
     pub(crate) fn resample(
         &self,
         rng: &mut StreamRng,
         picks: Option<&[usize]>,
-    ) -> (Vec<f64>, Vec<f64>) {
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
         let (no, nd) = (self.segment.n_origins, self.segment.n_dev);
 
         // Pseudo cumulative triangle from resampled residuals.
@@ -1470,52 +1599,105 @@ impl Simulation<'_> {
             }
         }
 
-        // Volume-weighted factors of the pseudo triangle; 1 where the
-        // earlier values sum to zero, as R does.
-        let factors: Vec<f64> = (0..nd.saturating_sub(1))
+        // The volume and regression estimators use 1 for a zero total
+        // weight. A simple average needs each retained ratio to be defined.
+        let factors = (0..nd.saturating_sub(1))
             .map(|k| {
                 let (mut num, mut den) = (0.0, 0.0);
                 let kept = |o: usize| self.kept.is_none_or(|m| m[o * (nd - 1) + k]);
                 for o in (0..no).filter(|&o| self.latest[o] > k && kept(o)) {
-                    num += pseudo[o * nd + k + 1];
-                    den += pseudo[o * nd + k];
+                    let x = pseudo[o * nd + k];
+                    let y = pseudo[o * nd + k + 1];
+                    match self.averages.get(k).copied().unwrap_or_default() {
+                        crate::Average::Volume => {
+                            num += y;
+                            den += x;
+                        }
+                        crate::Average::Simple => {
+                            if x == 0.0 {
+                                return Err(Error::Factor {
+                                    age: k,
+                                    reason: "a resampled link starts at zero under simple averaging",
+                                });
+                            }
+                            num += y / x;
+                            den += 1.0;
+                        }
+                        crate::Average::Regression => {
+                            num += x * y;
+                            den += x * x;
+                        }
+                        crate::Average::Geometric => unreachable!("regression checked"),
+                    }
                 }
-                if den == 0.0 { 1.0 } else { num / den }
+                let factor = if den == 0.0 { 1.0 } else { num / den };
+                if !factor.is_finite() {
+                    return Err(Error::Factor {
+                        age: k,
+                        reason: "a resampled development factor is not finite",
+                    });
+                }
+                Ok(factor)
             })
-            .collect();
-        (pseudo, factors)
+            .collect::<Result<Vec<_>>>()?;
+        Ok((pseudo, factors))
     }
 
     /// An incremental value with expected value `mean` and the process
     /// error of [`ProcessDistribution`].
-    pub(crate) fn with_process(&self, mean: f64, rng: &mut StreamRng) -> f64 {
-        process_draw(self.process, self.scale, mean, rng)
+    pub(crate) fn with_process(&self, mean: f64, rng: &mut StreamRng) -> Result<f64> {
+        if self.process == ProcessDistribution::Gamma && !self.scale.is_finite() {
+            return Err(Error::Bootstrap("the gamma scale is not finite"));
+        }
+        let draw = try_process_draw(self.process, self.scale, mean, rng)?;
+        if !draw.is_finite() {
+            return Err(Error::Bootstrap("a simulated increment is not finite"));
+        }
+        Ok(draw)
     }
 }
 
 /// An incremental value with expected value `mean` and the process error of
 /// `process` at scale `scale`: for [`ProcessDistribution::Gamma`], shape
 /// `|mean| / scale` and scale `scale` (variance `scale |mean|`), signed like
-/// the mean. Shared by the bootstraps and the Bayesian ODP.
+/// the mean. The Bayesian models call this wrapper. The bootstrap uses
+/// the fallible form to count failures across simulations.
+#[cfg(feature = "bayes")]
 pub(crate) fn process_draw(
     process: ProcessDistribution,
     scale: f64,
     mean: f64,
     rng: &mut StreamRng,
 ) -> f64 {
+    try_process_draw(process, scale, mean, rng).expect("shape and scale are finite and positive")
+}
+
+// In a bootstrap the resampled mean and fitted scale can differ enough
+// for their ratio to overflow even when both are finite.
+fn try_process_draw(
+    process: ProcessDistribution,
+    scale: f64,
+    mean: f64,
+    rng: &mut StreamRng,
+) -> Result<f64> {
     match process {
-        ProcessDistribution::None => mean,
+        ProcessDistribution::None => Ok(mean),
         ProcessDistribution::Gamma => {
             // A mean so small that its shape underflows draws itself.
             let shape = mean.abs() / scale;
             if mean == 0.0 || scale == 0.0 || shape == 0.0 {
-                return mean;
+                return Ok(mean);
             }
-            let gamma = Gamma::new(shape, scale).expect("shape and scale are finite and positive");
-            mean.signum() * gamma.sample_one(rng)
+            let gamma = Gamma::new(shape, scale).map_err(|_| {
+                Error::Bootstrap("the gamma shape and scale must be finite and positive")
+            })?;
+            Ok(mean.signum() * gamma.sample_one(rng))
         }
     }
 }
+
+#[cfg(test)]
+mod age_estimators;
 
 #[cfg(test)]
 mod tests {
@@ -1714,6 +1896,7 @@ mod tests {
         let segment = raa().segment("values").unwrap();
         let (fit, pool) = prepare(&segment, &segment.ages, Tail::default()).unwrap();
         let sim = Simulation {
+            averages: &[],
             segment: &segment,
             latest: &fit.chain_ladder.latest_position,
             fitted: &fit.fitted,
@@ -1725,7 +1908,7 @@ mod tests {
             kept: None,
         };
         let mut rng = StreamRng::new(seed, i);
-        let (pseudo, factors) = sim.resample(&mut rng, None);
+        let (pseudo, factors) = sim.resample(&mut rng, None).unwrap();
         (pseudo, factors, rng)
     }
 
@@ -2016,11 +2199,13 @@ mod tests {
             n_periods: Some(3),
             drop_high: 1,
             drop_low: 0,
+            exclude: Vec::new(),
         };
         let (fit, pool) =
-            prepare_selected(&segment, &segment.ages, Tail::default(), None, exclusions).unwrap();
+            prepare_selected(&segment, &segment.ages, Tail::default(), None, &exclusions).unwrap();
         let kept = exclusions.kept(&segment).unwrap();
         let sim = Simulation {
+            averages: &[],
             segment: &segment,
             latest: &fit.chain_ladder.latest_position,
             fitted: &fit.fitted,
@@ -2031,7 +2216,7 @@ mod tests {
             blend: None,
             kept: Some(&kept),
         };
-        let (pseudo, factors) = sim.resample(&mut StreamRng::new(5, 3), None);
+        let (pseudo, factors) = sim.resample(&mut StreamRng::new(5, 3), None).unwrap();
         let nd = 10;
         for k in 0..nd - 1 {
             let (mut num, mut den) = (0.0, 0.0);
@@ -2045,7 +2230,7 @@ mod tests {
         }
         // The same stream without the mask averages every link.
         let every = Simulation { kept: None, ..sim };
-        let (same, all) = every.resample(&mut StreamRng::new(5, 3), None);
+        let (same, all) = every.resample(&mut StreamRng::new(5, 3), None).unwrap();
         assert_eq!(same, pseudo);
         assert_ne!(all, factors);
     }

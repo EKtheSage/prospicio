@@ -15,6 +15,15 @@
 //!
 //! A sampler change gives the sampler a new id in [`SAMPLERS`] and leaves
 //! the stream scheme alone, so the seed-reuse check holds across it.
+//!
+//! [`Provenance::build`] names the build of the library that made the
+//! record when the release number does not: the git commit a Python or R
+//! library was built from, registered by that library with [`set_build`]
+//! when it loads (`docs/design/predictive-distribution.md`, "Provenance").
+
+use std::sync::OnceLock;
+
+use prospicio_core::{Error, Result};
 
 /// Name of the rule mapping simulations to RNG streams used by
 /// [`crate::PredictiveDistribution::simulate`]: simulation `i` draws only
@@ -37,6 +46,14 @@ pub const SIM_INDEX_SCHEME: &str = "chacha20/sim-index/v1";
 /// Marsaglia–Tsang.
 pub const GAMMA_SAMPLER: &str = "marsaglia-tsang/2026-10";
 
+/// Id of the draw order of `Hawkes::event_set` (`prospicio-aggregate`),
+/// listed under the model's name `hawkes_event_set`: the year's times from
+/// sub-stream 0 of its stream and its losses from sub-stream 1
+/// (`StreamRng::substream`), since 2026-12-10 (`docs/design/rng.md`,
+/// stability log); before, the losses followed the times on the same
+/// stream.
+pub const HAWKES_EVENT_SET_SAMPLER: &str = "substreams/2026-12";
+
 /// The samplers this build draws with, as `(family, sampler id)` pairs
 /// sorted by family, recorded by [`Provenance::seed`] (and
 /// [`current_samplers`]).
@@ -46,23 +63,33 @@ pub const GAMMA_SAMPLER: &str = "marsaglia-tsang/2026-10";
 /// sampler: inverse transform for every [`crate::Distribution`] and
 /// [`crate::Counting`] family (except the inverse gamma, which draws as
 /// one over a Gamma variate and so follows the `gamma` entry), the method documented in [`crate::copula`]
-/// for a copula's frailty (its Gamma variates included). Today only the
-/// Gamma distribution is listed (inverse transform until 2026-10-08).
+/// for a copula's frailty (its Gamma variates included), and for a model
+/// the draw order it was released with. Today the Gamma distribution is
+/// listed (inverse transform until 2026-10-08), and one model's draw
+/// order, `Hawkes::event_set`'s (its losses on the times' stream until
+/// 2026-12-10).
 ///
 /// A change to a sampler's draws on a given stream gives it a new id,
 /// `<method>/<year>-<month>` of the change (a second change in one month
 /// adds the day), with an entry in the stability log of
 /// `docs/design/rng.md`. Ids are compared as text and never reused. A
 /// change to a model's documented draw order is listed the same way under
-/// the model's name (none so far).
-pub const SAMPLERS: &[(&str, &str)] = &[("gamma", GAMMA_SAMPLER)];
+/// the model's name.
+pub const SAMPLERS: &[(&str, &str)] = &[
+    ("gamma", GAMMA_SAMPLER),
+    ("hawkes_event_set", HAWKES_EVENT_SET_SAMPLER),
+];
 
 /// Audit record carried by every [`crate::PredictiveDistribution`], so a
 /// result can be traced to its model and replayed from its seed.
 ///
+/// Two records are equal (`==`) when every field but
+/// [`build`](Self::build) is equal: a rebuild of the same release makes
+/// the same result, so records of it from two builds compare equal.
+///
 /// ```
 /// use prospicio_prob::Provenance;
-/// use prospicio_prob::provenance::{GAMMA_SAMPLER, SIM_INDEX_SCHEME};
+/// use prospicio_prob::provenance::{GAMMA_SAMPLER, HAWKES_EVENT_SET_SAMPLER, SIM_INDEX_SCHEME};
 ///
 /// let p = Provenance::new("odp_bootstrap").param("n_sims", 10_000);
 /// assert_eq!(p.model, "odp_bootstrap");
@@ -73,14 +100,19 @@ pub const SAMPLERS: &[(&str, &str)] = &[("gamma", GAMMA_SAMPLER)];
 /// let p = p.seed(42, SIM_INDEX_SCHEME);
 /// assert_eq!(
 ///     p.samplers,
-///     Some(vec![("gamma".to_string(), GAMMA_SAMPLER.to_string())])
+///     Some(vec![
+///         ("gamma".to_string(), GAMMA_SAMPLER.to_string()),
+///         ("hawkes_event_set".to_string(), HAWKES_EVENT_SET_SAMPLER.to_string()),
+///     ])
 /// );
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Provenance {
     /// Model that produced the result, e.g. `"odp_bootstrap"`.
     pub model: String,
-    /// Model parameters in the order the model reports them.
+    /// Model parameters and internal stream records. Read the original
+    /// parameter names with [`model_parameters`](Self::model_parameters)
+    /// and the individual sources with [`source_records`](Self::source_records).
     pub parameters: Vec<(String, String)>,
     /// Seed of the simulation, if the result is simulated.
     pub seed: Option<u64>,
@@ -100,14 +132,112 @@ pub struct Provenance {
     /// from the stream scheme on 2026-10-08, whose Gamma draws (if any) may
     /// come from either Gamma sampler.
     pub samplers: Option<Vec<(String, String)>>,
-    /// Crate versions involved, starting with `prospicio-prob`.
+    /// Crate versions involved, starting with `prospicio-prob`: release
+    /// numbers only (see [`build`](Self::build) for the build).
     pub versions: Vec<(String, String)>,
     /// Hash of the model's canonical input, from [`InputHasher`].
     pub input_hash: Option<String>,
+    /// The build of the library that made the record, when known:
+    /// `git:<40 hex digits>` of the commit it was built from (the commit the
+    /// build started from; uncommitted changes are not marked). `None` for
+    /// a release build, a build without git, or a record from before the
+    /// field (2026-12). [`Provenance::new`] copies it from [`build()`],
+    /// which the Python and R libraries set when they load.
+    ///
+    /// It is left out of `==`, [`shares_streams`](Self::shares_streams)
+    /// and [`replays_same_draws`](Self::replays_same_draws): a rebuild does
+    /// not change the draws, which the stream scheme and the samplers
+    /// version. The Python dict and the R list of a record carry it as a
+    /// key, so they differ between builds.
+    pub build: Option<String>,
+}
+
+impl PartialEq for Provenance {
+    /// Every field but [`build`](Provenance::build).
+    fn eq(&self, other: &Self) -> bool {
+        // Destructured, so that a new field does not compile until it is
+        // compared here or left out on purpose.
+        let Provenance {
+            model,
+            parameters,
+            seed,
+            stream_scheme,
+            samplers,
+            versions,
+            input_hash,
+            build: _,
+        } = self;
+        *model == other.model
+            && parameters.len() == other.parameters.len()
+            && parameters.iter().zip(&other.parameters).all(|(a, b)| {
+                if a == b {
+                    return true;
+                }
+                // A source's build is diagnostic too. Preserve it on disk,
+                // but do not make it part of equality.
+                a.0 == SOURCE_RECORD
+                    && b.0 == SOURCE_RECORD
+                    && matches!((Self::read_record(&a.1, true), Self::read_record(&b.1, true)),
+                        (Ok(x),Ok(y)) if x == y)
+            })
+            && *seed == other.seed
+            && *stream_scheme == other.stream_scheme
+            && *samplers == other.samplers
+            && *versions == other.versions
+            && *input_hash == other.input_hash
+    }
+}
+
+impl Eq for Provenance {}
+
+/// The build identity of this process, set once by [`set_build`].
+static BUILD: OnceLock<String> = OnceLock::new();
+
+/// Sets the build identity that [`Provenance::new`] records from now on in
+/// this process, e.g. `git:` and the 40 hex digits of a commit. The Python
+/// and R libraries call it when they load, with the commit they were built
+/// from; a Rust program that knows its build may call it too. Nothing in
+/// the Rust crates calls it, so without it records have no build.
+///
+/// The first call sets it; a later call with the same id does nothing.
+///
+/// # Errors
+///
+/// [`Error::Data`] for an empty id, or when another id is already set.
+pub fn set_build(id: &str) -> Result<()> {
+    if id.is_empty() {
+        return Err(Error::Data("the build identity is empty".into()));
+    }
+    let set = BUILD.get_or_init(|| id.to_string());
+    if set == id {
+        Ok(())
+    } else {
+        Err(Error::Data(format!(
+            "the build identity is already {set:?}, not {id:?}"
+        )))
+    }
+}
+
+/// The build identity set by [`set_build`], if any.
+pub fn build() -> Option<&'static str> {
+    BUILD.get().map(String::as_str)
+}
+
+const SOURCE_RECORD: &str = "\0prospicio.source.v1";
+
+// Keep existing struct literals valid in a patch. A leading NUL denotes
+// an internal key only in memory. Escape it on ordinary keys, including
+// those loaded from older files. The wire format has a separate array.
+pub(crate) fn stored_parameter(mut key: String, value: String) -> (String, String) {
+    if key.starts_with('\0') {
+        key.insert(0, '\0');
+    }
+    (key, value)
 }
 
 impl Provenance {
-    /// Provenance for `model`, recording this crate's version.
+    /// Provenance for `model`, recording this crate's version and the
+    /// process's [`build()`].
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             model: model.into(),
@@ -117,12 +247,20 @@ impl Provenance {
             samplers: None,
             versions: vec![("prospicio-prob".into(), env!("CARGO_PKG_VERSION").into())],
             input_hash: None,
+            build: build().map(String::from),
         }
     }
 
     /// Adds a model parameter.
     pub fn param(mut self, name: impl Into<String>, value: impl ToString) -> Self {
-        self.parameters.push((name.into(), value.to_string()));
+        let pair = stored_parameter(name.into(), value.to_string());
+        // Keep the source records last even when adding parameters later.
+        if self.parameters.last().is_some_and(|p| p.0 == SOURCE_RECORD) {
+            let i = self.parameters.partition_point(|p| p.0 != SOURCE_RECORD);
+            self.parameters.insert(i, pair);
+        } else {
+            self.parameters.push(pair);
+        }
         self
     }
 
@@ -150,7 +288,90 @@ impl Provenance {
         self.seed = source.seed;
         self.stream_scheme = source.stream_scheme.clone();
         self.samplers = source.samplers.clone();
+        self.sources(source.source_records())
+    }
+
+    /// Derives a random number seed for one component of a run.
+    ///
+    /// Use stable, case-sensitive path components such as
+    /// `&["attritional", "property"]`. Each UTF-8 label has a length prefix.
+    /// Reordering components or adding another component leaves the existing
+    /// streams unchanged. See `docs/design/rng.md` for the byte convention.
+    pub fn derive_seed(run: u64, path: &[&str]) -> u64 {
+        let mut h = InputHasher::new();
+        h.str("prospicio.component.v1").u64(run);
+        for part in path {
+            h.str(part);
+        }
+        let hash = h.inner.finalize();
+        u64::from_le_bytes(hash.as_bytes()[..8].try_into().expect("eight digest bytes"))
+    }
+
+    /// Original model parameters in order, without internal stream records.
+    pub fn model_parameters(&self) -> Vec<(String, String)> {
+        self.parameters
+            .iter()
+            .filter(|(k, _)| k != SOURCE_RECORD)
+            .map(|(k, v)| {
+                let name = if k.starts_with("\0\0") { &k[1..] } else { k };
+                (name.to_owned(), v.clone())
+            })
+            .collect()
+    }
+
+    /// Records input streams in order, including repetitions. A pure
+    /// combination contributes its original inputs. A simulation that
+    /// drew again, such as a blend, also contributes its own stream.
+    pub fn sources(mut self, sources: Vec<Self>) -> Self {
+        self.parameters.retain(|(k, _)| k != SOURCE_RECORD);
+        for source in sources.into_iter().flat_map(Self::into_source_records) {
+            self.parameters
+                .push((SOURCE_RECORD.into(), source.to_json()));
+        }
         self
+    }
+
+    /// Ranking keeps the model parameters and input hash, but both the
+    /// original draws and the shuffle determine the new simulation order.
+    pub(crate) fn with_rank_stream(&self, stream: Option<Self>) -> Self {
+        let Some(stream) = stream else {
+            return self.clone();
+        };
+        let mut ranked = self.clone().sources(vec![self.clone(), stream]);
+        ranked.seed = None;
+        ranked.stream_scheme = None;
+        ranked.samplers = None;
+        ranked
+    }
+
+    /// All records to carry when this result becomes another model's input.
+    /// Keep a single unrecorded input as such, so it cannot claim a replay.
+    pub fn into_source_records(mut self) -> Vec<Self> {
+        let mut records = self.source_records();
+        if self.seed.is_some() || records.is_empty() {
+            self.parameters.retain(|(k, _)| k != SOURCE_RECORD);
+            records.insert(0, self);
+        }
+        records
+    }
+
+    /// Input records, without the current model's own stream.
+    pub fn source_records(&self) -> Vec<Self> {
+        self.parameters
+            .iter()
+            .filter(|(name, _)| name == SOURCE_RECORD)
+            .filter_map(|(_, text)| Self::read_record(text, true).ok())
+            .collect()
+    }
+
+    /// Every recorded key and stream scheme, including any extra draws
+    /// made by a model that consumed the sources.
+    pub(crate) fn stream_keys(&self) -> impl Iterator<Item = (u64, String)> {
+        self.seed.zip(self.stream_scheme.clone()).into_iter().chain(
+            self.source_records()
+                .into_iter()
+                .filter_map(|p| p.seed.zip(p.stream_scheme)),
+        )
     }
 
     /// Records the hash of the model's canonical input, normally
@@ -160,8 +381,8 @@ impl Provenance {
         self
     }
 
-    /// Whether simulation `i` of `self` and of `other` draw the same
-    /// uniforms: both have a seed and a stream scheme, and they are equal.
+    /// Whether the simulations share any input or output stream.
+    /// A match needs both the random number seed and the stream scheme.
     /// The samplers are not compared, since two results drawing the same
     /// uniforms are dependent whatever turns them into draws; this is the
     /// check [`crate::PredictiveDistribution::join`] makes for independent
@@ -179,10 +400,17 @@ impl Provenance {
     /// assert!(!Provenance::new("fit").shares_streams(&Provenance::new("fit")));
     /// ```
     pub fn shares_streams(&self, other: &Provenance) -> bool {
-        self.seed.is_some()
-            && self.stream_scheme.is_some()
-            && self.seed == other.seed
-            && self.stream_scheme == other.stream_scheme
+        let mut streams = self.stream_keys();
+        let Some(first) = streams.next() else {
+            return false;
+        };
+        if let Some(second) = streams.next() {
+            let mut keys = std::collections::HashSet::from([first, second]);
+            keys.extend(streams);
+            other.stream_keys().any(|key| keys.contains(&key))
+        } else {
+            other.stream_keys().any(|key| first == key)
+        }
     }
 
     /// Whether `self` and `other` make the same draws simulation by
@@ -210,7 +438,24 @@ impl Provenance {
     /// assert!(!old.replays_same_draws(&now));
     /// ```
     pub fn replays_same_draws(&self, other: &Provenance) -> bool {
-        self.shares_streams(other) && self.samplers.is_some() && self.samplers == other.samplers
+        let a = self.source_records();
+        let b = other.source_records();
+        let same = |x: &Self, y: &Self| {
+            x.seed.is_some()
+                && x.seed == y.seed
+                && x.stream_scheme.is_some()
+                && x.stream_scheme == y.stream_scheme
+                && x.samplers.is_some()
+                && x.samplers == y.samplers
+        };
+        if a.is_empty() && b.is_empty() {
+            return same(self, other);
+        }
+        // Pure combinations have no stream of their own. A new simulation
+        // on top of a combination must replay its extra draws as well.
+        (self.seed.is_none() && other.seed.is_none() || same(self, other))
+            && a.len() == b.len()
+            && a.iter().zip(&b).all(|(x, y)| same(x, y))
     }
 }
 
@@ -345,7 +590,13 @@ mod tests {
                 .iter()
                 .all(|(f, id)| !f.is_empty() && !id.is_empty())
         );
-        assert_eq!(SAMPLERS, [("gamma", GAMMA_SAMPLER)]);
+        assert_eq!(
+            SAMPLERS,
+            [
+                ("gamma", GAMMA_SAMPLER),
+                ("hawkes_event_set", HAWKES_EVENT_SET_SAMPLER)
+            ]
+        );
     }
 
     #[test]
@@ -389,6 +640,38 @@ mod tests {
         let unseeded = Provenance::new("fit");
         assert!(!unseeded.shares_streams(&unseeded.clone()));
         assert!(!unseeded.replays_same_draws(&unseeded.clone()));
+    }
+
+    /// Two records that differ only in the build are equal and share
+    /// streams and draws (#1323); nothing in this test binary sets the
+    /// build, so `Provenance::new` records none.
+    #[test]
+    fn equality_and_the_stream_checks_ignore_the_build() {
+        let none = Provenance::new("m").seed(4, SIM_INDEX_SCHEME);
+        assert_eq!(none.build, None);
+        let mut a = none.clone();
+        a.build = Some(format!("git:{}", "0".repeat(40)));
+        let mut b = none.clone();
+        b.build = Some(format!("git:{}", "f".repeat(40)));
+        for (x, y) in [(&none, &a), (&a, &b), (&b, &none)] {
+            assert_eq!(x, y);
+            assert!(x.shares_streams(y) && x.replays_same_draws(y));
+        }
+        // Every other field takes part in `==`.
+        let changes: [fn(&mut Provenance); 7] = [
+            |p| p.model = "n".into(),
+            |p| p.parameters.push(("k".into(), "v".into())),
+            |p| p.seed = Some(5),
+            |p| p.stream_scheme = Some("other/v1".into()),
+            |p| p.samplers = None,
+            |p| p.versions.push(("prospicio-x".into(), "0.0.0".into())),
+            |p| p.input_hash = Some("blake3:0".into()),
+        ];
+        for (i, change) in changes.iter().enumerate() {
+            let mut other = a.clone();
+            change(&mut other);
+            assert_ne!(a, other, "field {i}");
+        }
     }
 
     #[test]

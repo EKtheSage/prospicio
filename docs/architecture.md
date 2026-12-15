@@ -39,9 +39,13 @@ v2 keeps the v1 layering, principle and target scope; it changes priorities, bui
 
 ## Layered architecture
 
-Five layers, each depending only on the layers below it; the three-way split from v1 (math primitives, modeling engines, actuarial applications) is unchanged.
+Five layers, each depending only on the layers below it; the three-way split from v1 (math primitives, modeling engines, actuarial applications) is unchanged. Applications that an organisation builds for its own users sit above the front ends and outside this repository.
 
 ```text
+Applications        Outside this repository: screens, stored runs, sign-off, user accounts, databases
+                    Call a front end and keep their own records
+        │
+        ▼
 Front ends          Python (PyO3 + maturin) · R (extendr) · Excel XLL (C API) · WASM (browser, Excel add-in)
                     Thin wrappers only: no algorithms live here
         │
@@ -137,10 +141,11 @@ The fast path is a closed set of Rust-native objects; user-defined Python/R call
 ### Python (primary)
 
 - PyO3 + maturin; wheels for Linux, macOS and Windows from day one.
-- Values go in and out as Python lists of floats, copied; Polars/pandas are accepted at the edge. Zero-copy exchange through Arrow and NumPy buffers is planned (#978) and not built: Arrow exists only as a Rust API, the optional `arrow` feature of `prospicio-prob`.
+- Python accepts lists and NumPy arrays. `EventSet.to_numpy()` exposes read-only views of the losses and offsets (#978).
+- Rust, Python and R read and write Arrow IPC files and JSON documents for `PredictiveDistribution` and `EventSet` (#1389). The bindings enable the Rust `arrow` feature. It stays off by default in the Rust libraries and WASM builds.
 - Release the GIL inside every Rust call; parallel work never calls back into Python.
 - Custom distributions or losses defined in Python run single-threaded and are flagged as such in diagnostics.
-- Objects pickle (for multiprocessing and caching) and follow sklearn estimator conventions where they fit (`fit`, `predict`, `get_params`).
+- Objects pickle (for multiprocessing and caching) and follow sklearn estimator conventions where they fit (`fit`, `predict`; no binding has `get_params` yet).
 
 ### R (skeleton first, parity later)
 
@@ -276,6 +281,7 @@ Parallelize the outermost loop only, and make every result reproducible from a s
 - **Deterministic streams:** simulation i always draws from stream i (see RNG streams), so 1 thread and 64 threads give identical output.
 - **Per platform:** identical output holds on one platform. A seeded sampler's draws can differ between platforms in the last bits, since `exp` and `ln` come from the system's math library, which is why the Bayesian fits' pins are asserted on Linux x86_64 alone (#841).
 - **Provenance on every result:** seed, stream scheme, sampler versions (recorded apart from the stream scheme, `rng.md`), package version and input hash travel with the PredictiveDistribution for audit and model-governance documentation.
+- **Random number seeds in documents (#1322):** a saved document (the `risk_rs.*` formats) writes a random number seed as a JSON string of its decimal digits (`"seed": "9007199254740993"`), and a reader takes either that string, exactly as the writer gives it (no sign, no leading zeros), or a JSON number that is an integer fitting a `u64`. A number above 2^53 loses precision in a JavaScript `JSON.parse` and in any reader that parses JSON numbers as doubles, so writers never write one, while a reader accepts a large number as the parser gives it, for documents written before the rule. The provenance object (`risk_rs.provenance` and the predictive distribution document) and the event set document from its version 2 follow the rule, and so do, from their version 2, the Bayesian fit documents (`risk_rs.posterior_draws`, `risk_rs.bayes_glm_fit` and `risk_rs.bayes_glmm_fit`, the last through its sampler and its embedded draws) and the neural network fits (`risk_rs.cann_fit`, `risk_rs.attention_cann_fit` and `risk_rs.tabular_net_fit`), whose readers share `prospicio_models::artifact::seed`. A format that starts writing the seed as a string bumps its version, since an older reader refuses the string.
 
 ## User-facing API surface
 
@@ -370,6 +376,8 @@ Reserving and risk ship before pricing, with four gates on the way to v1.0.
 
 Each release is a vertical slice exposed in Python the same day it lands in Rust. A gate is passed only when its criterion is demonstrated in the parity suite or an end-to-end example, not by inspection.
 
+**What stays outside this repository (decided 2026-12-08):** the software an organisation builds around the library for its own users: screens for entering assumptions, stored runs and their history, sign-off, user accounts, databases and schedulers. Such an application calls the library through a front end, the Python package most often, and keeps its own records. This repository holds the modelling and the thin front ends, and takes no feature whose only purpose is one application's screen or workflow; a calculation an application needs goes to the lane that owns it, as for the Excel and JavaScript lanes. The library owes an application two things. Every model input saves and reloads as a versioned document (the `risk_rs.*` formats), so that an application can store what it ran and run it again: severity and counting distributions, copulas, towers and panels, payment patterns, monthly patterns, cash flow terms and cat bonds do today, and the inputs that do not yet (vine copulas, event and year loss tables) are issues #1318 and #1319. Every simulated result carries its provenance, so that an application can tell two results apart (#1321, #1322). The provenance identifies a result; it does not hold enough to run the model again, which is what the saved inputs are for.
+
 **Why this order:** v0.1 proves the language bridge, RNG streams, parallelism and the joint PredictiveDistribution at once, and is visibly faster than existing tools. v0.3–v0.4 cover the simulation-heavy work where Rust wins most and where casualty ILS portfolio work needs support first.
 
 ## Failure modes to avoid
@@ -384,6 +392,7 @@ Each release is a vertical slice exposed in Python the same day it lands in Rust
 - **Separate Python and R implementations.** Rust owns every algorithm.
 - **Over-splitting crates early.** Five crates until the pain of one crate is real.
 - **Namespace drift.** Every object has exactly one user-facing home.
+- **Application features in the library.** A screen, a run database or a sign-off workflow belongs to the application that calls the library; the library gives it saved documents and provenance (Layered architecture).
 
 ## Open decisions
 

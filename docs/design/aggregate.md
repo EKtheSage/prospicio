@@ -204,7 +204,10 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   a missing value); `grouped` drops them, as it drops sums insured, since
   an occurrence may span labels, and `grouped_with` and `grouped_by` keep
   them (`cat-inputs.md` decision 14, #594); a term's years (`apply_term`)
-  ignore them.
+  ignore them. Losses of several labels can be one occurrence by
+  occurrence id ("One occurrence across classes (#1383)"): a layer on the
+  loss basis reads the occurrence's total and splits its cession back by
+  label pro rata.
 - **A reorder hands back its permutation** (#483, first part). A class's
   annual total reordered with others by `reorder_groups` or
   `reorder_groups_by_copula` must keep its events; the `_indexed` variants
@@ -258,10 +261,39 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   ratio is the capped one and a sliding scale keyed on it reads it; scales
   on one grid add pointwise. Brokerage on a loss-ratio scale is not a leg
   yet (open, the user's decision).
-- **Inuring order is by stage.** `Tower::inuring(stages)` applies stages
+- **Inuring by stage.** `Tower::inuring(stages)` applies stages
   in order; layers within a stage see the same losses, and each later
   stage sees every event net of all earlier stages. `Tower::new(layers)`
   is one stage.
+- **Inuring by name (#1401).** `Tower::inuring_graph(layers, inures_to)`
+  takes a directed acyclic graph. A pair `("X", "A")` means X inures
+  to A. A sees each loss net of every direct or indirect predecessor,
+  including its placed share and annual terms. Deduct a predecessor
+  once even if two paths reach it. A layer without a path into A has
+  no effect on A. Sum all layer cessions once to obtain total ceded.
+  Independent covers can overlap, just as in a single stage.
+
+  The constructor assigns layers to depths by longest path, then uses
+  input order within a depth. Results and printed pairs follow this
+  order. The graph keeps a sorted list of predecessors for each layer.
+  If every adjacent pair of depths is fully connected, reuse the staged
+  algorithm, including its summation order. A top-and-drop layer and its
+  underlying layer need identical predecessors. Reject cycles, unknown
+  names, duplicate pairs and repeated layer names.
+
+  The event calculation reuses the existing splits for scoped layers,
+  grouped occurrences and annual exhaustion. On a compound grid,
+  members of a depth can see different amounts. A final aggregate cover
+  alone gives a net grid by subtraction from its input only if all
+  earlier layers inure to it. Annual limits in earlier stages still
+  require event simulation. On an annual grid, one input amount is
+  already a whole year.
+
+  Only graph towers use JSON version 15, with `inures_to` as a list
+  of name pairs alongside the ordered `stages`. Validate both the edges
+  and the depths. An older reader must refuse the document because
+  reading the stages alone would deduct unrelated layers. Ordinary
+  towers, with or without a panel, keep their previous versions.
 - **Annual terms are used up in event order.** Passing a net loss per event
   to the next stage needs each event's share of a layer with annual terms.
   `Layer::ceded_by_event` takes events as chronological: the AAD absorbs
@@ -567,6 +599,84 @@ an `EventSet` keeps whatever dependence its events carry (#491).
   `Tower.from_json_with_panel` (a `(Tower, Panel or None)` pair), R
   `tower_to_json_with_panel()` / `tower_from_json_with_panel()`
   (`list(tower, panel)`, the panel `NULL` when absent) (#1220).
+- **Event sets are data too.** `EventSet::to_json` writes simulated
+  years exactly as they are (`"format": "risk_rs.event_set"`, #978), and
+  `EventSet::from_json` reads them back equal, every number bit for bit.
+  Version 2 (#1322) records which rule from the random number seed to
+  each year's stream, and which crate versions, drew the years:
+  `stream_scheme` and `versions`, written as the provenance object of a
+  predictive distribution writes them and exposed as
+  `EventSet::stream_scheme` and `EventSet::versions`. They are recorded
+  where the samplers are, by `simulate_events`,
+  `simulate_events_weighted` and `RiskProfile::simulate`, and are `None`
+  for years from elsewhere (`from_years`, a year loss table, and the
+  simulations that record no samplers either). A simulation in this build
+  that draws its years by hand (year `i` from stream `i`) records all
+  three with `EventSet::drawn_by_this_build`, as the risk profile does;
+  `with_samplers` stays for the samplers alone. As with the samplers,
+  `merge` keeps each only when both sets agree, a result's amounts clear
+  them, and `==` compares them. Results' provenance takes the set's stream
+  scheme (this build's when the set records none) and its samplers, but
+  this build's crate versions, since this build computed the result; the
+  set's `versions` name the build that drew the years.
+  An event merge keeps the source records of all its inputs (#1395).
+  A simulation of an event loss table or Hawkes process records this
+  build's stream scheme and samplers. An imported table keeps the
+  evidence available at import. Multi-year terms preserve every year's
+  inputs in year order. A combined result has no single simulation key.
+  The event set still uses its first key to assign uniform event times.
+  In `sources`, event records come first, then the streams of attached
+  aggregate amounts. Within each group the order is the merge order.
+  `aggregate_sources` counts the trailing entries so that replacing
+  the aggregate part removes its old streams, including after saving.
+  Once an aggregate amount determines the event order in correlated
+  years, its stream stays with those events even if the amount changes.
+  The first year's scores are in order. Each later year records the
+  random shuffle in its inputs. Without a recorded stream the aggregate
+  part adds no key.
+  A version 1 document reads with both `None`. Version 2 writes the random
+  number seed as a string of its decimal digits, and the reader takes
+  that string (no sign, no leading zeros) or a JSON number in either
+  version (`docs/architecture.md`,
+  "Random number seeds in documents"). A frozen file of each version is
+  read in `validation/tests/artifacts.rs`; the round trips, a seed of
+  2^53 + 1 and the refusals are in
+  `validation/tests/aggregate_event_set_v2.rs`. Version 3 adds occurrence
+  ids when present (#1383). Python's pickle, JSON and Arrow IPC and R's
+  JSON and Arrow IPC retain the record without assigning the reader's
+  library versions to the years.
+- **Arrow IPC event sets (#1389, implemented).** With the optional
+  `arrow` feature, `EventSet::write_ipc` writes one record batch and
+  `EventSet::read_ipc` reads it. The schema metadata names `event_set`
+  in `risk_rs.format`, version `1` in `risk_rs.format_version` and the
+  JSON document's run record in `risk_rs.provenance`. Its random number
+  seed is a decimal string. Only the small record goes in metadata.
+  Each row is a year. The `events` large list of structs shares one
+  vector of 64-bit offsets among the losses, optional times, sums
+  insured, nullable occurrence ids and label columns. Equal adjacent
+  offsets preserve empty years, including the first and last. Each
+  `label.<dimension>` dictionary lists that dimension's values in
+  combination order. Its Int32 keys index whole combinations, so a
+  dimension value can recur, and combinations that occur only in the
+  aggregate part survive. The optional `aggregate` fixed-size list holds
+  a year's amounts in column order, with the combination indices in
+  `risk_rs.of_column` field metadata. The reader checks column types,
+  nulls, offsets, dictionary agreement, occurrence ids and aggregate
+  shape before returning the years. Both formats require at least one
+  year, ordered times within years, valid insured amounts and distinct
+  sorted label combinations. The Arrow writer checks each dictionary's
+  total UTF-8 byte length against the signed 32-bit offset limit.
+  Python exposes `EventSet.write_ipc`
+  and `EventSet.read_ipc` beside `to_json` and `from_json`. R uses
+  `write_ipc(x, path)`, `read_ipc(path)`, `to_json(x)` and `from_json(text)`
+  for event sets and predictive distributions. R exposes the random
+  number key in `x@seed` as a double below 2^53 and a decimal string
+  from 2^53 up to 2^64 - 1. Its print method shows all digits. After
+  merging, the key used for subsequent operations still comes from the
+  first set. The source records retain every original key. R simulation
+  inputs still require a whole number below 2^53. The two Rust-written
+  files from `validation/tests/aggregate_ipc.rs` are read by
+  `python/tests/test_aggregate_ipc.py` and `R/prospicio/tests/test-aggregate-ipc.R`.
 - **Towers also run exactly on the grid.** `Tower::on_grid(frequency,
   severity, points)` returns `TowerGrids`: gross, each layer's ceded loss
   and, where defined, net, as grids by FFT with no sampling error. A
@@ -678,9 +788,15 @@ gamma to three moments, where `Severity` stops at two, so step 1 adds the
 bulk single big jump to reach as far on skewed books; its single big
 jump uses a quantile fitted to the severity's moments, prospicio the
 severity's own quantile; it refuses infinite-variance books without a
-bucket. Signed and offset windows (a grid not starting at 0) are not
-carried; the P&L ledger needs none (`pnl.md`: its rows are signed
-functions of a non-negative source, on an irregular support).
+bucket. The original one-sided grid starts at zero.
+The two-sided extension in #1368 uses an integer number of points below
+zero. See the signed grid decision in `distributions.md` for the count
+transform, reflected recursion and criteria for sizing both tails.
+The P&L ledger retains its irregular support (`pnl.md`).
+
+A severity that can be negative still needs an explicit window for
+discretization on a signed grid. Operations defined on nonnegative
+insurance losses retain their lower support checks.
 
 `recommend_portfolio_grid` sizes one grid for a sum of independent units,
 as `aggregate` sizes a `Portfolio`: the moment extent at the total's mean
@@ -1301,6 +1417,18 @@ pricing model (`knowledge/findings/deal-ratios-and-scale-keys.md`).
    ratios (the premium, the ceded loss and each deduction with its NMBF
    flag), one year at a time, for a book of deals to add up
    (`prospicio_pricing::book`, #490).
+   For the investor buying the programme, `Tower::investor_columns(result,
+   gross_premium)` (#1384) reads one complete year and totals the event
+   labels. It subtracts each layer's placed deposit or simulated swing
+   premium and its simulated reinstatement premium. The loss is
+   `(net, retained)`. Ceding commissions (including deal scales), profit
+   commissions and no-claims bonuses are credits, grouped by kind as
+   negative deductions. Section deposits enter once, even under a deal
+   scale. As in the cedant's ledger below, the reinsurer's brokerage and
+   expenses stay out. A different set of components or different recorded
+   terms is an error. A worksheet table lacks the recorded terms, so pass
+   the same layers as for the simulation. See `time-value.md` decision 41
+   for the cash flows.
 7. **JSON.** A tower with brokerage, deductions or either flag is format
    version 3; others keep their version.
 8. **The ledger and the grids.** The P&L builders book a tower only as
@@ -1661,6 +1789,103 @@ Decisions:
   being a function of each occurrence, works everywhere.
 - (e) *JSON format version 9* is stamped only when a layer has one of them.
 
+### Compound amounts on both sides of zero (#1368)
+
+`fft` puts each probability in the FFT bin for its signed lattice index,
+modulo the buffer length. Shifting a nonnegative aggregate back by a
+single constant would give a different error at every claim count.
+`fft_on` sets the output zero index explicitly. Otherwise the relative
+position of zero follows the input grid. The result clips each side at
+its own endpoint. `lower_tail_mass` records the left tail and `tail_mass`
+the right. Validation and the grid audit use their sum. To separate
+the tails before clipping, fit the mean plus or minus eight standard
+deviations within the circular buffer. Double again while the outer
+quarters hold more than `1e-12` of probability. Automatic expansion stops
+at `2^21` entries. This controls memory on an undersized grid. A larger
+requested buffer keeps its size. When the eight standard deviation
+range still exceeds that buffer, compare the probability outside the
+dominant tail with `1e-14` using the count generating function. If this
+bound holds, clip to the corresponding endpoint and report the deficit.
+Otherwise request more points or a coarser step. Two circular transforms
+can agree while both wrap a distant total all the way back to zero.
+The usual nonnegative path retains its original floating-point operations.
+
+Panjer recursion on an all-negative book uses the magnitudes and reflects
+the resulting probabilities. A severity with both positive and negative
+jumps needs the FFT. Reinsurance layers and ruin calculations that assume
+a nonnegative grid refuse a displaced origin, even with empty padding.
+
+`recommend_signed_grid` covers zero, a central normal span of the annual
+loss at `p` and a severity jump in each direction at tail probability
+`(1 - p_star) / (2 max(E[N], 1))`, subject to the quantile floor. It includes
+each jump alone and with the expected contribution of the other claims.
+The moments supply an estimate of width, not a bound on the tails.
+`fft_signed_auto` rounds and compounds on the recommended window.
+`validate_signed_grid` and `audit_signed_grid` check a given window. The
+audit keeps the relative location of zero as the length changes.
+
+A zero mean has no coefficient of variation. On a signed grid the mean
+error and convolution residual use the larger of the absolute mean and
+standard deviation as the scale. Where the absolute mean is at most
+`eps` times the standard deviation, the spread check in the CV slot
+compares standard deviations. If the reference variance is exactly zero,
+the check instead requires one atom with probability at least `1 - 1e-12`.
+This distinguishes transform roundoff from splitting a fixed amount
+between adjacent grid points. The skewness check divides the absolute
+error by at least one, so a symmetric law is still checked. A missing
+signed third moment stays unscored. Integrating the positive part alone
+would give the wrong reference.
+
+Python and R keep the ordinary calls and accept `signed=True` or
+`signed = TRUE` for the automatic paths. An explicit `zero_index` chooses
+the number of points below zero for the FFT, validation or audit.
+
+### Joint gross, ceded and net loss (#1372)
+
+`Tower::joint_on_grid` builds one joint law of a claim and its recovery.
+The per-claim pairs are shared with `pnl::occurrence_source`. Each claim
+uses the occurrence tower's inuring order. When a cession falls between
+points, its probability is split between its two neighbours. One bivariate
+FFT compounds the pairs. The ledger keeps its own rule for filtering
+tiny atoms. The three loss pairs omit FFT residuals with absolute value
+below `1e-15` times the largest cell before projecting. This keeps an
+identically zero recovery or retention at zero. The ordinary bivariate
+FFT keeps its existing probabilities.
+
+The output contains gross with ceded, gross with net, and ceded with net.
+The annual net is formed while both amounts are still available. Each
+amount then moves to the last point if it exceeds the window. Subtracting
+the two already capped amounts would understate net losses in the tail.
+
+A single layer can have annual terms. In that case the second FFT
+coordinate is the recovery at full share. Apply the annual deductible,
+corridor and limit before clipping, then apply the share. The ceded
+step is the severity step times that share. Project the exact net
+separately, since applying the share to an already rounded recovery
+can put net in the wrong bucket. Reject covers that pay more than the
+gross claim because these axes have no negative points.
+
+The diagnostic report is for gross and recovery before annual terms.
+Check both tail and aliasing masses before using the results. With
+insufficient room for the recovery, the one-dimensional grid already
+clips its input to the annual terms. Use a wider grid to compare the
+two methods.
+
+Multiple layers with separate annual limits need more information than
+total recoveries. The same restrictions as for the occurrence ledger
+apply, including event times and sums insured. With three dense matrices
+and padded FFT buffers, memory grows quadratically. This interface
+accepts at most 2,048 points per axis and 2,048 severity points.
+
+Each `JointGrid` supplies marginal distributions, correlation and the
+mean of one amount conditional on the other strictly exceeding a
+threshold. An empty conditioning event is an error. The conditional
+mean also rejects probabilities no larger than machine epsilon times
+the longer axis. Such a denominator can come from roundoff alone.
+In Python, use
+`tower.joint_on_grid(n, x, points).gross_net.conditional_mean_above(0, u)`.
+In R, use `joint_mean_above(tower_joint_on_grid(tower, n, x, points)$gross_net, u)`.
+
 ### A validation verdict on a grid (#778)
 
 `aggregate` 2.1.0 reports on every built aggregate a `Validation` flag set
@@ -1675,16 +1900,50 @@ is more than `1e-4` beyond it. Checked on six books against `aggregate`'s
 `valid` (`validation/scripts/aggregate_validation.py`), whose verdicts sit
 well away from the tolerances.
 
-Proposed for the user's acceptance: (a) *a function of its own, not a field
-of every compound result*: `fft` and the tower grids take a severity
-already on a grid and never see the exact one, so the verdict is asked
-for with the severity, as [`audit_grid`] is; (b) *no warning is raised*:
-the result carries `passes`, the flags and a description, and the bindings
-return it, where `aggregate` warns once per failing build; (c) *the
-reinsured view, `INFEASIBLE`, `TRUNCATION` and `ANALYTIC_UNDEFINED` are not
-built*: a view of a tower is checked by the tower's own exact layer moments
-(#772's `occurrence_moments`), and the others belong to `aggregate`'s
-sizing and characteristic-function engine (0.2.0).
+**Decision (#1367).** Every `CompoundReport` carries a `validation`
+verdict. A failed check returns the grid and names the failing terms.
+`passes()` means that no available check failed. A zero or nonfinite
+reference can leave a term unscored. Check the reported tail mass and FFT
+aliasing error as well.
+
+| Input | Reference for the first three moments |
+| --- | --- |
+| `fft_auto`, `fft_with_source`, `validate_grid` | Original severity |
+| `fft_with_moments` | First three raw moments, for example those of an occurrence payment before rounding |
+| `fft` or `panjer` with only a grid | Supplied discrete severity |
+| Event loss table | Original rate-weighted loss moments, including secondary uncertainty |
+| Portfolio audit | Claim-weighted severity mixture and sum of independent compound cumulants |
+| Reinsurance | Gross grid and per-loss recovery before interpolation, where available |
+
+In R, append new fields after the existing report entries. This leaves
+`points` second in a grid recommendation and `sizing` eighth in the
+report from `compound_auto`. Python dictionaries and R data frames keep
+the first 16 audit columns in the same order, from `d_step` to `note`.
+Code selecting a column by position then reads the same quantity.
+
+The same moment calculations read the two grids already in memory.
+Python and R pass the reference distribution to `fft`. The Rust helper
+`fft_with_moments` lets a native host such as Excel supply raw moments
+directly. For a layer of an event table, evaluate the payment on each
+row's point or beta law before weighting by the event rates.
+
+`validate_grid` remains available for a caller who has the law and wants
+to test a specific step, size and tolerance. An audit keeps one verdict
+per successful build at its requested tolerance. A failed build gets no
+verdict. The search still uses its original score and tail threshold.
+
+A layer's `ceded_reports` describes recovery at full share before annual
+terms. Directly compounded stages, total cession and net have reports
+in their own units. An annual transformation can leave a distribution
+available without a separate check of its transformed moments.
+
+In Python use `report.validation` and pass `source=x` to `fft` when the
+original law is available. In R use `grid@report$validation` and
+`compound_distribution(..., method = "fft", source = x)`. The JavaScript
+FFT result exposes `validationPasses`, `validationFlags` and
+`validationDescription`. The Excel aggregate statistics and event loss
+table statistics end with a `Validation` row. Existing numeric rows keep
+their order.
 
 ### The dyadic lattice bucket rule (#776)
 
@@ -1789,7 +2048,10 @@ Decisions:
   reinstatements pro rata as to time, an nth-event or top-and-drop cover
   or a scope, each of which reads whole events.
 - (d) *Times pass to the net events*; labels and sums insured do not, as
-  the input carries none.
+  the input carries none. `per_risk_inuring_events` (#1383) takes the
+  risks as an event set grouped into events by occurrence id, and its net
+  keeps each risk's labels, sums insured, times and id, so the cat tower
+  reads each event net across classes ("One occurrence across classes").
 
 ### Importance sampling of the tail (#566)
 
@@ -1882,6 +2144,318 @@ Decisions:
   the first failing structure's in that order. `prospicio-pricing` takes
   Rayon as a plain dependency, as `prospicio-aggregate` does (decision
   (c)).
+
+### Attritional losses by class (#1344)
+
+Status: built.
+
+Attritional losses are often modelled as a loss ratio distribution times
+a premium, one per class of business. Every piece existed: a loss ratio
+scaled by a premium is `Affine::new(ratio, premium, 0)`, dependent
+marginals are `copula::simulate`, and an event set takes one column per
+class as its aggregate part (`EventSet::with_aggregate_part`). A caller
+assembled them class by class and kept the columns and labels in step by
+hand. `attritional_losses(classes, copula, n_sims, seed)`
+(`prospicio_aggregate::attritional`) does the assembly: each
+`AttritionalClass` is a name, a premium and the distribution of the loss
+ratio, and the result is a `PredictiveDistribution` with one column per
+class in the given order, labelled by the class names on the dimension
+`class`. The paid pattern of each simulation, when the classes pay at
+different speeds, is `PatternDraws::from_classes` in `prospicio-pricing`
+(`time-value.md`, decision 39).
+
+Decisions:
+
+- (a) *No new numbers.* The helper calls `copula::simulate` on the scaled
+  loss ratios, so its draws are that function's on the same marginals, bit
+  for bit, with its stream scheme and samplers; it adds labels and
+  provenance only. There is no second simulation loop.
+- (b) *Without a copula the classes are independent*: a private copula
+  that takes one uniform per class, in order, from the simulation's stream
+  goes through the same `copula::simulate`, so one class alone is the
+  scaled loss ratio sampled by inverse transform on stream `i` of the
+  random number seed. No independence copula is added to `prospicio-prob`:
+  a Gaussian copula with the identity matrix is independent too, and
+  takes each uniform through a normal quantile and back, so its draws
+  agree with these to rounding and not bit for bit (a unit test has both:
+  other bits, the same losses to 1e-9).
+- (c) *A premium is finite and positive, a name not empty and not
+  repeated*, since the name is the class's label; the copula needs one
+  dimension per class. A class with no premium is left out by the caller.
+- (d) *The provenance* has the model `attritional_losses`, a parameter
+  `class:<name>` for each class (its premium and the loss ratio's JSON
+  document, `Dist::to_json`, or the family's name for a `Custom`, which has
+  no document), the parameter `copula`, the random number seed and an
+  input hash of the names, premiums, loss ratio documents and the copula
+  entry. The hash does not take the random number seed or the number of
+  simulations, so the same classes hash equal across runs. A unit test
+  changes each input in turn, a name included, and sees another hash.
+- (e) *The copula is recorded by its document* (`independent` without
+  one): the helper takes any `&dyn Copula`, and the trait has a provided
+  method `Copula::document() -> Option<String>` for this record, which
+  the Gaussian, Student t, Archimedean and nested Archimedean copulas, the
+  C-, D- and R-vines (since #1318) and the enum over them
+  (`copula_serial::AnyCopula`) answer with their JSON document (`to_json`,
+  `risk.md`), family and parameters. Two runs that differ in the copula's
+  family or parameters therefore have different input hashes, as their
+  draws differ. A copula without a document (a nested tree too deep to
+  save, a caller's own type) keeps the default `None` and is recorded as
+  `dimension d`: two such runs that differ only in the copula's
+  parameters still share a hash.
+- (f) *The bindings take plain lists* (names, premiums, loss ratio
+  distributions and an optional copula): Python
+  `aggregate.attritional_losses` and R `attritional_losses()`, each
+  building the `AttritionalClass` values itself, so the type has no class
+  of its own in either language.
+
+Not built: a whole-deal assembly (classes, large losses and a tower in
+one call), inuring between classes, and switching classes on and off; the
+written and earned patterns by class (`time-value.md`, decision 39).
+
+Tests. Unit tests in the module: one class without a copula equals the
+inverse transform of the scaled loss ratio on the simulation's stream,
+bit for bit, with its mean within five standard errors of
+`premium × E[ratio]`; three classes under a copula equal `copula::simulate`
+on the scaled marginals; the provenance and what moves the input hash
+(a premium, a loss ratio, a name, a copula); the copula's record (its
+document for the four families and the enum, two correlations hashing
+apart, the dimension for a type without a document; a vine's document,
+two vines hashing apart); a
+`Custom` loss ratio that must stay on its thread has every call of its
+functions on the calling thread (the same functions allowed on any
+thread are called off it), draws what those draw and is recorded by its
+family; the errors.
+`validation/tests/aggregate_attritional_classes.rs`: three classes under
+a Gaussian copula equal `copula::simulate` on the three `Affine` marginals
+bit for bit, with the labels, each class's mean within five standard
+errors, the provenance with the copula's document, and the input hash,
+which another premium or another correlation moves; the result is taken
+as an event set's aggregate part. Python and R repeat the copula
+comparison against their own `simulate` and `copula_simulate()`, and the
+record and the hash.
+
+### Tower document fixes (#1332, #1329, #1330)
+
+Status: built.
+
+(a) *`null` reads as absent for every optional key* of a tower document,
+at every level (the tower, a layer, a deal, a deduction and the panel),
+stated in the module doc of `serial.rs`. Most keys did so already; the
+layer's `pro_rata_time`, `allocation`, `ceding_commission` and
+`brokerage`, and a deduction's `inside_nmbf`, refused `null`, so a writer
+that spells an unset option as `null` (JavaScript's `JSON.stringify`) was
+refused for some keys and read for others. A required key still refuses
+`null`. No format version moves: every document that read before reads
+the same. Tested (`validation/tests/aggregate_tower_null_keys.rs`): each
+optional key of a layer, a deal, the tower and a deduction set to `null`
+reads as the same tower as the document without it, and `null` for a
+required key is refused.
+
+(b) *JSON format version 14* is stamped when a layer allocates its limit
+pro rata (`"allocation": "pro_rata"`, #1329). The key had no version of
+its own, so a tower whose only later term it was went out at version 1,
+and a reader from before the key applied the limit in event order without
+an error. Version 14 holds with or without a panel: the stamp of
+`to_json_with_panel` is the larger of the tower's own and the panel's
+(11 to 13). A document of an older version that carries the key still
+reads it. The frozen `tower_v1.json`, written with a pro rata layer
+before this, keeps its version 1 and still reads to the tower it was made
+from; today's writer stamps that tower 14, which `artifacts.rs` allows for
+that file alone (`TODAY`). Tested
+(`validation/tests/aggregate_tower_version_14.rs`): a pro rata layer is
+stamped 14 and round trips, with a panel too; a tower without it keeps 1,
+or 13 with a factor panel; a version 13 or 1 document with the key reads
+it. Version 15 is reserved for inuring graphs. Frozen file `tower_v14_pro_rata.json`.
+
+(c) *A deal's flat commission is saved* (#1330). `DealScale::commission`
+is a public `Option<Commission>` whose only builder sets a sliding scale,
+and the writer skipped a `Commission::Flat` set on the field, so the
+reloaded deal had none. The field stays public (an additive fix); the
+deal object writes it as `"ceding_commission": rate` in place of
+`"sliding_scale"`, the pair of keys a layer uses for the same two forms,
+and the document is stamped version 14. The reader checks the rate as
+`Layer::ceding_commission` does (finite, in [0, 1]), sets it before the
+carry (which needs a commission), and refuses a deal holding both keys,
+which the single field cannot produce. Tested in the same file: a flat
+deal commission is stamped 14 and round trips, with a carry too; a deal
+with a sliding scale stays at version 4; both keys, a rate outside [0,
+1], `"inf"` and text are refused, and `null` reads as absent. Frozen file
+`tower_v14_flat_commission.json`.
+
+### One occurrence across classes (#1383)
+
+Status: done (#1406). Decisions (a) to (k) were the Aggregate lane's
+proposals; the user accepted the recommended answer to each of the
+eleven questions below on 2026-12-11.
+
+A cat event that hits several classes of one deal (marine cargo and
+property in one storm) is one occurrence to a per-occurrence layer, and
+its recovery must still split by class. `EventSet::with_occurrence_ids`
+takes one id per loss (`None` for a loss that is its own occurrence):
+losses of one simulated year with the same id are one occurrence. The ids
+are stored with, for each loss, its occurrence's index within its year
+(by first appearance) and each year's number of occurrences, computed once
+when the ids are set, so a tower run sorts nothing.
+
+Decisions:
+
+- (a) *Every layer on the loss basis reads occurrence totals*: excess of
+  loss, stop loss, quota share, franchise,
+  disappearing deductible, nth-event, top-and-drop and scoped layers. A
+  surplus (`Basis::Surplus`) reads each risk, ids or not. The tower
+  collapses each year's losses as the layer sees them (after its scope)
+  into occurrence totals, added in the losses' order, an occurrence dated
+  and given the limit factor of its first loss; runs the layer's existing
+  terms on them; and splits each occurrence's cession back to its losses
+  pro rata to their parts (a one-loss occurrence copies its value). An
+  inuring stage collapses again from the losses net of the stage before.
+  A one-stage tower on an unlabelled set then gives each layer's ceded
+  loss, reinstatement premium and key equal by their bits to the same
+  tower on the set with each occurrence rolled up into one loss; labelled
+  and inuring results agree to rounding. Annual components (reinstatement
+  premiums, commissions) stay unlabelled, as before.
+- (b) *A year with no shared id runs the old path*, untouched: one class
+  with unique ids, or ids all `None`, gives today's results bit for bit,
+  and a result records `occurrence_ids` in its provenance only when the
+  set carries ids.
+- (c) *A top-and-drop cover on a surplus is refused* when the events share
+  ids, since the surplus's limit is used up risk by risk and the cover's
+  occurrence by occurrence; checked before the years run in `apply`,
+  `apply_term`, `apply_timeline` and `ceded_events`.
+- (d) *Interlocking keys an underwriting year's share by occurrence*:
+  every loss of an occurrence in a contract year takes the occurrence's
+  part in that year over its total, so an occurrence across classes and
+  years uses at most one limit, as a single loss does.
+- (e) *Transforms*: `permute`, `slice`, `term_years`, `correlated_years`,
+  `filter`, timeline rebuilds and `ceded_events` keep each loss's id;
+  `merge` keeps them when either set has them, and equal ids of the two
+  sets in one year are one occurrence (the use: two classes' tables keyed
+  by one vendor catalogue; two unrelated id spaces must be re-keyed
+  first); `contract_years` renumbers each contract year's
+  occurrences by (simulated year, id), since two simulated years' ids may
+  repeat; the hours clause (`grouped*`) drops them,
+  its windows being the occurrences. `maxima`, `Layer::trial_statistics`,
+  the frontier's per-occurrence path and `CatBond::apply_events` read
+  occurrence totals; `counts` stays losses and
+  `occurrence_counts` counts occurrences.
+- (f) *Scope*: a layer scoped to labels reads its labels' part of each
+  occurrence. It equals the same layer unscoped on `filter(...)` when each
+  occurrence's losses are adjacent and at one time; otherwise the scoped
+  layer orders and dates an occurrence by its first loss of any label.
+- (g) *Ids are whole numbers below 2^53*, exact in R,
+  JavaScript and JSON numbers; a binding reads a file's column as given,
+  never renumbered, so that two files keyed by one catalogue agree, and
+  refuses a fractional value naming the row.
+  Decimal ids are checked before conversion to avoid rounding a fraction
+  into another event's id. R factors use their labels. A per-risk cession
+  cannot exceed the risk's recovery or leave a negative net, even when a
+  small event follows one many orders of magnitude larger.
+- (h) *Documents*: the event set document is version 3 and the year loss
+  table document version 2 with ids, `"occurrence_ids"` a number or
+  `null` per loss; without ids both are written as before (versions 2 and
+  1, the same bytes), and a version 2 (event set) or 1 (table) document
+  holding the key is refused. The event loss table documents do not move:
+  a table holds no simulated years, and the unit
+  tables hold their event ids already.
+- (i) *Year loss tables*: `YearLossTable::with_occurrence_ids` is opt-in,
+  so `cat-inputs.md` decision 10 (rows that share a slot stay separate
+  losses) holds by default; the slots can serve as ids. `events` carries
+  the ids in the sorted row order, tiled or resampled (ids are local to a
+  year, so a year drawn twice is fine).
+- (j) *Unit event loss tables*: `UnitEventLossTables::simulate` draws what
+  `rolled()?.simulate` draws and splits each draw among its event's units
+  pro rata to their means, labelled `unit`, one id a draw: a unit's part
+  follows the rolled event's distribution, not
+  its own table's (`cat-inputs.md` #777 decision (d)).
+- (k) *Per-risk layers with an event limit* stay a function before the
+  tower (#585 decision (a)):
+  `per_risk::per_risk_inuring_events(layer, event_limit, events)` takes an
+  event set of risk losses grouped into events by id, caps each event's
+  recoveries, splits its cession back to the risks pro rata to their
+  recoveries, and returns the net with labels and ids for the cat stage.
+
+Bindings: Python `EventSet.with_occurrence_ids` and its accessors,
+`occurrence_ids=` on `from_long`, `from_ylt` and `ylt_to_json`,
+`read_ylt(occurrence=)`, `UnitEventLossTables.simulate` and
+`reinsurance.per_risk_inuring_events`; R `with_occurrence_ids()`,
+`occurrence_ids()`, `occurrence_counts()`, `occurrence_losses()`, the same
+arguments, `simulate_elt()` on unit tables and
+`per_risk_inuring_events()`. Excel reads an optional `occurrence_ids`
+column in `PRO.CAP.YLT.STATS`, `PRO.CAP.YLT.OEP` and
+`PRO.CAP.TOWER.APPLY`, its occurrence statistics then on occurrence
+totals (`xll.md` decision 70); JavaScript binds
+`EventSet.withOccurrenceIds`, `hasOccurrenceIds`, `occurrenceIds` and
+`occurrenceCounts` (`wasm.md` decision 16).
+
+The questions, each decided by the user on 2026-12-11 for the first
+answer (the one built):
+
+1. Which layers read occurrence totals: every loss-basis layer (built), or
+   only those with per-occurrence terms.
+2. Event limits on per-risk layers: a function before the tower (built),
+   or a per-risk term inside the tower (a new tower document version).
+3. The unit split of a simulated event: pro rata to the units' means
+   (built), or a copula split, or no `UnitEventLossTables::simulate`.
+4. Ids as numbers below 2^53 (built) or as strings.
+5. `merge` joins equal ids (built).
+6. `contract_years` renumbers (built), or keeps ids and refuses a clash.
+7. An occurrence's time is its first loss's (built), or unequal times are
+   refused.
+8. Annual components stay unlabelled (built), or split pro rata by class.
+9. `maxima` reads occurrence totals with ids (built).
+10. No new version for the event loss table documents (built).
+11. Provenance records `occurrence_ids` only with ids (built).
+
+Tested in `validation/tests/aggregate_occurrence_ids.rs` (the two-class
+storm against the rolled-up set and the split by class by hand, totals by
+class over 3,000 years with an inuring quota share, the bit-for-bit cases,
+scope, top-and-drop and nth-event, the surplus refusal, interlocking, the
+transforms, year loss tables, the documents, unit tables, the per-risk
+function, trial statistics, the cat bond and the frontier), frozen
+`event_set_v3.json` and `year_loss_table_v2.json` in `artifacts.rs`, and
+`python/tests/test_aggregate_occurrence_ids.py` and
+`R/prospicio/tests/test-aggregate-occurrence-ids.R`.
+
+### Exact compound probabilities on a bounded lattice (#1370)
+
+`ExactCompound` is a Rust reference for the floating-point methods. Its
+inputs are integer weights on counts starting at zero and unit-spaced
+losses starting at any integer. Divide each vector by its common factor
+first. These weights also represent rational probabilities after clearing
+their denominators. Trim trailing zero weights. The result contains every
+point from the lowest possible sum or zero to the highest possible sum
+or zero, including interior zeros.
+
+For count weights `c[k]` with maximum count `m` and severity polynomial
+`A` of mass `S`, the integer polynomial to recover is
+
+```text
+B(z) = sum_k c[k] S^(m-k) A(z)^k
+B(1) = sum_k c[k] S^m
+```
+
+The second expression bounds every coefficient. Require it to be smaller
+than the product of two distinct 64-bit primes. Evaluate the first by a
+radix-two number-theoretic transform in each prime field, then recover the
+unique coefficient below that bound by the Chinese remainder theorem.
+Each evaluation uses `u128` intermediates. The roots have order 2^32.
+A support limit of 2^22 points bounds the workspace for this reference
+calculation. Reject larger denominators or supports before transforming.
+
+The transform length covers the whole support. A negative loss goes at its
+index modulo the transform length. Reading back in the original integer
+order preserves the zero-count atom. A deterministic loss needs only an
+index change. There is no circular overlap, truncation or normalization
+of floating-point output. The comparison methods convert each rational
+to `f64` for probabilities, natural logarithms and absolute relative errors.
+Against a true zero, report zero for a match and infinity for a discrepancy.
+
+The [aggregate reference](https://aggregate.readthedocs.io/en/latest/4_dec_Language_Reference.html)
+also uses exact lattice compounding to audit individual probabilities.
+The bounds here keep the implementation in pure Rust, including WebAssembly.
+`validation/tests/aggregate_exact_compound.rs` checks signed and unsigned
+hand sums, coefficients larger than one modulus and a binomial tail where
+a tiny absolute error can hide a large relative one.
 
 ## Validation
 

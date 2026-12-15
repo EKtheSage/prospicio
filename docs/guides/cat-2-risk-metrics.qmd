@@ -105,7 +105,7 @@ option of `statistics()` and the `method` of `VaR()`:
   neighbouring draws.
 
 Some reports use a third rule: the `k`-th largest year, with
-`k = floor((1 - p) N)`, so only `k - 1` years are above it (#582).
+`k = floor((1 - p) N)`, so only `k - 1` years are above it.
 
 ```{r}
 total_loss <- total(total(alder))@draws
@@ -165,7 +165,7 @@ or 0.7%.
 
 Capital and retro work sometimes needs the mean loss between two levels, for
 example the 50-year and 100-year points. This **window TVaR** comes from two
-ordinary TVaRs (#583). The worst `1 - p0` of years are the window plus the
+ordinary TVaRs. The worst `1 - p0` of years are the window plus the
 worst `1 - p1`, so:
 
 ```
@@ -437,7 +437,7 @@ alder_cat_1: 40 xs 30, 2.119 occurrences a year
 grid:   P(attach) 0.0569  P(exhaust) 0.0184  P(layer hit in a year) 0.1135
 ```
 
-On the simulated years (#581), count the grouped losses per occurrence and read
+On the simulated years, count the grouped losses per occurrence and read
 the grouped maxima per year. The ELT gives per-occurrence values from its
 inverted OEP formula:
 `P(X > x) = -log(1 - OEP(x)) / rate`.

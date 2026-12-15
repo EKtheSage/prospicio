@@ -124,8 +124,10 @@ impl MackFit {
     /// whose latest values are off one diagonal an
     /// [`Error::ClaimsDevelopment`].
     ///
-    /// The exclusions `n_periods`, `drop_high` and `drop_low` are an error
-    /// too, even when they remove nothing today. Next year's estimate
+    /// The exclusions `n_periods`, `drop_high`, `drop_low` and `exclude`
+    /// are an error too, even when they remove nothing today (for
+    /// `exclude`, decision 40 keeps the rejection until the closed form has
+    /// a check under fixed 0/1 weights). Next year's estimate
     /// is not linear in the new diagonal under them: the window moves, so a
     /// known link ratio leaves the average and the mean of the claims
     /// development result is not zero, and the drops are ranked again with
@@ -205,7 +207,7 @@ impl MackFit {
         }
         if self.exclusions_set {
             return Err(Error::NotSupported {
-                setting: "n_periods, drop_high and drop_low",
+                setting: "n_periods, drop_high, drop_low and exclude",
                 method: MERZ_WUTHRICH,
                 reason: "the closed form needs every link ratio; use the one-year view of Mack's \
                          bootstrap (MackBootstrap::one_year)",

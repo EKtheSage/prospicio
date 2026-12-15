@@ -30,7 +30,9 @@ mack_bootstrap(
   drop_high = 0,
   drop_low = 0,
   cells = FALSE,
-  cell_levels = c(0.05, 0.5, 0.95)
+  cell_levels = c(0.05, 0.5, 0.95),
+  exclude = NULL,
+  by_age = NULL
 )
 }
 \arguments{
@@ -90,7 +92,7 @@ pattern to the oldest age implies a constant tail (\code{pattern_tail} of
 \code{\link[=chain_ladder]{chain_ladder()}}), the same in every simulation unless \code{tail_std_err}
 is given.}
 
-\item{n_periods, drop_high, drop_low}{Which link ratios the factors average,
+\item{n_periods, drop_high, drop_low, exclude}{Which link ratios the factors average,
 as in \code{\link[=chain_ladder]{chain_ladder()}}. Only the link ratios that the observed
 triangle keeps have residuals and enter the pseudo factors (the drops
 are not ranked again in each simulation), so \code{\link[=mack]{mack()}}'s standard error
@@ -105,6 +107,12 @@ without them, and it is an error when no segment has a future cell.}
 \item{cell_levels}{The percentile levels at which the fit keeps each
 projected cell summarised for \code{\link[=completed]{completed()}}, as in \code{\link[=odp_bootstrap]{odp_bootstrap()}};
 \code{c(0.05, 0.5, 0.95)} by default, none with \code{numeric(0)}.}
+
+\item{by_age}{A list named by starting month, e.g.
+\code{list("12" = list(average = "simple", n_periods = 5))}. Each entry defaults to
+volume weighting over all periods with \code{drop_high} and \code{drop_low} both zero.
+Other ages use the model settings. Mack and the bootstraps accept volume,
+simple and regression averages.}
 }
 \value{
 A \code{mack_bootstrap_fit} object.

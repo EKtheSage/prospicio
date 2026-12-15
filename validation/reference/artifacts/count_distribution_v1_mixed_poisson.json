@@ -1,0 +1,11 @@
+{
+  "family": "mixed_poisson",
+  "format": "risk_rs.count_distribution",
+  "format_version": 1,
+  "lambda": 10.0,
+  "mixing": {
+    "cv": 0.5,
+    "family": "inverse_gaussian"
+  },
+  "shift": 0.25
+}

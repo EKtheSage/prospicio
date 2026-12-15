@@ -670,6 +670,68 @@ severity_class!(BetaDist {
     }
 });
 
+/// Kumaraswamy distribution on `[0, scale]`.
+#[extendr]
+pub(crate) struct KumaraswamyDist {
+    pub(crate) inner: prospicio_prob::Kumaraswamy,
+}
+
+severity_class!(KumaraswamyDist {
+    fn new(a: f64, b: f64, scale: f64) -> Result<Self> {
+        let inner = prospicio_prob::Kumaraswamy::new(a, b, scale).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn a(&self) -> f64 {
+        self.inner.a()
+    }
+
+    fn b(&self) -> f64 {
+        self.inner.b()
+    }
+
+    fn scale(&self) -> f64 {
+        self.inner.scale()
+    }
+});
+
+/// Hosking's four-parameter kappa distribution.
+#[extendr]
+pub(crate) struct KappaDist {
+    pub(crate) inner: prospicio_prob::Kappa,
+}
+
+severity_class!(KappaDist {
+    fn new(xi: f64, alpha: f64, k: f64, h: f64) -> Result<Self> {
+        let inner = prospicio_prob::Kappa::new(xi, alpha, k, h).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn xi(&self) -> f64 {
+        self.inner.xi()
+    }
+
+    fn alpha(&self) -> f64 {
+        self.inner.alpha()
+    }
+
+    fn k(&self) -> f64 {
+        self.inner.k()
+    }
+
+    fn h(&self) -> f64 {
+        self.inner.h()
+    }
+
+    fn lower_bound(&self) -> f64 {
+        self.inner.lower_bound()
+    }
+
+    fn upper_bound(&self) -> f64 {
+        self.inner.upper_bound()
+    }
+});
+
 /// A severity conditioned on a window `(lower, upper]`.
 #[extendr]
 pub(crate) struct TruncatedDist {
@@ -952,6 +1014,162 @@ fn lev_distance_fit_rust(
     ))
 }
 
+/// A severity fitted to target statistics (`fit_targets_wrapped`):
+/// `list(family, dist_family, ptr, inner_family, inner_ptr, parameters,
+/// objective, converged, statistic, probability, target, fitted,
+/// relative_error, weight, statistics)`. The
+/// targets come as four parallel vectors, in the order they go to the fit:
+/// `statistic` is `"mean"`, `"std_dev"`, `"cv"`, `"skewness"`,
+/// `"excess_kurtosis"` or `"quantile"`, the last with its `probability`
+/// (unread for the others). The six vectors from `statistic` to `weight`
+/// have one value per target, `probability` NaN unless a quantile;
+/// `statistics` is the fitted distribution's mean, standard deviation,
+/// coefficient of variation, skewness and excess kurtosis, NaN where
+/// `TargetFit::statistic` is. Empty `start` means none. The wrappers come
+/// as three parallel values, in the order they apply: `wrapper_kind` is
+/// `"truncated"`, `"affine"` or `"policy_limits"`, and `wrapper_first` and
+/// `wrapper_second` hold each wrapper's two terms as numeric vectors (the
+/// lower and upper ends, the scale and the shift, the limits and their
+/// weights). `ptr` is the wrapped distribution, `inner_ptr` the fitted
+/// member of the family.
+#[extendr]
+#[allow(clippy::too_many_arguments)]
+fn target_fit_rust(
+    family: &str,
+    statistic: Vec<String>,
+    probability: &[f64],
+    target: &[f64],
+    weight: &[f64],
+    start: &[f64],
+    wrapper_kind: Vec<String>,
+    wrapper_first: List,
+    wrapper_second: List,
+) -> Result<List> {
+    use prospicio_prob::severity_fit::Family;
+    use prospicio_prob::target_fit::{
+        Statistic, Target, TargetFit, Wrapper, fit_targets, fit_targets_wrapped,
+    };
+    const MOMENTS: [Statistic; 5] = [
+        Statistic::Mean,
+        Statistic::StdDev,
+        Statistic::Cv,
+        Statistic::Skewness,
+        Statistic::ExcessKurtosis,
+    ];
+    let family = Family::from_name(family).map_err(to_r)?;
+    let n = statistic.len();
+    if probability.len() != n || target.len() != n || weight.len() != n {
+        return Err(Error::Other(
+            "statistic, probability, target and weight must have one value per target".into(),
+        ));
+    }
+    let targets = (0..n)
+        .map(|i| {
+            let name = statistic[i].as_str();
+            let s = if name == "quantile" {
+                Statistic::Quantile(probability[i])
+            } else {
+                *MOMENTS.iter().find(|s| s.name() == name).ok_or_else(|| {
+                    Error::Other(format!(
+                        "statistic must be \"mean\", \"std_dev\", \"cv\", \"skewness\", \
+                         \"excess_kurtosis\" or \"quantile\", got {name:?}"
+                    ))
+                })?
+            };
+            Ok(Target::new(s, target[i]).weight(weight[i]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let start = (!start.is_empty()).then_some(start);
+    if wrapper_first.len() != wrapper_kind.len() || wrapper_second.len() != wrapper_kind.len() {
+        return Err(Error::Other(
+            "each wrapper needs its kind and its two terms".into(),
+        ));
+    }
+    let terms = |list: &List| {
+        list.values()
+            .map(|v| {
+                v.as_real_vector()
+                    .ok_or_else(|| Error::Other("a wrapper's terms must be numeric".into()))
+            })
+            .collect::<Result<Vec<Vec<f64>>>>()
+    };
+    let one = |v: &[f64], kind: &str| match v {
+        [x] => Ok(*x),
+        _ => Err(Error::Other(format!(
+            "each term of a wrapper of kind {kind:?} must be one number"
+        ))),
+    };
+    let wrappers = wrapper_kind
+        .iter()
+        .zip(
+            terms(&wrapper_first)?
+                .into_iter()
+                .zip(terms(&wrapper_second)?),
+        )
+        .map(|(kind, (first, second))| {
+            Ok(match kind.as_str() {
+                "truncated" => Wrapper::Truncated {
+                    lower: one(&first, kind)?,
+                    upper: one(&second, kind)?,
+                },
+                "affine" => Wrapper::Affine {
+                    scale: one(&first, kind)?,
+                    shift: one(&second, kind)?,
+                },
+                "policy_limits" => Wrapper::PolicyLimits {
+                    limits: first,
+                    weights: second,
+                },
+                other => {
+                    return Err(Error::Other(format!(
+                        "a wrapper's kind must be \"truncated\", \"affine\" or \
+                         \"policy_limits\", got {other:?}"
+                    )));
+                }
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let fit: TargetFit = if wrappers.is_empty() {
+        fit_targets(family, &targets, start)
+    } else {
+        fit_targets_wrapped(family, &wrappers, &targets, start)
+    }
+    .map_err(to_r)?;
+    let mut parameters: Robj = fit.parameters().to_vec().into();
+    parameters.set_names(family.parameter_names().iter().copied())?;
+    let mut statistics: Robj = MOMENTS
+        .iter()
+        .map(|&s| fit.statistic(s))
+        .collect::<Vec<_>>()
+        .into();
+    statistics.set_names(MOMENTS.iter().map(|s| s.name()))?;
+    let column = |f: &dyn Fn(&Target) -> f64| fit.targets().iter().map(f).collect::<Vec<_>>();
+    Ok(list!(
+        family = family.name(),
+        dist_family = fit.dist().family(),
+        ptr = crate::distributions::dist_to_robj(fit.dist().clone())?,
+        inner_family = fit.inner().family(),
+        inner_ptr = crate::distributions::dist_to_robj(fit.inner().clone())?,
+        parameters = parameters,
+        objective = fit.objective(),
+        converged = fit.converged(),
+        statistic = fit
+            .targets()
+            .iter()
+            .map(|t| t.statistic().name())
+            .collect::<Vec<_>>(),
+        probability = column(&|t| match t.statistic() {
+            Statistic::Quantile(p) => p,
+            _ => f64::NAN,
+        }),
+        target = column(&|t| t.value()),
+        fitted = fit.fitted().to_vec(),
+        relative_error = fit.relative_errors(),
+        weight = column(&|t| t.weight_of()),
+        statistics = statistics
+    ))
+}
+
 /// The product-limit estimator: `list(x, at_risk, events, survival)`.
 #[extendr]
 fn product_limit_rust(
@@ -1201,6 +1419,8 @@ extendr_module! {
     impl InverseGaussianDist;
     impl BurrDist;
     impl BetaDist;
+    impl KumaraswamyDist;
+    impl KappaDist;
     impl TruncatedDist;
     impl AffineDist;
     impl SizeOfLossDist;
@@ -1214,6 +1434,7 @@ extendr_module! {
     fn grouped_fit_rust;
     fn grouped_goodness_of_fit_rust;
     fn lev_distance_fit_rust;
+    fn target_fit_rust;
     fn piecewise_pareto_fit_standard_errors_rust;
     impl MixtureDist;
     impl Binomial;

@@ -17,7 +17,7 @@ the loss tables.
 ## 1. The book and its contracts
 
 The year event loss table (YELT) has one row per cedent per event piece, with a
-day and an hour. `cedent_events` builds each cedent's event set by hand (#594):
+day and an hour. `cedent_events` builds each cedent's event set by hand:
 losses per year, loss times as fractions of the year, perils as labels.
 
 ```python
@@ -283,7 +283,7 @@ print(Layer.quota_share("uncapped", 0.1).ceded([200.0, 120.0]))
 The **subject losses** of a contract are the cedent's losses of its perils,
 grouped by its hours clause, before its terms. `bracken_agg` covers only
 convective storm and flood, so remove the other perils first:
-`cedent_events("bracken", "CS+FL")` (#584).
+`cedent_events("bracken", "CS+FL")`.
 
 A split by label cannot do this, because it comes after the cession. Take an
 earthquake of 25, then a windstorm of 30, under 20 xs 10 with an annual limit of
@@ -306,8 +306,8 @@ WS share of the all-perils recovery 5.0
 WS under a windstorm-only treaty 20.0
 ```
 
-A label split gives the windstorm's part of this treaty's recovery, not what a
-windstorm treaty pays.
+A label split shows the windstorm share of this treaty's recovery rather than
+what a windstorm-only treaty would pay.
 
 An aggregate cover pays `share * min(max(S - AD, 0), AL)` on the annual total
 `S`, with aggregate deductible `AD` and limit `AL`. In prospicio it is a layer
@@ -422,7 +422,7 @@ policies written in a period (risks attaching). prospicio models this with a
 `Timeline` of accident months, an `Exposure` of how much of each month each
 underwriting year carries, and a tower with a cover basis.
 
-Under losses occurring, contract years start at month 0 of the timeline. Trap:
+Under losses occurring, contract years start at month 0 of the timeline. Caution:
 an 18-month timeline with one underwriting year keeps an event in month 3 and
 silently drops an event in month 16.
 
@@ -439,14 +439,14 @@ print("gross seen", res.marginal(["gross", "ground_up", 1]).mean())
 gross seen 100.0
 ```
 
-The 80 in month 16 is in no contract year, and prospicio gives no warning
-(#586). Here the simulated years are already contract years.
+The 80 in month 16 is in no contract year, and prospicio gives no warning.
+Here the simulated years are already contract years.
 
 ## 8. Surplus and per-risk covers
 
 A surplus treaty cedes each risk in proportion to the amount by which its sum
-insured exceeds a retention. A per-risk excess of loss attaches on each risk,
-not each event. Both need losses by risk, which a catastrophe event table does
+insured exceeds a retention. A per-risk excess of loss attaches per risk rather
+than per event. Both need losses by risk, which a catastrophe event table does
 not have. [`reinsurance-price.md`](reinsurance-price.md) shows `Layer.surplus`
 and risk profiles.
 

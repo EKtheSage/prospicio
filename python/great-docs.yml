@@ -6,7 +6,13 @@ parser: numpy
 # Static analysis reads prospicio_native.pyi, which maturin generates from
 # the Rust doc comments (`--generate-stubs`); nothing is imported.
 dynamic: false
+# Separate price and Price on case-insensitive disks, then link the staged guides.
+pre_render:
+  - ../xtask/site/pricing_pages.py
+  - ../xtask/site/guide_links.py
 repo: https://github.com/EKtheSage/prospicio
+source:
+  path: python/prospicio
 pypi: false
 changelog:
   enabled: false
@@ -73,13 +79,18 @@ reference:
       - distributions.InverseGaussian
       - distributions.Burr
       - distributions.Beta
+      - distributions.Kumaraswamy
+      - distributions.Kappa
       - distributions.Truncated
       - distributions.Affine
       - distributions.SizeOfLoss
       - distributions.Mixture
       - distributions.Custom
+      - distributions.from_scipy
       - distributions.to_json
       - distributions.from_json
+      - distributions.count_to_json
+      - distributions.count_from_json
       - distributions.Grid
       - distributions.DiscretizationReport
       - distributions.Discrete
@@ -113,6 +124,7 @@ reference:
     desc: The joint result every model returns.
     contents:
       - distributions.PredictiveDistribution
+      - distributions.provenance_from_json
   - title: Aggregate loss
     desc: Compound distributions on a grid, and simulated years of losses.
     contents:
@@ -128,10 +140,13 @@ reference:
       - aggregate.GridAudit
       - aggregate.CompoundReport
       - aggregate.simulate_events
+      - aggregate.attritional_losses
       - aggregate.EventSet
       - aggregate.EventLossTable
       - aggregate.read_ylt
       - aggregate.ylt_hash
+      - aggregate.ylt_to_json
+      - aggregate.ylt_from_json
       - aggregate.occurrence_exceedance
       - aggregate.occurrence_pml
       - aggregate.OccurrencePml
@@ -167,9 +182,11 @@ reference:
       - reinsurance.LossSensitivePremium
       - reinsurance.Tower
       - reinsurance.TowerGrids
+      - reinsurance.JointLosses
       - reinsurance.AnnualGrids
       - reinsurance.TowerPrice
       - reinsurance.ViewPrice
+      - reinsurance.per_risk_inuring_events
       - reinsurance.occurrence_layer_statistics
       - reinsurance.LayerStatistics
       - reinsurance.occurrence_cession_statistics
@@ -257,6 +274,7 @@ reference:
       - models.OnnxPredictor
       - models.deviance
       - models.mean_deviance
+      - models.weighted_rmse
       - models.pearson_terms
       - models.pearson_dispersion
       - models.f_test
@@ -363,6 +381,12 @@ reference:
     desc: Payment patterns, the expected loss discounted to inception, and capital held over the payout so the cost of capital accrues over years.
     contents:
       - pricing.PaymentPattern
+      - pricing.monthly_patterns_to_json
+      - pricing.monthly_patterns_from_json
+      - pricing.paid_patterns_by_class
+      - pricing.premium_patterns_by_class
+      - pricing.npv_with
+      - pricing.npv_deflated
       - pricing.price_over_payout
       - pricing.PayoutPrice
   - title: Experience rating
@@ -445,6 +469,7 @@ reference:
     desc: Loss triangles, the chain ladder with tail factors, Mack's model with its one-year view and its assumption tests, the Munich chain ladder, the expected-loss methods, the ODP bootstrap and Clark's growth curves.
     contents:
       - reserving.Triangle
+      - reserving.versions
       - reserving.schedule_p
       - reserving.ChainLadder
       - reserving.ChainLadderFit
@@ -470,6 +495,7 @@ reference:
       - reserving.ExpectedLossFit
       - reserving.CapeCodFit
       - reserving.CompletedTriangle
+      - reserving.DiagonalOutcome
       - reserving.LatestDiagonal
       - reserving.OdpBootstrap
       - reserving.OdpBootstrapFit
@@ -478,6 +504,7 @@ reference:
       - reserving.MunichBootstrap
       - reserving.MunichBootstrapFit
       - reserving.OneYearFit
+      - reserving.MultiYearFit
       - reserving.ClarkLdf
       - reserving.ClarkCapeCod
       - reserving.ClarkFit
@@ -557,6 +584,9 @@ reference:
       - risk.GaussianCopula
       - risk.StudentTCopula
       - risk.ArchimedeanCopula
+      - risk.copula_from_json
+      - risk.expand_correlation
+      - risk.nearest_correlation
       - risk.simulate
       - risk.iman_conover
   - title: Extreme value tails

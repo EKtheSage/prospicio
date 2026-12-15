@@ -942,7 +942,8 @@ real Excel.
     ranges and the errors. The fake Excel checks a small table's average
     annual loss and a one-event table's OEP through the C API, and the
     test workbook's Cat sheet holds Alder's tables with the guide's
-    numbers beside the add-in's.
+    numbers beside the add-in's. Occurrence ids in the table came later
+    (decision 70).
 
 45. **Capital allocation on a sheet** (#578 group 5, 0.0.7).
     `PRO.CAP.ALLOCATE` and `PRO.CAP.ALLOCATE.TOTAL` read `draws`, a block with a
@@ -1792,8 +1793,13 @@ real Excel.
     probability (the FFT grid's), then the grid mean, the events a year,
     one event's ground-up mean in the table and on the grid, the rate of
     events above the grid (`EltGridReport::rate_above`), the bucketing,
-    the step, the points, the tail mass and the aliasing error. The
-    aggregate PML at a return period `T` is the VaR at `1 - 1/T`.
+    the step, the points, the tail mass and the aliasing error.
+    Both `PRO.CAP.AGG.STATS` and `PRO.CAP.ELT.AGG` end with a `Validation`
+    row (#1367). The verdict compares the calculation with the original
+    loss or the layer payment before rounding. Each event contributes its
+    point or beta law, weighted by rate. With the default probabilities
+    these functions spill 16 and 21 rows respectively. The aggregate PML
+    at a return period `T` is the VaR at `1 - 1/T`.
     - **Bucketing by the table if omitted.** `"nearest"` when some row has
       a standard deviation, `"linear"` when none has, as `aggregate`
       lowers an ELT6 and an ELT3; the core's own default is `Nearest`
@@ -2053,7 +2059,8 @@ real Excel.
       `PRO.CAP.TOWER.APPLY` is deterministic and takes no `seed`.
     - **Functions.**
       - `PRO.CAP.TOWER.APPLY(losses, layers, [years], [n_years], [times],
-        [hours], [output], [probabilities], [quantile])` (synchronous):
+        [hours], [output], [probabilities], [quantile], [occurrence_ids])`
+        (synchronous; `occurrence_ids` since decision 70):
         with `years` omitted, applies `Tower::apply_annual` to plain annual
         gross losses; with `years` given, builds an `EventSet` via
         `YearLossTable` (optional `n_years`, `times` and `hours` clause)
@@ -2107,7 +2114,82 @@ real Excel.
       `harness/make_workbook.py` adds a `"Tower & Panel"` sheet with a
       runnable example and formula checks.
 
-70. **Any build system builds what CI ships** (user, 2026-12-04). A second
+70. **Occurrence ids in a year loss table** (#1383, the Aggregate lane's
+    `[occurrence-ids-front-ends]`, `aggregate.md` "One occurrence across
+    classes"; taken up on 2026-12-11). `PRO.CAP.YLT.STATS`,
+    `PRO.CAP.YLT.OEP` and `PRO.CAP.TOWER.APPLY` take a last, optional
+    `occurrence_ids` column (decision 17), one cell per row beside `years`,
+    passed to `YearLossTable::with_occurrence_ids`: losses of one year with
+    the same id are one occurrence, a storm across two classes say.
+    - **What reads occurrence totals.** Each year's largest occurrence is
+      the largest of `EventSet::occurrence_losses`, so the OEP, the
+      occurrence PMLs and TVaRs and the "Largest occurrence" row read
+      occurrence totals, as the core's `maxima` does (`aggregate.md`
+      decision (e), question 9). The "Occurrences" and "Occurrences a
+      year" rows count `occurrence_counts`, so the exhibit agrees with its
+      own largest occurrence; "Losses" stays the rows. The annual total is
+      still the sum of the year's losses in their order, so the totals, AEP
+      and aggregate PMLs do not move by a bit. The tower passes the ids to
+      `Tower::apply`, which reads each occurrence's total and splits each
+      layer's recovery back pro rata; the sheet adds no calculation
+      (decision 65).
+    - **Bit for bit without shared ids.** Without the column, with a blank
+      one, or with every id apart, `occurrence_losses` borrows the losses
+      themselves and `occurrence_counts` is `counts`, so every result is
+      the bits of the call without the column (`aggregate.md` decision
+      (b)).
+    - **Direct Rust calls.** The catalogue fills in missing arguments,
+      but calling `ylt_stats`, `ylt_oep` or `tower_apply` directly bypasses
+      the catalogue. Each function treats omitted trailing arguments as
+      blank cells. `tests/cat_omitted_arguments.rs` compares every valid
+      argument count with the catalogue, including the old counts of
+      eight for STATS and nine for OEP and TOWER.APPLY.
+    - **Reading the column.** A blank cell is a loss that is its own
+      occurrence (`None`); a number must be a whole number from 0 below
+      2^53, read as given and never renumbered, so that two tables keyed by
+      one vendor catalogue agree (`aggregate.md` decision (g)); text, a
+      fraction, a negative number or 2^53 and above is an error naming the
+      row. The column has one cell per cell of `years`; a row the reader
+      skips as the blank end of a range must have no id.
+    - **Refused.** An hours clause with ids: `EventSet::grouped` drops the
+      ids, its windows being the occurrences, so the column would be
+      ignored without a word. Ids on plain annual losses in
+      `PRO.CAP.TOWER.APPLY` (no `years`): there is no table to key.
+    - **Not built.** Labels (a class column) on the sheet's year loss
+      tables, which would split a tower's results by class, stay left out
+      as in decision 44, each when a user asks; the ids alone already make
+      a multi-class storm one occurrence to the layers.
+    - **Checks.** `tests/cat_occurrence_ids.rs`: a two-class storm (rows
+      out of year order) against `YearLossTable::with_occurrence_ids`, the
+      core's occurrence totals and `Tower::apply` bit for bit; Alder
+      Mutual's table with no column, a blank column and an id on every row
+      apart against the call without the column bit for bit, for STATS and
+      OEP by return period and at amounts; and the errors.
+      `tests/catalogue.rs` checks the three exports' longer argument
+      lists against `src/xll.rs`. The fake Excel calls the two exports it
+      already called with the extra argument (a call with one argument
+      too few would read past what the caller passed), and
+      `PRO.CAP.YLT.STATS` again with ids through real XLOPER12 values, a
+      blank cell among them; the test workbook's Cat sheet adds a
+      six-row table with a two-class storm and its counts beside the
+      add-in's.
+
+71. **An investor after outwards reinsurance** (#1384).
+    `PRO.CAP.TOWER.INVESTOR(tower_result, layers, gross_premium,
+    [patterns], [requirement], [commutation_requirement])` takes the
+    year table and the same layers as decision 69. A number for
+    `gross_premium` gives `Year`, `Premium`, `Loss` and the signed
+    deductions present in `Tower::investor_columns`. Pass the cash flow
+    terms block of decision 42 in place of the number, with `premium`
+    set to gross, and give the patterns and requirement to append the
+    loss ratio, commission rate and monthly flows. `CashflowTerms::run_deal`
+    uses the net premium for each year. Set `deduct_commission` to TRUE
+    to collect commission credits with premium. The Tower & Panel sheet
+    and `tests/tower_investor.rs` use the quota share and reinstated
+    layer of `pnl.md` decision 10. The fake Excel checks the new export
+    and all 168 registrations.
+
+72. **Any build system builds what CI ships** (user, 2026-12-04). A second
     build system that works from a copy of the repository must produce
     the bundle that `xll.yml` produces, without a copy of the workflow's
     shell steps that would drift from it. So the steps are tasks:

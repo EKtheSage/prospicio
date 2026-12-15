@@ -579,6 +579,29 @@ impl ReinsuranceTower {
         Ok(Self { inner })
     }
 
+    fn inuring_graph(layers: List, from: Vec<String>, to: Vec<String>) -> Result<Self> {
+        if from.len() != to.len() {
+            return Err(Error::Other(
+                "inuring order needs pairs of layer names".into(),
+            ));
+        }
+        let pairs = from.into_iter().zip(to).collect();
+        let inner = Tower::inuring_graph(layer_list(layers)?, pairs).map_err(to_r)?;
+        Ok(Self { inner })
+    }
+
+    fn inures_to(&self) -> Robj {
+        match self.inner.inures_to() {
+            Some(pairs) => List::from_values(
+                pairs
+                    .into_iter()
+                    .map(|(x, y)| vec![x.to_owned(), y.to_owned()]),
+            )
+            .into(),
+            None => ().into(),
+        }
+    }
+
     fn from_json(text: &str) -> Result<Self> {
         let inner = Tower::from_json(text).map_err(to_r)?;
         Ok(Self { inner })
@@ -722,14 +745,17 @@ impl ReinsuranceTower {
             .zip(&r.ceded_reports)
             .map(|(g, report)| Grid::with_report(g, compound_list(report)).into())
             .collect();
-        let net: Robj = match r.net {
-            Some(g) => Grid::wrap(g).into(),
-            None => ().into(),
+        let with_report = |g: Option<prospicio_prob::Grid>,
+                           report: Option<prospicio_aggregate::CompoundReport>|
+         -> Robj {
+            match (g, report) {
+                (Some(g), Some(rep)) => Grid::with_report(g, compound_list(&rep)).into(),
+                (Some(g), None) => Grid::wrap(g).into(),
+                (None, _) => ().into(),
+            }
         };
-        let total_ceded: Robj = match r.total_ceded {
-            Some(g) => Grid::wrap(g).into(),
-            None => ().into(),
-        };
+        let net = with_report(r.net, r.net_report);
+        let total_ceded = with_report(r.total_ceded, r.total_ceded_report);
         let mut stage_sizes: Vec<f64> = Vec::new();
         for (i, &s) in self.inner.stages.iter().enumerate() {
             if i == 0 || s != self.inner.stages[i - 1] {
@@ -737,12 +763,12 @@ impl ReinsuranceTower {
             }
             *stage_sizes.last_mut().expect("pushed above") += 1.0;
         }
-        let stage_ceded = List::from_values(r.stage_ceded.into_iter().map(|g| -> Robj {
-            match g {
-                Some(g) => Grid::wrap(g).into(),
-                None => ().into(),
-            }
-        }));
+        let stage_ceded = List::from_values(
+            r.stage_ceded
+                .into_iter()
+                .zip(r.stage_ceded_reports)
+                .map(|(g, report)| with_report(g, report)),
+        );
         Ok(list!(
             gross = Grid::with_report(r.gross, compound_list(&r.gross_report)),
             ceded = List::from_values(ceded),
@@ -764,6 +790,24 @@ impl ReinsuranceTower {
                 .map(|d| d.name.clone())
                 .collect::<Vec<_>>(),
             on_points = r.on_points
+        ))
+    }
+
+    /// The three pairs of annual gross, ceded and net amounts.
+    fn joint_on_grid(&self, frequency: Robj, severity: Robj, points: f64) -> Result<List> {
+        use crate::aggregate::joint_list;
+        let n = AnyCount::from_robj(&frequency)?;
+        let sev = <&Grid>::try_from(&severity)
+            .map_err(|_| Error::Other("severity must be a grid_distribution".into()))?;
+        let points = whole(points, "points")? as usize;
+        let r: prospicio_aggregate::JointLosses = self
+            .inner
+            .joint_on_grid(n.as_counting(), &sev.inner, points)
+            .map_err(to_r)?;
+        Ok(list!(
+            gross_ceded = joint_list(&r.gross_ceded, Some(&r.report))?,
+            gross_net = joint_list(&r.gross_net, None)?,
+            ceded_net = joint_list(&r.ceded_net, None)?
         ))
     }
 
@@ -825,7 +869,9 @@ impl ReinsuranceTower {
     fn apply(&self, events: Robj) -> Result<PredictiveDistribution> {
         let events = <&EventSet>::try_from(&events)
             .map_err(|_| Error::Other("events must be an event_set".into()))?;
-        let inner = self.inner.apply(&events.inner).map_err(to_r)?;
+        let inner = crate::progress::with_progress(|obs| {
+            self.inner.apply_observed(&events.inner, obs).map_err(to_r)
+        })?;
         Ok(PredictiveDistribution { inner })
     }
 
@@ -1123,6 +1169,27 @@ fn per_risk_inuring_rust(
     Ok(list!(
         ceded = r.ceded,
         ceded_by_event = List::from_values(r.ceded_by_event),
+        net = EventSet { inner: r.net }
+    ))
+}
+
+/// A per-risk layer with an event limit on an event set of risks' losses
+/// grouped into events by occurrence id (#1383): `list(ceded,
+/// ceded_events, net)`; `event_limit` NaN for none.
+#[extendr]
+fn per_risk_inuring_events_rust(layer: Robj, events: Robj, event_limit: f64) -> Result<List> {
+    let layer = <&XolLayer>::try_from(&layer)
+        .map_err(|_| Error::Other("layer must be an xol_layer".into()))?;
+    let events = <&EventSet>::try_from(&events)
+        .map_err(|_| Error::Other("events must be an event_set".into()))?;
+    let limit = (!event_limit.is_nan()).then_some(event_limit);
+    let r = prospicio_aggregate::per_risk_inuring_events(&layer.inner, limit, &events.inner)
+        .map_err(to_r)?;
+    Ok(list!(
+        ceded = r.ceded,
+        ceded_events = EventSet {
+            inner: r.ceded_events
+        },
         net = EventSet { inner: r.net }
     ))
 }
@@ -1792,6 +1859,7 @@ impl ReinsurerStructuralPanel {
 extendr_module! {
     mod reinsurance;
     fn per_risk_inuring_rust;
+    fn per_risk_inuring_events_rust;
     fn occurrence_cession_statistics_rust;
     fn aggregate_layer_statistics_rust;
     fn retro_premium_rust;

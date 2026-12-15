@@ -10,12 +10,12 @@
 
 use prospicio_core::{Grain, Lag, Month, Period};
 use prospicio_reserving::{
-    AnnualReading, Apriori, Average, BenchmarkCurve, BenchmarkCurveFit, Benktander,
+    AgeEstimator, AnnualReading, Apriori, Average, BenchmarkCurve, BenchmarkCurveFit, Benktander,
     BornhuetterFerguson, CapeCod, CapeCodFit, ChainLadder, ChainLadderFit, ClaimsDevelopmentResult,
     ClarkCapeCod, ClarkFit, ClarkLdf, CurveShape, Development, DevelopmentColumn, DevelopmentCurve,
     DevelopmentCurveFit, DevelopmentPatterns, DiagonalAge, ExpectedLoss, ExpectedLossFit,
-    FileLayout, FitTable, GrowthCurve, Label, LatestDiagonals, Long, LongDiagonal, Mack,
-    MackBootstrap, MackBootstrapFits, MackBootstrapSegment, MackFit, MackProcess, Monotone,
+    FileLayout, FitTable, GrowthCurve, Label, LatestDiagonals, LinkExclusion, Long, LongDiagonal,
+    Mack, MackBootstrap, MackBootstrapFits, MackBootstrapSegment, MackFit, MackProcess, Monotone,
     MonthlyBasis, MunichBootstrap, MunichBootstrapFit, MunichChainLadder, MunichFit,
     MunichResample, OdpBootstrap, OdpBootstrapFits, OdpBootstrapSegment, OneYearFits,
     OneYearMethod, OneYearPattern, PastPatternEnd, PatternKind, PatternWeight, ProcessDistribution,
@@ -52,7 +52,7 @@ use prospicio_reserving::bayes::{
 };
 use prospicio_reserving::{
     Backtest, BayesOdp, BayesOdpFit, Diagnostics, GlmCandidate, Meyers, MeyersFit, MeyersModel,
-    NamedModel, TriangleFrame, TriangleModel, diagonal_backtest as run_backtest,
+    NamedModel, TriangleFrame, TriangleModel, diagonal_backtest_observed as run_backtest,
 };
 
 use prospicio_glm::Glm;
@@ -79,9 +79,11 @@ mod compartmental_fits;
 mod compartmental_priors;
 mod completed;
 mod curves;
+mod diagonal_outcome;
 mod exhibits;
 mod expected_loss;
 mod hierarchical_bf;
+mod intake;
 mod latest_diagonal;
 mod mack;
 mod mack_bootstrap;
@@ -109,9 +111,11 @@ pub(crate) use compartmental_fits::*;
 pub(crate) use compartmental_priors::*;
 pub(crate) use completed::*;
 pub(crate) use curves::*;
+pub(crate) use diagonal_outcome::*;
 pub(crate) use exhibits::*;
 pub(crate) use expected_loss::*;
 pub(crate) use hierarchical_bf::*;
+pub(crate) use intake::*;
 pub(crate) use latest_diagonal::*;
 pub(crate) use mack::*;
 pub(crate) use mack_bootstrap::*;
@@ -124,3 +128,15 @@ pub(crate) use patterns::*;
 pub(crate) use priors::*;
 pub(crate) use tails::*;
 pub(crate) use triangle::*;
+
+/// Crate versions to record alongside a deterministic reserving fit.
+///
+/// Returns
+/// -------
+/// dict of str to str
+///     Versions of the running engine, keyed by Rust crate name. Store
+///     the dictionary at fit time to preserve it across upgrades.
+#[pyfunction]
+pub(crate) fn reserving_versions() -> std::collections::BTreeMap<&'static str, &'static str> {
+    prospicio_reserving::versions().iter().copied().collect()
+}

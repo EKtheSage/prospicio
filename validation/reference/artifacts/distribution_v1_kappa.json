@@ -1,0 +1,9 @@
+{
+  "alpha": 1.5,
+  "family": "kappa",
+  "format": "risk_rs.distribution",
+  "format_version": 1,
+  "h": 0.5,
+  "k": -0.2,
+  "xi": -2.5
+}

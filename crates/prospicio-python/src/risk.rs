@@ -1,9 +1,11 @@
 //! `prospicio.risk`: distortion risk measures, allocation, copulas and
 //! Iman-Conover, over `prospicio_prob`.
 
+use numpy::PyArray2;
 use prospicio_core::StreamRng;
 use prospicio_prob::capital::{Allocation, AllocationMethod, LevelAllocation, LevelMeasure};
 use prospicio_prob::copula::{self, Copula};
+use prospicio_prob::correlation::nearest_correlation_with;
 use prospicio_prob::evt::{Gpd, PotTail};
 use prospicio_prob::mvn::{MvnEstimate, MvnSettings, mvn_probability};
 use prospicio_prob::qmc::{Scramble, Sobol};
@@ -782,6 +784,22 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
         .ok_or_else(|| crate::unknown_name("TVaR method", name, TvarMethod::NAMES))
 }
 
+/// `grid` with the levels of its excesses over the mean, each left as it is
+/// (none) when not given.
+pub(crate) fn excess_levels(
+    mut grid: StatisticsGrid,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
+) -> PyResult<StatisticsGrid> {
+    if let Some(levels) = var_excess_levels {
+        grid = grid.var_excess_levels(levels).map_err(to_py)?;
+    }
+    if let Some(levels) = tvar_excess_levels {
+        grid = grid.tvar_excess_levels(levels).map_err(to_py)?;
+    }
+    Ok(grid)
+}
+
 /// A results table's statistics in one call, under stated conventions.
 ///
 /// Every table has ``"Mean"``, ``"SD"`` (population, dividing by ``n``),
@@ -790,6 +808,14 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
 /// each percentile, ``"TVaR <q>"`` for each TVaR level and ``"Mean + <k>
 /// SD"``, ``"Mean - <k> SD"`` for each multiple, with levels in percent as
 /// given, so the names are stable keys to join on.
+///
+/// The excess of a percentile or of a TVaR over the mean (the 99.5th
+/// percentile less the expected loss, say) is a cell too:
+/// ``"Percentile <q> - Mean"`` for each of ``var_excess_levels``, after the
+/// percentiles, and ``"TVaR <q> - Mean"`` for each of
+/// ``tvar_excess_levels``, after the TVaRs, read under ``quantile`` and
+/// ``tvar`` as ``Sampled.var_excess`` and ``Sampled.tvar_excess`` read
+/// them.
 ///
 /// Parameters
 /// ----------
@@ -801,6 +827,12 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
 ///     In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
 /// sd_multiples : list of float, optional
 ///     By default 1, 2 and 3.
+/// var_excess_levels : list of float, optional
+///     The levels, in percent, of the percentiles reported less the mean;
+///     none by default. They need not be among ``percentiles``.
+/// tvar_excess_levels : list of float, optional
+///     The levels, in percent, of the TVaRs reported less the mean; none
+///     by default. They need not be among ``tvar_levels``.
 /// quantile : str
 ///     ``"inverted_cdf"`` (the default, ``Sampled.var``'s), ``"linear"``
 ///     (numpy's default, R ``type = 7``) or ``"kth_largest"`` (the ``k``-th
@@ -831,14 +863,21 @@ pub(crate) fn tvar_method(name: &str) -> PyResult<TvarMethod> {
 /// ...                 quantile="linear", tvar="linear")
 /// >>> st["Percentile 50"], st["TVaR 50"]
 /// (2.5, 3.25)
+/// >>> st = statistics([1.0, 2.0, 3.0, 10.0], [75], tvar_levels=[50],
+/// ...                 var_excess_levels=[75], tvar_excess_levels=[50])
+/// >>> st["Mean"], st["Percentile 75 - Mean"], st["TVaR 50 - Mean"]
+/// (4.0, -1.0, 2.5)
 #[pyfunction]
-#[pyo3(signature = (dist, percentiles, *, tvar_levels = None, sd_multiples = None, quantile = "inverted_cdf", tvar = "exact"))]
+#[pyo3(signature = (dist, percentiles, *, tvar_levels = None, sd_multiples = None, var_excess_levels = None, tvar_excess_levels = None, quantile = "inverted_cdf", tvar = "exact"))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn statistics<'py>(
     py: Python<'py>,
     dist: &Bound<'py, PyAny>,
     percentiles: Vec<f64>,
     tvar_levels: Option<Vec<f64>>,
     sd_multiples: Option<Vec<f64>>,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
     quantile: &str,
     tvar: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -852,6 +891,7 @@ pub(crate) fn statistics<'py>(
     if let Some(k) = sd_multiples {
         grid = grid.sd_multiples(k).map_err(to_py)?;
     }
+    grid = excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
     let out = PyDict::new(py);
     if let Ok(pd) = dist.extract::<PyRef<'_, PyPredictiveDistribution>>() {
         let inner = &pd.inner;
@@ -887,7 +927,10 @@ pub(crate) fn statistics<'py>(
 /// ``"Mean"`` is the item on the first ``o[i]`` whose driver is at or above
 /// the driver's mean, ``"Percentile <q>"`` the item on ``o[i]`` with ``i``
 /// from ``h`` by ``rule``, and ``"TVaR <q>"`` the item's mean over
-/// ``o[ceil(h):]`` whatever the rule.
+/// ``o[ceil(h):]`` whatever the rule. ``"Percentile <q> - Mean"`` and
+/// ``"TVaR <q> - Mean"`` (``var_excess_levels`` and ``tvar_excess_levels``)
+/// are those readings less this table's ``"Mean"``, the item at the
+/// driver's mean and not the item's own mean.
 ///
 /// Parameters
 /// ----------
@@ -900,6 +943,9 @@ pub(crate) fn statistics<'py>(
 ///     In percent, in ``[0, 100]``.
 /// tvar_levels : list of float, optional
 ///     In percent; by default 99, 99.5, 99.6, 99.8, 99.9 and 99.99.
+/// var_excess_levels, tvar_excess_levels : list of float, optional
+///     The levels, in percent, of the percentiles and of the TVaRs
+///     reported less the table's mean; none by default.
 /// rule : str
 ///     ``"round_half_even"`` (the default: halves to the even index, as
 ///     Python's and numpy's ``round``), ``"floor"`` or ``"ceil"``.
@@ -925,14 +971,21 @@ pub(crate) fn statistics<'py>(
 /// ...                    tvar_levels=[62.5])
 /// >>> co["margin"]["Percentile 62.5"], round(co["margin"]["TVaR 62.5"], 12)
 /// (0.2, 0.05)
+/// >>> co = co_statistics({"margin": [0.3, 0.0, 0.4, 0.2, 0.1]}, ulr, [],
+/// ...                    tvar_levels=[], var_excess_levels=[100])
+/// >>> co["margin"]
+/// {'Mean': 0.2, 'Percentile 100 - Mean': -0.2}
 #[pyfunction]
-#[pyo3(signature = (items, driver, percentiles, *, tvar_levels = None, rule = "round_half_even"))]
+#[pyo3(signature = (items, driver, percentiles, *, tvar_levels = None, var_excess_levels = None, tvar_excess_levels = None, rule = "round_half_even"))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn co_statistics<'py>(
     py: Python<'py>,
     items: &Bound<'py, PyAny>,
     driver: &Bound<'py, PyAny>,
     percentiles: Vec<f64>,
     tvar_levels: Option<Vec<f64>>,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
     rule: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
     use prospicio_prob::statistics::IndexRule;
@@ -950,6 +1003,7 @@ pub(crate) fn co_statistics<'py>(
     if let Some(levels) = tvar_levels {
         grid = grid.tvar_levels(levels).map_err(to_py)?;
     }
+    let grid = excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
     let out = PyDict::new(py);
     if let Ok(pd) = items.extract::<PyRef<'_, PyPredictiveDistribution>>() {
         let inner = &pd.inner;
@@ -1046,7 +1100,7 @@ pub(crate) fn co_statistics<'py>(
 ///     The fixed part of each column: a list for a list, a dict with the
 ///     same keys for a dict, a predictive distribution with the same
 ///     components for one.
-/// tvar_levels, sd_multiples, quantile, tvar
+/// tvar_levels, sd_multiples, var_excess_levels, tvar_excess_levels, quantile, tvar
 ///     As for ``statistics``.
 ///
 /// Returns
@@ -1070,7 +1124,7 @@ pub(crate) fn co_statistics<'py>(
 /// >>> 7 < se["Mean"] < 11
 /// True
 #[pyfunction]
-#[pyo3(signature = (dist, percentiles, *, replicates = 200, seed = 0, hold_fixed = None, tvar_levels = None, sd_multiples = None, quantile = "inverted_cdf", tvar = "exact"))]
+#[pyo3(signature = (dist, percentiles, *, replicates = 200, seed = 0, hold_fixed = None, tvar_levels = None, sd_multiples = None, var_excess_levels = None, tvar_excess_levels = None, quantile = "inverted_cdf", tvar = "exact"))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn bootstrap_se<'py>(
     py: Python<'py>,
@@ -1081,6 +1135,8 @@ pub(crate) fn bootstrap_se<'py>(
     hold_fixed: Option<&Bound<'py, PyAny>>,
     tvar_levels: Option<Vec<f64>>,
     sd_multiples: Option<Vec<f64>>,
+    var_excess_levels: Option<Vec<f64>>,
+    tvar_excess_levels: Option<Vec<f64>>,
     quantile: &str,
     tvar: &str,
 ) -> PyResult<Bound<'py, PyDict>> {
@@ -1094,6 +1150,7 @@ pub(crate) fn bootstrap_se<'py>(
     if let Some(k) = sd_multiples {
         grid = grid.sd_multiples(k).map_err(to_py)?;
     }
+    grid = excess_levels(grid, var_excess_levels, tvar_excess_levels)?;
     let out = PyDict::new(py);
     if let Ok(pd) = dist.extract::<PyRef<'_, PyPredictiveDistribution>>() {
         let fixed = hold_fixed
@@ -1998,6 +2055,294 @@ impl AnyCopula {
     }
 }
 
+/// A copula from a document written by a copula's ``to_json``, as the class
+/// a user would have built: a ``GaussianCopula``, ``StudentTCopula``,
+/// ``ArchimedeanCopula``, ``NestedArchimedeanCopula``, ``VineCopula`` or
+/// ``RVineCopula``. A document written by hand or by another program may
+/// give a ``correlation`` matrix in place of the Cholesky ``factor``
+/// (#1317). A C- or D-vine reloads as a ``VineCopula`` (#1318).
+///
+/// Parameters
+/// ----------
+/// text : str
+///
+/// Returns
+/// -------
+/// GaussianCopula, StudentTCopula, ArchimedeanCopula, NestedArchimedeanCopula, VineCopula or RVineCopula
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the document is malformed, of another format or a newer
+///     version, or its parameters are out of range.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+/// >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+/// >>> back = copula_from_json(c.to_json())
+/// >>> type(back).__name__, back.sample(2, seed=1) == c.sample(2, seed=1)
+/// ('ArchimedeanCopula', True)
+#[pyfunction]
+pub(crate) fn copula_from_json(py: Python<'_>, text: &str) -> PyResult<Py<PyAny>> {
+    use prospicio_prob::copula_serial::AnyCopula as Saved;
+    Ok(match Saved::from_json(text).map_err(to_py)? {
+        Saved::Gaussian(inner) => Py::new(py, PyGaussianCopula { inner })?.into_any(),
+        Saved::StudentT(inner) => Py::new(py, PyStudentTCopula { inner })?.into_any(),
+        Saved::Archimedean(inner) => Py::new(py, PyArchimedeanCopula { inner })?.into_any(),
+        Saved::NestedArchimedean(inner) => {
+            Py::new(py, PyNestedArchimedeanCopula { inner })?.into_any()
+        }
+        Saved::Vine(inner) => Py::new(py, PyVineCopula { inner })?.into_any(),
+        Saved::RVine(inner) => Py::new(py, PyRVineCopula { inner })?.into_any(),
+        _ => return Err(PyValueError::new_err("an unsupported copula family")),
+    })
+}
+
+/// The nearest correlation matrix to ``matrix`` that a copula accepts, and
+/// how far it is from the matrix given.
+///
+/// A correlation matrix set by judgement, entry by entry, or put together
+/// from blocks is often not positive definite, and ``GaussianCopula`` and
+/// ``StudentTCopula`` refuse it. This returns the nearest matrix in the
+/// Frobenius norm that is symmetric, has a unit diagonal and has every
+/// eigenvalue at or above ``min_eigenvalue``, by Higham's alternating
+/// projections with Dykstra's correction (Higham 2002, "Computing the
+/// nearest correlation matrix: a problem from finance", IMA Journal of
+/// Numerical Analysis 22), without weights. Nothing repairs a matrix
+/// silently: the copulas keep refusing an invalid one.
+///
+/// With ``min_eigenvalue=0`` the result is Higham's, which is singular
+/// whenever the matrix given, made symmetric and with its diagonal set to
+/// 1, is not positive semi-definite, so the copulas refuse it or accept it
+/// only by rounding; the small positive default makes it positive definite.
+/// The eigenvalues of the result are at or above ``min_eigenvalue`` to
+/// rounding, also when ``max_iterations`` was reached. Its entries are
+/// right to about ``tolerance``, or to about ``1e-15`` times the largest
+/// absolute entry of the matrix given where that is more.
+///
+/// A matrix that passes already (symmetric, a diagonal of exactly 1,
+/// entries in ``[-1, 1]``, the smallest eigenvalue at or above
+/// ``min_eigenvalue``) comes back bit for bit, with ``changed`` false and
+/// no iterations, and so does a result given back with the same
+/// ``min_eigenvalue``. That test is against ``min_eigenvalue``, not against
+/// the copulas' own: a positive definite matrix whose smallest eigenvalue
+/// is ``1e-9`` is moved under the default.
+///
+/// Parameters
+/// ----------
+/// matrix : list of list of float
+///     Square, as rows or a 2-d array. It need not be symmetric or have a
+///     unit diagonal: the iteration starts from ``(A + A.T) / 2`` with its
+///     diagonal set to 1, which has the same nearest matrix.
+/// min_eigenvalue : float, default 1e-8
+///     The floor on the eigenvalues of the result, in ``[0, 1)``.
+/// tolerance : float, default 1e-10
+///     In ``(0, 1)``. The iteration stops when the change of its
+///     unit-diagonal iterate over a sweep and that iterate's distance from
+///     the one with the eigenvalues raised are each at most this share of
+///     the iterate's Frobenius norm.
+/// max_iterations : int, default 1000
+///     The most sweeps. Reaching it is not an error: ``converged`` is
+///     false and the last iterate is returned, brought to the floor.
+///
+/// Returns
+/// -------
+/// dict
+///     ``matrix`` (a 2-d array: symmetric, a diagonal of exactly 1),
+///     ``distance`` (the Frobenius norm of the change from the matrix as
+///     given), ``max_change`` (the largest absolute change of an entry),
+///     ``min_eigenvalue_before`` (of ``(A + A.T) / 2``),
+///     ``min_eigenvalue_after`` (of the result), ``iterations``,
+///     ``converged`` and ``changed``.
+///
+/// Raises
+/// ------
+/// ValueError
+///     If the matrix is not square, is empty or has an entry that is not
+///     finite, ``min_eigenvalue`` is not in ``[0, 1)``, ``tolerance`` is not
+///     in ``(0, 1)``, or ``max_iterations`` is zero.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import GaussianCopula, nearest_correlation
+/// >>> a = [[1.0, 0.9, 0.9], [0.9, 1.0, -0.9], [0.9, -0.9, 1.0]]
+/// >>> near = nearest_correlation(a)
+/// >>> near["matrix"].round(6).tolist()
+/// [[1.0, 0.5, 0.5], [0.5, 1.0, -0.5], [0.5, -0.5, 1.0]]
+/// >>> round(near["distance"], 6), round(near["min_eigenvalue_before"], 6)
+/// (0.979796, -0.8)
+/// >>> near["converged"], near["changed"], GaussianCopula(near["matrix"]).dim
+/// (True, True, 3)
+#[pyfunction]
+#[pyo3(signature = (matrix, *, min_eigenvalue = 1e-8, tolerance = 1e-10, max_iterations = 1000))]
+pub(crate) fn nearest_correlation<'py>(
+    py: Python<'py>,
+    matrix: Vec<Vec<f64>>,
+    min_eigenvalue: f64,
+    tolerance: f64,
+    max_iterations: usize,
+) -> PyResult<Bound<'py, PyDict>> {
+    let d = matrix.len();
+    if matrix.iter().any(|row| row.len() != d) {
+        return Err(PyValueError::new_err("matrix must be square"));
+    }
+    let flat: Vec<f64> = matrix.into_iter().flatten().collect();
+    let near = py
+        .detach(|| nearest_correlation_with(&flat, d, min_eigenvalue, tolerance, max_iterations))
+        .map_err(to_py)?;
+    let rows: Vec<Vec<f64>> = near.matrix().chunks(d).map(<[f64]>::to_vec).collect();
+    let out = PyDict::new(py);
+    out.set_item(
+        "matrix",
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?,
+    )?;
+    out.set_item("distance", near.distance())?;
+    out.set_item("max_change", near.max_change())?;
+    out.set_item("min_eigenvalue_before", near.min_eigenvalue_before())?;
+    out.set_item("min_eigenvalue_after", near.min_eigenvalue_after())?;
+    out.set_item("iterations", near.iterations())?;
+    out.set_item("converged", near.converged())?;
+    out.set_item("changed", near.changed())?;
+    Ok(out)
+}
+
+/// The correlation matrix between the members of classes, from a matrix
+/// between the classes and the correlation between two members of one
+/// class.
+///
+/// Entry ``(i, j)`` of the result is 1 on the diagonal, ``within[c]`` for
+/// two different members of the same class ``c``, and ``classes[c][d]`` for
+/// members of the different classes ``c`` and ``d``. A class may have no
+/// member; its row of ``classes`` and its value of ``within`` are then not
+/// used, and neither is the value of ``within`` for a class with one
+/// member.
+///
+/// Whether the result is positive definite is reported and is not an error,
+/// so a matrix that is not can be passed to ``nearest_correlation`` on
+/// purpose. Its eigenvalues are ``1 - within[c]``, ``n_c - 1`` times for
+/// each class of ``n_c`` members, and those of the reduced matrix ``B``
+/// over the classes that have members, with
+/// ``B[c][c] = 1 + (n_c - 1) * within[c]`` and
+/// ``B[c][d] = sqrt(n_c * n_d) * classes[c][d]``. So it is positive
+/// definite exactly when ``within[c] < 1`` for every class with two or more
+/// members and ``B`` is positive definite. The flag is decided from that
+/// rule, so within rounding of the boundary a copula's own factorisation of
+/// the matrix can decide the other way.
+///
+/// Parameters
+/// ----------
+/// classes : list of list of float
+///     The correlation matrix between the classes, as rows or a 2-d array:
+///     exactly symmetric, with a diagonal of exactly 1 and entries in
+///     ``[-1, 1]``. It need not be positive definite.
+/// class_of : list of int
+///     The class of each member, in member order: an index into ``classes``
+///     that counts from zero.
+/// within : float or list of float
+///     The correlation between two members of one class, in ``[-1, 1]``:
+///     one value for every class, or one value per class.
+///
+/// Returns
+/// -------
+/// dict
+///     ``matrix`` (a 2-d array with one row per member: exactly symmetric,
+///     a diagonal of exactly 1), ``is_positive_definite`` and ``defect``:
+///     ``None`` when the matrix is positive definite, else the first of
+///     three reasons that applies, in words. A class with two or more
+///     members has a within-class correlation of 1; a within-class
+///     correlation is at or below ``-1 / (n - 1)`` for its class of ``n``
+///     members; or the correlations between classes are too strong for
+///     those within them, or for one another (the reduced matrix is not
+///     positive definite).
+///
+/// Raises
+/// ------
+/// ValueError
+///     If ``classes`` is not square, is empty, has an entry that is not
+///     finite or not in ``[-1, 1]``, a diagonal that is not 1 or is not
+///     symmetric; if ``within`` is a sequence that does not hold one value
+///     per class, or a value of it is not finite or not in ``[-1, 1]``; if
+///     ``class_of`` is empty or holds an index below zero or at or above
+///     the number of classes.
+/// TypeError
+///     If ``within`` is neither a number nor a sequence of numbers.
+///
+/// Examples
+/// --------
+/// >>> from prospicio.risk import GaussianCopula, expand_correlation, nearest_correlation
+/// >>> classes = [[1.0, 0.3], [0.3, 1.0]]
+/// >>> expanded = expand_correlation(classes, [0, 0, 1], 0.5)
+/// >>> expanded["matrix"].tolist()
+/// [[1.0, 0.5, 0.3], [0.5, 1.0, 0.3], [0.3, 0.3, 1.0]]
+/// >>> expanded["is_positive_definite"], expanded["defect"]
+/// (True, None)
+/// >>> GaussianCopula(expanded["matrix"]).dim
+/// 3
+///
+/// Two classes of two members, with 0.1 within a class and 0.9 between the
+/// classes, is not a correlation matrix. It is returned all the same, and
+/// can be repaired:
+///
+/// >>> bad = expand_correlation([[1.0, 0.9], [0.9, 1.0]], [0, 0, 1, 1], [0.1, 0.1])
+/// >>> bad["is_positive_definite"], "reduced matrix" in bad["defect"]
+/// (False, True)
+/// >>> GaussianCopula(nearest_correlation(bad["matrix"])["matrix"]).dim
+/// 4
+#[pyfunction]
+#[pyo3(signature = (classes, class_of, within))]
+pub(crate) fn expand_correlation<'py>(
+    py: Python<'py>,
+    classes: Vec<Vec<f64>>,
+    class_of: Vec<i64>,
+    within: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let k = classes.len();
+    if classes.iter().any(|row| row.len() != k) {
+        return Err(PyValueError::new_err("classes must be square"));
+    }
+    let flat: Vec<f64> = classes.into_iter().flatten().collect();
+    // A sequence holds one value per class; a number is the value of every
+    // class. The sequence is tried first: a numpy array of one value still
+    // converts to a float.
+    let within: Vec<f64> = match within.extract::<Vec<f64>>() {
+        Ok(values) => values,
+        // The error of the scalar conversion would blame a sequence for
+        // not being a number when one of its values is not.
+        Err(_) => {
+            let value = within.extract::<f64>().map_err(|_| {
+                PyTypeError::new_err(
+                    "within must be a number or a sequence of numbers, one per class",
+                )
+            })?;
+            vec![value; k]
+        }
+    };
+    let class_of: Vec<usize> = class_of
+        .into_iter()
+        .map(|c| {
+            usize::try_from(c).map_err(|_| {
+                PyValueError::new_err(format!(
+                    "class_of must hold class indices that count from zero, got {c}"
+                ))
+            })
+        })
+        .collect::<PyResult<_>>()?;
+    let expanded = py
+        .detach(|| prospicio_prob::correlation::expand_correlation(&flat, k, &class_of, &within))
+        .map_err(to_py)?;
+    let n = expanded.dim();
+    let rows: Vec<Vec<f64>> = expanded.matrix().chunks(n).map(<[f64]>::to_vec).collect();
+    let out = PyDict::new(py);
+    out.set_item(
+        "matrix",
+        PyArray2::from_vec2(py, &rows).map_err(|e| PyValueError::new_err(e.to_string()))?,
+    )?;
+    out.set_item("is_positive_definite", expanded.is_positive_definite())?;
+    out.set_item("defect", expanded.defect())?;
+    Ok(out)
+}
+
 /// ``n`` draws of uniforms; draw ``i`` uses stream ``i`` of ``seed``.
 fn sample_rows(c: &dyn Copula, n: usize, seed: u64) -> Vec<Vec<f64>> {
     (0..n)
@@ -2059,6 +2404,24 @@ impl PyGaussianCopula {
         let inner = &slf.get().inner;
         let args = (inner.factor().to_vec(), inner.dim()).into_pyobject(slf.py())?;
         Ok((slf.get_type().getattr("_from_factor")?, args))
+    }
+
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import GaussianCopula, copula_from_json
+    /// >>> c = GaussianCopula([[1.0, 0.5], [0.5, 1.0]])
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     #[new]
@@ -2393,6 +2756,24 @@ impl PyStudentTCopula {
         Ok((slf.get_type().getattr("_from_factor")?, args))
     }
 
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import StudentTCopula, copula_from_json
+    /// >>> c = StudentTCopula([[1.0, 0.5], [0.5, 1.0]], 4.0)
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
     #[new]
     fn new(correlation: Vec<Vec<f64>>, nu: f64) -> PyResult<Self> {
         let (r, d) = flatten_square(correlation)?;
@@ -2486,6 +2867,24 @@ impl PyArchimedeanCopula {
         let this = slf.get();
         let args = (this.family(), this.theta(), this.dim()).into_pyobject(py)?;
         Ok((slf.get_type().into_any(), args))
+    }
+
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import ArchimedeanCopula, copula_from_json
+    /// >>> c = ArchimedeanCopula("clayton", 2.0, 3)
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     #[new]
@@ -2624,6 +3023,31 @@ impl PyNestedArchimedeanCopula {
         let this = slf.get();
         let args = (this.family(), this.tree(py)?).into_pyobject(py)?;
         Ok((slf.get_type().into_any(), args))
+    }
+
+    /// The copula as a JSON document: its family and parameters,
+    /// versioned, numbers bit for bit (#1317). ``copula_from_json`` reads
+    /// it back to a copula that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Raises
+    /// ------
+    /// ValueError
+    ///     If the tree is more than 63 levels deep, counting the nodes on
+    ///     the path from the root to the deepest node: ``copula_from_json``
+    ///     could not read such a document back.
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import NestedArchimedeanCopula, copula_from_json
+    /// >>> c = NestedArchimedeanCopula("gumbel", (1.5, [0, (3.0, [1, 2])]))
+    /// >>> copula_from_json(c.to_json()).sample(2, seed=1) == c.sample(2, seed=1)
+    /// True
+    fn to_json(&self) -> PyResult<String> {
+        self.inner.to_json().map_err(to_py)
     }
 
     #[new]
@@ -3136,6 +3560,28 @@ impl PyVineCopula {
         py.detach(|| sample_rows(c, n, seed))
     }
 
+    /// The copula as a JSON document (#1318): family ``vine``, its
+    /// ``kind`` (``"canonical"`` or ``"drawable"``), ``order`` (0-based),
+    /// ``trunc_level`` and pair copulas, numbers bit for bit.
+    /// ``copula_from_json`` reads it back to a ``VineCopula`` that draws the
+    /// same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import PairCopula, VineCopula, copula_from_json
+    /// >>> v = VineCopula("c", [0, 1, 2], [[PairCopula("student", 0.5, nu=4.0),
+    /// ...                                  PairCopula("clayton", 1.5, 180)]])
+    /// >>> back = copula_from_json(v.to_json())
+    /// >>> type(back).__name__, back.sample(2, seed=1) == v.sample(2, seed=1)
+    /// ('VineCopula', True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
+    }
+
     /// The same vine as an ``RVineCopula``, with its R-vine matrix.
     ///
     /// Returns
@@ -3201,6 +3647,28 @@ impl PyRVineCopula {
     #[getter]
     fn dim(&self) -> usize {
         self.inner.dim()
+    }
+
+    /// The copula as a JSON document (#1318): family ``r_vine``, its
+    /// R-vine ``matrix`` as the ``matrix`` property gives it (1-based, 0 in
+    /// the rows of the trees not kept), ``trunc_level`` and pair copulas,
+    /// numbers bit for bit. ``copula_from_json`` reads it back to an
+    /// ``RVineCopula`` that draws the same numbers.
+    ///
+    /// Returns
+    /// -------
+    /// str
+    ///
+    /// Examples
+    /// --------
+    /// >>> from prospicio.risk import PairCopula, RVineCopula, copula_from_json
+    /// >>> g = PairCopula("gaussian", 0.5)
+    /// >>> v = RVineCopula([[2, 3, 3], [3, 2, 0], [1, 0, 0]], [[g, g]])
+    /// >>> back = copula_from_json(v.to_json())
+    /// >>> back.trunc_level, back.sample(2, seed=1) == v.sample(2, seed=1)
+    /// (1, True)
+    fn to_json(&self) -> String {
+        self.inner.to_json()
     }
 
     /// The R-vine matrix (1-based).

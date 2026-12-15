@@ -14,7 +14,7 @@ execute:
 <!-- site: execute -->
 
 The renewal starts when the cedents' cat model results arrive. A cat model
-gives tables, not a distribution: a list of possible events, or a long run of
+outputs tables: a list of possible events, or a long run of
 simulated years. This page reads the Larkspur Re book into prospicio and
 checks that two views of one cedent agree. The story, the files and the
 notation are on [the overview](cat-0-overview.qmd).
@@ -120,7 +120,7 @@ mean annual loss, all cedents: 45.204
 
 - a loss is negative, infinite or missing. Losses are positive on every page
   of this track. If a file writes losses as negative numbers (money out), flip
-  their sign first (#593). `ceded()` reads a negative loss as a loss below the
+  their sign first. `ceded()` reads a negative loss as a loss below the
   attachment, with no warning.
 - a year is less than 1. Years count from 1. The largest year sets the number
   of trials, unless `n_years =` says otherwise.
@@ -179,12 +179,12 @@ treats them as independent is too small by about `sqrt(5)`.
 
 Most pages need one cedent's losses with their times (the hours clause and
 reinstatements pro rata as to time use them). A short helper builds these event
-sets (#594): it keeps one cedent's rows, turns `day` and `hour` into a fraction
+sets: it keeps one cedent's rows, turns `day` and `hour` into a fraction
 of the year and labels each loss with its peril. Each page that needs it holds
 the same code.
 
 The chunk reads the times back with `event_times()` on every year and checks
-that each loss has a time (#596).
+that each loss has a time.
 
 ```{r}
 yelt <- utils::read.csv(yelt_path, colClasses = c(peril = "character", region = "character",
@@ -253,7 +253,8 @@ part** moves together across them.
 
 `event_loss_table()` takes these five columns. When an event occurs, its loss
 has a beta distribution on 0 to the exposure, with the row's mean and a
-standard deviation equal to the sum of the two (they add, not the variances).
+standard deviation equal to the sum of the two (the standard deviations add
+directly rather than in quadrature).
 The table's `rate` is the expected number of events in a year, and
 `expected_annual_loss` is the AAL formula of section 1.
 
@@ -353,8 +354,8 @@ ggplot(averages, aes(aal, estimate)) +
 ```
 
 The estimates agree within about one standard error, and cannot agree better:
-cat losses are very skewed, so a few large years move the average. Check that
-differences are this size, not zero.
+cat losses are very skewed, so a few large years move the average. Expect
+differences on the order of one standard error rather than exact equality.
 
 One difference is built in. The script that wrote the YELT removes each loss
 below 0.05 (a cedent that an event almost missed), as many vendor extracts do.

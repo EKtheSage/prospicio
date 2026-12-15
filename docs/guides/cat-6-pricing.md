@@ -238,7 +238,7 @@ net outcome `X_t - P g_t`. The assets then depend on `P`, and the upfront
 premium solves `P = price(X - P g)`, one equation in one unknown (Sundt 1991,
 Mata 2000).
 
-`price_with_reinstatements` finds the root (#587). The price of the net outcome
+`price_with_reinstatements` finds the root. The price of the net outcome
 falls as `P` increases, so `price(X - P g) - P` changes sign once between 0 and
 the price without reinstatement premium. The call finds that root by bisection.
 
