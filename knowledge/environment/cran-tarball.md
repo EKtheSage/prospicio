@@ -23,6 +23,18 @@ sources:
   - id: staging
     resource: ../validation/scripts/test_cran_staging.py
     title: Stage the R tests and exercise the helper lookup and checkout filter
+  - id: manual-check
+    resource: ../../.github/workflows/cran.yml
+    title: Check the same source archive and its PDF manual on five runners
+  - id: manual-usage
+    resource: ../../R/prospicio/tests/test-r-manual.R
+    title: Check usage in the installed R help database
+  - id: incoming-windows-071
+    resource: https://win-builder.r-project.org/incoming_pretest/prospicio_0.7.1_20261215_063053/Windows/00check.log
+    title: Windows incoming check for prospicio 0.7.1 on 2026-12-15
+  - id: incoming-debian-071
+    resource: https://win-builder.r-project.org/incoming_pretest/prospicio_0.7.1_20261215_063053/Debian/00check.log
+    title: Debian incoming check for prospicio 0.7.1 on 2026-12-15
   - id: rehearsal-dec12
     resource: https://github.com/EKtheSage/prospicio/actions/runs/48957503661
     title: Cross-platform CRAN rehearsal on 6d0e3a10 (2026-12-12)
@@ -310,5 +322,54 @@ Each reported the maintainer and package size in the incoming feasibility
 NOTE. Only Linux had another NOTE, for the remote time check. This run
 predates the release tag and cannot establish the size or results of the
 package the maintainer will submit (#1276).
+
+## Incoming checks for 0.7.1
+
+The 0.7.1 release checks skipped the PDF with `--no-manual`. On 2026-12-15
+[Windows](https://win-builder.r-project.org/incoming_pretest/prospicio_0.7.1_20261215_063053/Windows/00check.log)
+and [Debian](https://win-builder.r-project.org/incoming_pretest/prospicio_0.7.1_20261215_063053/Debian/00check.log)
+ran R-devel r91093 on the 20,376,233-byte source package. Installation,
+examples and tests passed. The PDF failed with and without an index.
+Six occurrences of U+2227 and one of U+03C1 in four pricing topics
+reached pdfLaTeX as literal characters. Writing the capped loss as
+`min(X, a)` and the distortion as `rho_g` keeps the same formulas in
+plain text. The leftover manual source was a consequence of the failure.
+
+Debian also found arguments without usage in `aggregate.triangle`,
+`subset.triangle` and `triangle_views`. Attaching the roxygen comments
+to the S7 methods lets roxygen2 generate their six signatures. The
+[installed help test](../../R/prospicio/tests/test-r-manual.R) checks
+all pages with arguments. The [CRAN workflow](../../.github/workflows/cran.yml)
+requires a nonempty PDF on each runner and enables the additional
+Rd usage check on R versions that support it. A new package above the
+size guideline still needs an explanation for the vendored sources.
+
+In the [first rehearsal after the fix](https://github.com/EKtheSage/prospicio/actions/runs/49509830327),
+R-devel and released R on Linux produced the PDF but skipped HTML
+validation because the runner had no `tidy` command. The macOS runner's
+system `tidy` was too old. Both conditions produced a NOTE and a zero
+exit status. The workflow installs HTML Tidy on these two systems and
+checks for an OK result on the HTML manual. Rtools supplies the Windows
+executable.
+
+The [maintenance checks with HTML Tidy](https://github.com/EKtheSage/prospicio/actions/runs/49514321387)
+passed on the same corrected 0.7.1 test archive on all five runners.
+Released R on Windows, macOS and Ubuntu and R-devel on Windows and
+Ubuntu each checked the PDF, the HTML manual and the Rd usage sections.
+The remaining NOTEs covered the archive size and, on Ubuntu, the
+unavailable time check. The Windows R-devel run used r91093, the same
+revision as the CRAN pretest. The Linux runners used Ubuntu. CRAN used
+Debian.
+
+### Local Windows check
+
+On Windows 11 with R 4.5.3, an inherited `LC_CTYPE=C.UTF-8` printed
+`Setting LC_CTYPE=C.UTF-8 failed` even for `Rscript --vanilla` without
+a package. The process fell back to ASCII. With this setting, the
+0.7.2 candidate installed offline but R interpreted the startup warning
+as a DESCRIPTION check failure. Clearing that variable in the check
+process let R select `English_United States.utf8` on this machine.
+Check with `Rscript --vanilla -e 'print(Sys.getlocale("LC_CTYPE"))'`
+before investigating a package metadata failure with this message.
 
 [^staging]: `validation/scripts/test_cran_staging.py` (#1276).

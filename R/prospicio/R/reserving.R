@@ -433,8 +433,8 @@ month_end <- function(ym) {
 #' @param column Name of the measure, or `NULL` for the only one.
 #' @param max_rows,max_cols Rows and development ages shown before the
 #'   middle ones are left out; 0 for no limit.
-#' @param ... For `as.matrix()`, key conditions as `key = value`; unused
-#'   otherwise.
+#' @param ... For `as.matrix()`, key conditions as `key = value`. For `print()`,
+#'   arguments passed to `format()`. Unused otherwise.
 #' @returns `as.matrix()`: a numeric matrix. `summary()`: a data.frame.
 #'   `format()`: a character vector of lines. `print()`: `x`, invisibly.
 #' @name triangle_views
@@ -446,8 +446,6 @@ month_end <- function(ym) {
 #' as.matrix(tri, lob = "auto")
 #' summary(tri)
 #' subset(tri, lob = "home")
-NULL
-
 S7::method(as.matrix, triangle) <- function(x, ..., column = NULL) {
   call <- sys.call()
   call[[1]] <- quote(as.matrix)
@@ -468,6 +466,7 @@ S7::method(as.matrix, triangle) <- function(x, ..., column = NULL) {
   m
 }
 
+#' @rdname triangle_views
 S7::method(summary, triangle) <- function(object, ...) {
   fixed <- c("column", "n_origins", "first_origin", "last_origin", "valuation", "latest",
              "cumulative")
@@ -489,6 +488,7 @@ S7::method(summary, triangle) <- function(object, ...) {
   as.data.frame(out, stringsAsFactors = FALSE, optional = TRUE)
 }
 
+#' @rdname triangle_views
 S7::method(format, triangle) <- function(x, max_rows = 20, max_cols = 12, ...) {
   call <- sys.call()
   call[[1]] <- quote(format)
@@ -496,6 +496,7 @@ S7::method(format, triangle) <- function(x, max_rows = 20, max_cols = 12, ...) {
   strsplit(text, "\n", fixed = TRUE)[[1]]
 }
 
+#' @rdname triangle_views
 S7::method(print, triangle) <- function(x, ...) {
   cat(format(x, ...), sep = "\n")
   invisible(x)
@@ -545,8 +546,6 @@ S7::method(as.data.frame, triangle) <- function(x, ...) {
 #' tri <- triangle(long, "year", "age", c("paid", "incurred"), keys = "lob")
 #' subset(tri, lob = "home", columns = "incurred")@values
 #' subset(tri, columns = c("incurred", "paid"))@columns
-NULL
-
 S7::method(subset, triangle) <- function(x, ..., columns = NULL) {
   # Name the generic in errors, not the S7-registered method.
   call <- sys.call()
@@ -591,8 +590,6 @@ S7::method(subset, triangle) <- function(x, ..., columns = NULL) {
 #' aggregate(tri, keep = "lob")@index
 #' as.data.frame(aggregate(tri, keep = "lob"))
 #' aggregate(tri)@values[1, "paid", , ]
-NULL
-
 S7::method(aggregate, triangle) <- function(x, keep = character(), ...) {
   call <- sys.call()
   call[[1]] <- quote(aggregate)

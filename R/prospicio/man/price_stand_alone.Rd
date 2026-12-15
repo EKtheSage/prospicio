@@ -23,7 +23,7 @@ data frame with the \code{total} and one column per unit.
 }
 \description{
 \code{price_stand_alone()} prices each unit as if it were the whole book, at
-its own lower \code{p} quantile (\verb{L = E[X_i ∧ a_i]}, \verb{P = ρ_g(X_i ∧ a_i)}),
+its own lower \code{p} quantile (\code{L = E[min(X_i, a_i)]}, \code{P = rho_g(min(X_i, a_i))}),
 against the book priced together at the VaR of its total, as
 \code{aggregate}'s \code{Portfolio.price_stand_alone}; the \code{sum} row adds the
 stand-alone loss, premium and assets, and its excess over \code{total} is the

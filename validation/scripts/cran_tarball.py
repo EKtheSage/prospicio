@@ -592,6 +592,8 @@ def build(args: argparse.Namespace) -> None:
     licences = write_authors(stage / "inst" / "AUTHORS", kept, stubbed, version)
     add_authors_entry(stage / "DESCRIPTION")
     leave_out_tests(stage)
+    # Leave the PDF out of the source package. Each R CMD check then
+    # builds the manual from the archived Rd files, as CRAN does.
     run([r, "CMD", "build", "--no-build-vignettes", "--no-manual", str(stage)], cwd=out)
     tarball = out / f"prospicio_{version}.tar.gz"
     print()
@@ -625,6 +627,8 @@ def check(args: argparse.Namespace) -> None:
         # The optional packages in Suggests are not all installed here
         # (arrow, lightgbm, xgboost); CRAN's machines have them.
         _R_CHECK_FORCE_SUGGESTS_="false",
+        # CRAN's incoming Debian checks report arguments without usage.
+        _R_CHECK_RD_CONTENTS_USAGE_="true",
         _R_CHECK_CRAN_INCOMING_REMOTE_=os.environ.get("_R_CHECK_CRAN_INCOMING_REMOTE_", "false"),
     )
     env.pop("NOT_CRAN", None)
