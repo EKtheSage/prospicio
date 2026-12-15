@@ -1,1 +1,0 @@
-* **Creation**: [Friedland's reported and ultimate ratios](/findings/friedland-loss-ratios.md) use earned premium once per accident year. The Python and R examples give 51.3% reported and 66.3% ultimate for 2007 (#1306).

@@ -1,5 +1,22 @@
 # Bundle history
 
+## 2026-12-14
+
+* **Update**: [The moment verdict](/findings/validation-verdict.md) distinguishes discretization error from compounding error on the same annual probabilities (#1367).
+* **Creation**: [A binomial tail for checking compound probabilities](/findings/exact-binomial-tail.md) compares relative and absolute errors on the same exact example (#1370).
+* **Update**: [The zero point of a loss grid](/findings/signed-grid.md) shows why moving a field can turn a point count into a zero index for a caller using positions.
+* **Creation**: [Independent branches in a reinsurance programme](/findings/inuring-graph.md) shows why the named predecessors of each layer matter to the retained loss (#1401).
+* **Creation**: [The net of two capped losses](/findings/joint-loss-clipping.md) works through a two-claim year before clipping the joint loss grid (#1372).
+* **Update**: [Liu and Verrall's Munich example](/references/liu-verrall-2010-munich-bootstrap.md) checks all 40 published ratios with rounding intervals. Three paid chain ladder controls fall outside them (#1275).
+* **Update**: [Publishing to PyPI and crates.io](/environment/publishing.md) records how to keep Cargo from reusing an earlier copy when rehearsing the same unpublished version twice.
+* **Update**: [One occurrence across classes](/findings/occurrence-across-classes.md) records how the Python and R readers expose a missing occurrence column in 0.7.1 and 0.8.0.
+* **Creation**: [Friedland's reported and ultimate ratios](/findings/friedland-loss-ratios.md) use earned premium once per accident year. The Python and R examples give 51.3% reported and 66.3% ultimate for 2007 (#1306).
+* **Update**: [Python guide links](/environment/python-reference-links.md) explains how staged Markdown, R twins and numbered headings map to the published sites.
+* **Creation**: [Frozen SciPy severities](/references/scipy-severities.md) records the inverse Weibull moment boundary, the examples in aggregate 2.1.0 and the compound generalized gamma comparison (#1369).
+* **Update**: [Signed grids](/findings/signed-grid.md) shows how random claim counts shift a lattice and how a zero mean can hide equal clipping on both sides (#1368).
+* **Creation**: [The zero point of a loss grid](/findings/signed-grid.md) explains signed amounts, endpoint mass, tail averages, ledger inputs and the origins of sums (#1368).
+* **Creation**: [Which Python wheels got smaller with thin LTO](/environment/wheel-profile.md) compares installed wheel builds on four targets and records download sizes and build times (#1371).
+
 ## 2026-12-13
 
 * **Creation**: [Python reference links](/environment/python-reference-links.md) explains why the inventory can point to the wrong class and how to check the rendered section names.

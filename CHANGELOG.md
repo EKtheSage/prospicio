@@ -17,6 +17,22 @@ under "Unreleased" until then.
   arm (#1387, #1410).
 - Handle `prospicio_core::Error::Cancelled` in exhaustive Rust matches
   (#1385, #1412).
+- In Rust, use `..` in grid report patterns or include the new fields
+  in struct literals. `DiscretizationReport` and `CompoundReport` add
+  `lower_tail_mass`. `GridSize` and `GridCell` add `zero_index`.
+  `GridCell` and `CompoundReport` add `validation`. `TowerGrids` adds
+  `net_report`, `stage_ceded_reports` and `total_ceded_report`
+  (#1367, #1368, PRs #1458, #1460 and #1462).
+- Replace Rust `Tower` literals with `Tower::new`, `Tower::inuring` or
+  `Tower::inuring_graph`. A tower now stores its inuring graph privately
+  (#1401, PR #1463).
+- Upgrade readers before sharing `signed_grid` distributions or loading
+  version 15 towers with named inuring pairs. Zero-origin grids and
+  staged towers keep their existing formats (#1368, #1401, PRs #1458
+  and #1463).
+- Leave one extra row for validation below the Excel functions
+  `PRO.CAP.AGG.STATS` and `PRO.CAP.ELT.AGG`. With the default
+  probabilities they spill 16 and 21 rows respectively (#1367, PR #1460).
 - A diagonal backtest can now succeed when some fits fail. Check
   `Backtest::failures()` before comparing scores. A failed split has
   `NaN` scores. The run still fails if no forecast succeeds (#1392, #1425).
@@ -62,6 +78,10 @@ under "Unreleased" until then.
   expected loss, Bornhuetter-Ferguson, Benktander or Cape Cod. Exposure
   is cut to the training date. For point forecasts, CRPS is absolute
   error and distribution-only scores are unavailable (#1392, #1425).
+- The Munich bootstrap reference checks now cover all 40 published
+  ratios in Liu and Verrall's example. Three paid chain ladder controls
+  fall outside the rounding intervals. Reproducing the Munich prediction
+  errors in Table 9 remains open (#1275, PR #1456).
 
 ### Simulation and reproducibility
 
@@ -77,6 +97,53 @@ under "Unreleased" until then.
   amounts and calendar years. In Rust, `DealRun::from_outwards` records
   the buyer's inputs. Panels retain the default draws separately from
   loss draws (#1395, #1434, #1436).
+
+### Distributions and probability
+
+- Python's `distributions.from_scipy` turns a frozen continuous SciPy law
+  into a `Custom` severity for layers, pricing and compound loss. It keeps
+  the law's signed or non-negative support. SciPy is optional (#1369, PR #1464).
+- A grid can start below zero. Rust, Python and R preserve its origin when
+  rounding, transforming or saving a distribution. Tail averages and
+  ledger inputs use the signed amounts. Joint grids keep both marginal
+  origins (#1368, PR #1458).
+
+### Aggregate and reinsurance
+
+- Compound calculations and portfolio grid audits report the moment
+  checks on the grids already built. Python, R, Excel and JavaScript show
+  the verdict with the result. A failed check keeps the distribution
+  available for inspection (#1367, PR #1460).
+- Check floating-point probabilities on a bounded integer lattice with Rust's
+  `ExactCompound`. It gives integer numerators, a common denominator, log
+  probabilities and per-point relative errors (#1370, PR #1457).
+- Describe which layers inure to each other by name in Rust, Python and
+  R. Towers built from pairs save the graph in format 15. Upgrade the
+  reader before loading them. Towers built by stages keep their existing
+  document versions (#1401, PR #1463).
+- For one reinsurance layer, Rust, Python and R return the joint annual
+  distributions of gross and ceded, gross and net, and ceded and net
+  losses. Each pair gives both marginals, correlation and conditional
+  means (#1372, PR #1461).
+- Compound signed amounts on a two-sided FFT window in Rust, Python
+  and R. Size and audit the window and inspect both tails. Panjer
+  recursion also handles nonpositive claims by reflection (#1368, PR #1462).
+
+### Bindings
+
+- R grid reports keep the 0.7.1 field positions. Python and R grid
+  audits keep the original 16 columns first (#1367, #1368, PR #1466).
+- Smaller Linux and macOS Python wheels with the same supported Python
+  versions. Windows retains its existing build settings (#1371, PR #1455).
+
+### Guides
+
+- Plot cumulative triangles and compare ultimate loss ratios with reported
+  losses in Python and R. The examples keep the chart data and show how
+  to check premium trends, held-out predictions and Bayesian fits (#1306, PR #1459).
+- Follow links between Python guides, their R versions and supporting
+  files on GitHub. Links from both sites to numbered Python sections
+  now use the headings on the rendered page (#1465).
 
 ## 0.7.1 (2026-12-13)
 
