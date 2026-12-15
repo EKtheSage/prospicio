@@ -6,8 +6,10 @@ parser: numpy
 # Static analysis reads prospicio_native.pyi, which maturin generates from
 # the Rust doc comments (`--generate-stubs`); nothing is imported.
 dynamic: false
-# Split pricing.price and pricing.Price when the filesystem folds case.
-pre_render: ../xtask/site/pricing_pages.py
+# Separate price and Price on case-insensitive disks, then link the staged guides.
+pre_render:
+  - ../xtask/site/pricing_pages.py
+  - ../xtask/site/guide_links.py
 repo: https://github.com/EKtheSage/prospicio
 source:
   path: python/prospicio

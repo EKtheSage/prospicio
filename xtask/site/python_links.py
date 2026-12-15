@@ -1,4 +1,4 @@
-"""Resolve great-docs' automatically generated API links against the rendered site."""
+"""Resolve great-docs API links and numbered guide sections against the rendered site."""
 
 from html.parser import HTMLParser
 from pathlib import Path
@@ -8,7 +8,7 @@ import sys
 
 
 # Match only the generator's simple inline-code and API index links. Keep
-# authored links, external URLs and all other markup byte for byte.
+# external URLs and all other markup byte for byte.
 LINK = re.compile(
     r'<a href="((?:\.\./reference/|reference/)?([\w.]+)\.(?:html|qmd)#prospicio\.([\w.]+))" '
     r'class="(gdls-link gdls-code|doc-[\w-]+ doc-label doc-label-[\w-]+)">([\w.]+(?:\(\))?)</a>'
@@ -19,6 +19,14 @@ MEMBER = re.compile(
 )
 PRICE_SIDEBAR = re.compile(
     r'<a href="\.\./reference/pricing\.Price\.qmd" class="sidebar-item-text sidebar-link">'
+)
+
+
+# GitHub keeps leading section numbers in headings. Quarto often drops
+# them. Fix only links whose destination confirms that change.
+NUMBERED = re.compile(
+    r'<a href="(?:(?P<cross>\.\./\.\./python/user-guide/)|\.\./user-guide/|\./)?'
+    r'(?P<stem>[\w.-]+)\.html(?:\?[^"#]*)?#(?P<number>\d+-)(?P<section>[^"]+)"'
 )
 
 
@@ -47,12 +55,36 @@ class Page(HTMLParser):
                 LINK.match(self.source, offset)
                 or MEMBER.match(self.source, offset)
                 or PRICE_SIDEBAR.match(self.source, offset)
+                or NUMBERED.match(self.source, offset)
             )
             if link:
                 self.links.append(link)
 
+    def rewrite(self, path, replace):
+        chunks = []
+        start = 0
+        for link in self.links:
+            chunks.extend((self.source[start:link.start()], replace(link)))
+            start = link.end()
+        html = "".join(chunks) + self.source[start:]
+        if html != self.source:
+            path.write_bytes(html.encode())
 
-def resolve(link, page, refs):
+
+def section_link(link, guides, *, cross):
+    if link.re is NUMBERED and bool(link["cross"]) == cross:
+        target = guides.get(link["stem"])
+        prefix, section = link["number"], link["section"]
+        if target and prefix + section not in target.ids and section in target.ids:
+            return link[0].replace("#" + prefix, "#", 1)
+    return link[0]
+
+
+def resolve(link, page, refs, guides):
+    if link.re is NUMBERED:
+        if posixpath.dirname(page) == "user-guide":
+            return section_link(link, guides, cross=False)
+        return link[0]
     local = refs.get(Path(page).stem) if posixpath.dirname(page) == "reference" else None
     split = "pricing.Price-class" in refs and "pricing.Price" not in refs
     if link.re is PRICE_SIDEBAR:
@@ -91,24 +123,39 @@ def resolve(link, page, refs):
     return link[0].replace(href, path + fragment, 1)
 
 
+def pages(folder):
+    return {p.stem: Page(p.read_bytes().decode()) for p in folder.glob("*.html")}
+
+
 def fix_links(site):
     files = sorted(site.rglob("*.html"))
     ref_dir = site / "reference"
-    refs = {p.stem: Page(p.read_bytes().decode()) for p in files if p.parent == ref_dir}
+    refs = pages(ref_dir)
+    guide_dir = site / "user-guide"
+    guides = pages(guide_dir)
     if not refs:
         raise ValueError(f"No Python reference pages in {site}")
     for path in files:
         page = path.relative_to(site).as_posix()
-        doc = refs[path.stem] if path.parent == ref_dir else Page(path.read_bytes().decode())
-        chunks = []
-        start = 0
-        for link in doc.links:
-            chunks.extend((doc.source[start:link.start()], resolve(link, page, refs)))
-            start = link.end()
-        html = "".join(chunks) + doc.source[start:]
-        if html != doc.source:
-            path.write_bytes(html.encode())
+        if path.parent == ref_dir:
+            doc = refs[path.stem]
+        elif path.parent == guide_dir:
+            doc = guides[path.stem]
+        else:
+            doc = Page(path.read_bytes().decode())
+        doc.rewrite(path, lambda link: resolve(link, page, refs, guides))
+
+
+def fix_articles(site):
+    # Only the collected site has both the R articles and the target IDs.
+    guides = pages(site / "python" / "user-guide")
+    for path in (site / "r" / "articles").glob("*.html"):
+        doc = Page(path.read_bytes().decode())
+        doc.rewrite(path, lambda link: section_link(link, guides, cross=True))
 
 
 if __name__ == "__main__":
-    fix_links(Path(sys.argv[1]))
+    if sys.argv[1] == "--articles":
+        fix_articles(Path(sys.argv[2]))
+    else:
+        fix_links(Path(sys.argv[1]))

@@ -1307,6 +1307,17 @@ fn docs(opts: Options) -> Result {
         copy_dir(&root.join(from), &site.join(to))
             .map_err(|e| format!("copying {from} into the site: {e}"))?;
     }
+    step("docs: resolve links from R articles to Python guide sections");
+    run(Command::new("uv")
+        .args([
+            "run",
+            "--no-sync",
+            "python",
+            "../xtask/site/python_links.py",
+            "--articles",
+        ])
+        .arg(&site)
+        .current_dir(root.join("python")))?;
     let index = INDEX;
     fs::write(site.join("index.html"), index)
         .map_err(|e| format!("writing the site index: {e}"))?;
