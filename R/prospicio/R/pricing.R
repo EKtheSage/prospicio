@@ -919,7 +919,7 @@ portfolio_assets <- function(port, p) rust_result(port@ptr$assets(as.double(p)))
 
 #' Natural allocation of a portfolio's price
 #'
-#' The premium of the portfolio's loss capped at the assets, `X ∧ a`, under
+#' The premium of the portfolio's loss capped at the assets, `min(X, a)`, under
 #' a distortion `g`, and its allocation to the units: each unit's loss
 #' (equal priority in default), margin, premium, capital and assets.
 #' `"linear"` gives each unit its expected share of the assets above `a`;
@@ -1005,7 +1005,7 @@ calibrate_portfolio <- function(port, family, assets = NULL, p = NULL, premium =
 #' `bodoff_allocation()` is Bodoff's percentile layer of capital: each
 #' unit's share of the assets, `integral of E[X_i / X | X > x] dx` up to the
 #' assets. `epd_ratio()` is the expected policyholder deficit ratio,
-#' `(E[X] - E[X ∧ a]) / E[X]`, in total and by unit under equal priority.
+#' `(E[X] - E[min(X, a)]) / E[X]`, in total and by unit under equal priority.
 #' `assets_for_epd()` is the smallest assets with a total EPD ratio at most
 #' `epd`.
 #'
@@ -1085,12 +1085,12 @@ assets_for_epd <- function(port, epd) rust_result(port@ptr$assets_for_epd(as.dou
 #' Priority ladder
 #'
 #' `priority_ladder()` is each unit's recovery from the assets `a` when it
-#' ranks ahead of the other units pooled (senior, `E[X_i ∧ a]`), pro rata
+#' ranks ahead of the other units pooled (senior, `E[min(X_i, a)]`), pro rata
 #' (equal, `E[X_i min(1, a / X)]`), or behind them (junior,
 #' `E[min(X_i, (a - X_{-i})^+)]`), with its expected policyholder deficit
 #' ratio under each, as `aggregate`'s `priority_epd_df`. Each rule reads one
 #' unit against the rest pooled, so on three or more units only the equal
-#' recoveries add up to `E[X ∧ a]`. Exact under any dependence for a
+#' recoveries add up to `E[min(X, a)]`. Exact under any dependence for a
 #' portfolio built from scenarios.
 #'
 #' `priority_kappa()` says where in the total the shortfall `(X - a)^+`
@@ -1138,7 +1138,7 @@ priority_kappa <- function(port, unit, assets = NULL, p = NULL) {
 #' Each unit priced alone, and the comonotonic allocation
 #'
 #' `price_stand_alone()` prices each unit as if it were the whole book, at
-#' its own lower `p` quantile (`L = E[X_i ∧ a_i]`, `P = ρ_g(X_i ∧ a_i)`),
+#' its own lower `p` quantile (`L = E[min(X_i, a_i)]`, `P = rho_g(min(X_i, a_i))`),
 #' against the book priced together at the VaR of its total, as
 #' `aggregate`'s `Portfolio.price_stand_alone`; the `sum` row adds the
 #' stand-alone loss, premium and assets, and its excess over `total` is the

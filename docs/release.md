@@ -5,10 +5,10 @@ crates to crates.io and the JavaScript package `prospicio` to npm from one
 version tag. `.github/workflows/release.yml`
 does the work; this note is the checklist around it.
 
-> **0.7.1 preparation (2026-12-13).** The owner confirmed that Azure
-> DevOps integration is complete. Prepare the patch and run the release
-> rehearsal on `maintenance/0.7`, which starts at `v0.7.0`. The owner
-> tags the verified maintenance commit in a separate step.
+> **0.7.2 preparation (2026-12-15).** The patch starts at `v0.7.1` on
+> `maintenance/0.7` and addresses the CRAN incoming checks only. Check
+> the new archive before tagging. Publication and CRAN resubmission
+> require separate approval.
 
 ## What is published
 
@@ -434,12 +434,26 @@ The [maintenance CI run](https://github.com/EKtheSage/prospicio/actions/runs/490
 and [R package rehearsal](https://github.com/EKtheSage/prospicio/actions/runs/49074108910)
 checked `7bee2b9c` with package version 0.7.0. The R checks passed on
 Linux, Windows, macOS and Linux with R-devel without errors or warnings
-(#1276). Repeat the checks with version 0.7.1. The maintainer submits
-the archive from the eventual release tag.
+(#1276). These checks predate the submission.
+
+### 0.7.2 CRAN corrections
+
+The [0.7.1 tag run](https://github.com/EKtheSage/prospicio/actions/runs/49192392033)
+checked the archive with `--no-manual`. On 2026-12-15 CRAN's Windows and
+Debian checks failed while building the PDF. Debian also reported three
+triangle help pages with arguments but no usage. The corrections for
+0.7.2 keep the pricing formulas in plain text, document the S7 methods
+and require the PDF in every check. See
+[the incoming findings](../knowledge/environment/cran-tarball.md#incoming-checks-for-071)
+for details. Keep #1276 open until CRAN accepts the package.
+
+Compare the patch against the released `v0.7.1` with
+`cargo semver-checks check-release --workspace --baseline-rev v0.7.1 --release-type patch`.
+The maintainer submits the source archive from the new tag separately.
 
 ## Each release
 
-1. On the release branch (`maintenance/0.7` for 0.7.1, otherwise
+1. On the release branch (`maintenance/0.7` for 0.7.x, otherwise
    `main`), set `workspace.package.version`, the `prospicio-*`
    versions in `[workspace.dependencies]` and `Version:` in
    `R/prospicio/DESCRIPTION` to the new version (the release workflow
@@ -461,7 +475,7 @@ the archive from the eventual release tag.
    conclusion even when the workflow succeeds. Reconcile every reported
    Rust API break with the release's **Breaking changes** entries. Review
    numerical behavior and binding requirements separately. Check the
-   `cran` job and its four logs before tagging. Registry publication can
+   `cran` job and its five logs before tagging. Registry publication can
    proceed independently of either job.
 
    Licences, RustSec advisories and crate sources are checked on every
@@ -521,20 +535,24 @@ checks the file (#1276):
   `tools::checkDocFiles()`, including the arguments of S7 constructors.
   An undocumented argument triggers a warning under `R CMD check`.
 - The `cran` job (`.github/workflows/cran.yml`) also runs on pull
-  requests that change R packaging, a workspace or crate manifest, or
-  `Cargo.lock`. It builds
+  requests that change R packaging, the manual, a workspace or crate
+  manifest, or `Cargo.lock`. It builds
   `prospicio_<version>.tar.gz` with
   `python3 validation/scripts/cran_tarball.py build <new dir>`, builds it a
   second time to show that the vendored crates come out byte for byte the
-  same, and runs `R CMD check --as-cran --no-manual` on that one tarball
-  with released R on Linux, Windows and macOS and with R-devel on Linux.
+  same, and runs `R CMD check --as-cran` on that same tarball with
+  released R on Linux, Windows and macOS and R-devel on Linux and Windows.
+  Every runner must build the PDF with TinyTeX and validate the HTML
+  manual with HTML Tidy. The checks also require usage for help pages
+  with arguments.
   Both Linux checks run in a network namespace without network access.
   Each check has its own directory outside the checkout with an empty
   `CARGO_HOME`. A WARNING or an ERROR fails the job. The weekly release
   report includes the CRAN result. Each `00check.log` lists its NOTEs.
 - Its artifacts are the tarball with `inst/AUTHORS` (`cran-tarball`) and
   the check logs and example timings for released R (`cran-check-<os>`)
-  and R-devel (`cran-check-ubuntu-latest-devel`), kept 30 days.
+  and R-devel (`cran-check-<os>-devel`), kept 30 days. Each check also
+  retains the PDF manual and its LaTeX log.
 
 What the tarball holds, beyond `R/prospicio`:
 
@@ -583,8 +601,10 @@ What the tarball holds, beyond `R/prospicio`:
 To submit a release:
 
 1. After the tag's run of the Release workflow, download the
-   `cran-tarball` artifact and read the four `cran-check-*` logs. Each
-   should end `Status: OK` or with NOTEs only.
+   `cran-tarball` artifact and read all five `cran-check-*` logs. Each
+   should end `Status: OK` or with NOTEs only. Confirm that the Rd contents,
+   PDF and HTML checks passed. On resubmission, describe the
+   changes since the previous upload and explain any remaining NOTEs.
 2. Optionally run the same checks on CRAN's own builders: upload the
    tarball to win-builder (https://win-builder.r-project.org/upload.aspx,
    R-devel) and the macOS builder (https://mac.r-project.org/macbuilder/).
@@ -608,8 +628,10 @@ To build and check the tarball on a laptop: `python3
 validation/scripts/cran_tarball.py build <new dir>` (R, Rust and Python
 3.11 or later; `--offline` vendors from cargo's cache), then
 `python3 validation/scripts/cran_tarball.py check <tarball> <new dir
-outside the checkout> -- --no-manual`, which installs S7 into a library
-of its own in that directory. On Windows, check out with the
+outside the checkout>`, which installs S7 into a private library. Put
+TinyTeX or another complete TeX Live installation on `PATH` first.
+Use a recent HTML Tidy (`tidy` on Ubuntu, `tidy-html5` in Homebrew,
+included in Rtools on Windows). On Windows, check out with the
 `.gitattributes` rules in place, so `configure` and `src/Makevars*` keep
 LF line endings.
 

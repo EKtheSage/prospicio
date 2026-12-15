@@ -3,6 +3,10 @@
 \name{aggregate.triangle}
 \alias{aggregate.triangle}
 \title{Sum a triangle over keys}
+\usage{
+## S7 method for class <prospicio::triangle>
+\special{aggregate(x, keep = character(), ...)}
+}
 \arguments{
 \item{x}{A \link{triangle}.}
 

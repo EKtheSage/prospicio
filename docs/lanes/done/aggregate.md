@@ -188,3 +188,4 @@ The lane's finished items, oldest first, from [../aggregate.md](../aggregate.md)
 - #1396 Discount monthly investor flows and whole books on a curve or matching monthly deflator paths in Rust, Python and R.
 - #1389 `EventSet::write_ipc` and `read_ipc` under the optional `arrow` feature. Year lists retain empty years, sums insured, times, nullable occurrence ids, dictionary labels, aggregate amounts and the JSON run record. Python and R read and write both formats. `validation/tests/aggregate_ipc.rs` checks a 10,000-year run and reapplying a tower, and supplies the Rust files for both bindings.
 - [event-keys-in-r] #1389 R shows all digits of an event set's random number key, including values imported from Rust or Python at or above 2^53. After a merge the first key remains exact.
+- [cran-pricing-manual] #1276 Write capped losses and the distortion in PDF-safe notation in the four affected R pricing topics. The CRAN checks build the manual on every runner.
