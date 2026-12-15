@@ -46,11 +46,13 @@ report separates \code{lower_tail_mass} and the upper \code{tail_mass}.}
 \value{
 \code{recommend_grid()}: a list with \code{step}, \code{points}, \code{extent},
 \code{method} (\code{"moments"} or \code{"single_big_jump"}), \code{moment_extent} (\code{NaN}
-with an infinite variance), \code{jump_extent} and \code{tail_estimate} (roughly
-the probability beyond the grid from one claim; raise \code{log2} when it is
-not small). \code{compound_auto()}: a \link{grid_distribution} whose \code{report}
-also holds that list as \code{sizing} and checks \code{validation} against the
-original severity. \code{round_bucket()}: a numeric vector.
+with an infinite variance), \code{jump_extent}, \code{tail_estimate} (roughly
+the probability beyond the grid from one claim), \code{zero_index} and
+\code{origin}. Raise \code{log2} when \code{tail_estimate} is large.
+\code{compound_auto()} returns a \link{grid_distribution}. Its \code{report} includes
+that list as \code{sizing} in position 8, followed by \code{lower_tail_mass} and
+\code{validation} against the original severity. \code{round_bucket()} returns a
+numeric vector.
 }
 \description{
 \code{recommend_grid()} chooses a grid (bucket size and number of points) for

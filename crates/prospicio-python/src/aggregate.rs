@@ -589,11 +589,6 @@ fn cell_dict<'py>(
     c: &prospicio_aggregate::GridCell,
 ) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
     let d = pyo3::types::PyDict::new(py);
-    d.set_item(
-        "validation",
-        c.validation.clone().map(|inner| PyValidation { inner }),
-    )?;
-    d.set_item("zero_index", c.zero_index)?;
     d.set_item("d_step", c.d_step)?;
     d.set_item("d_log2", c.d_log2)?;
     d.set_item("step", c.step)?;
@@ -615,6 +610,11 @@ fn cell_dict<'py>(
     d.set_item("defective", c.defective)?;
     d.set_item("selected", c.selected)?;
     d.set_item("note", &c.note)?;
+    d.set_item(
+        "validation",
+        c.validation.clone().map(|inner| PyValidation { inner }),
+    )?;
+    d.set_item("zero_index", c.zero_index)?;
     Ok(d)
 }
 
@@ -626,13 +626,15 @@ impl PyGridAudit {
         self.inner.best().zero_index
     }
 
-    /// Each built cell has a ``validation`` verdict, ``None`` on a failed build.
-    /// Every cell built, the center first, as dicts: ``d_step`` and
+    /// Audit rows as dictionaries, center first. The fields are ``d_step`` and
     /// ``d_log2`` (the moves from the center, in doublings), ``step``,
     /// ``log2``, ``score``, the six terms (``severity_mean`` to
     /// ``aggregate_skew``, ``None`` when skipped), ``tail_mass`` (the mass
     /// beyond the grid), ``aliasing_error``, ``defective`` (mass lost, so
     /// never chosen while a sound cell exists), ``selected`` and ``note``.
+    /// Two fields follow those original columns. ``validation`` is the
+    /// verdict or ``None`` on a failed build, and ``zero_index`` counts
+    /// the grid points below zero.
     #[getter]
     fn cells<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
         self.inner.cells.iter().map(|c| cell_dict(py, c)).collect()

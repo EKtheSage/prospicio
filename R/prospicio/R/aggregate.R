@@ -72,11 +72,13 @@ compound_distribution <- function(frequency, severity, points, method = c("panje
 #' @param bs Positive bucket sizes.
 #' @returns `recommend_grid()`: a list with `step`, `points`, `extent`,
 #'   `method` (`"moments"` or `"single_big_jump"`), `moment_extent` (`NaN`
-#'   with an infinite variance), `jump_extent` and `tail_estimate` (roughly
-#'   the probability beyond the grid from one claim; raise `log2` when it is
-#'   not small). `compound_auto()`: a [grid_distribution] whose `report`
-#'   also holds that list as `sizing` and checks `validation` against the
-#'   original severity. `round_bucket()`: a numeric vector.
+#'   with an infinite variance), `jump_extent`, `tail_estimate` (roughly
+#'   the probability beyond the grid from one claim), `zero_index` and
+#'   `origin`. Raise `log2` when `tail_estimate` is large.
+#'   `compound_auto()` returns a [grid_distribution]. Its `report` includes
+#'   that list as `sizing` in position 8, followed by `lower_tail_mass` and
+#'   `validation` against the original severity. `round_bucket()` returns a
+#'   numeric vector.
 #' @export
 #' @examples
 #' g <- recommend_grid(poisson_count(10), gamma_distribution(1 / 0.49, 50 * 0.49))
@@ -162,14 +164,16 @@ round_bucket <- function(bs) rust_result(round_bucket_rust(as.double(bs)))
 #' @param h A lattice step.
 #' @param extent The span the grid must cover.
 #' @returns `recommend_portfolio_grid()`: a list as [recommend_grid()]'s.
-#'   `audit_grid()` and `audit_portfolio_grid()`: a list with `validation`
-#'   (one verdict per row, `NULL` for a failed build) and `cells` (a
-#'   data frame, the center first: `d_step` and `d_log2`, the moves from the
-#'   center in doublings, `step`, `log2`, `score`, the six terms
-#'   `severity_mean` to `aggregate_skew` (`NaN` when skipped), `tail_mass`,
-#'   `aliasing_error`, `defective`, `selected`, `note`), `selected` (the
-#'   chosen row), `step`, `log2` and `score` of the chosen cell, `probed`
-#'   (`FALSE` when the center met the target), `grew` and `reason`.
+#'   `audit_grid()` and `audit_portfolio_grid()` return a list. Its first
+#'   element, `cells`, is a data frame with the center first. The columns
+#'   are `d_step` and `d_log2` (moves from the center in doublings), `step`,
+#'   `log2`, `score`, the six terms `severity_mean` to `aggregate_skew`
+#'   (`NaN` when skipped), `tail_mass`, `aliasing_error`, `defective`,
+#'   `selected`, `note` and `zero_index`. The other list elements are
+#'   `selected` (the chosen row), `step`, `log2` and `score` of that row,
+#'   `probed` (`FALSE` when the center met the target), `grew`, `reason`,
+#'   `validation` (one verdict per row, `NULL` for a failed build) and
+#'   `zero_index` of the chosen row.
 #'   `validate_grid()`: a list with `passes`, `flags` (the failures by
 #'   `aggregate`'s names), `description`, `terms` (the six, `NaN` when
 #'   skipped), `convolution_residual` and `tail_mass`.
