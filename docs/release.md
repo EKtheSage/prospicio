@@ -542,8 +542,9 @@ checks the file (#1276):
   second time to show that the vendored crates come out byte for byte the
   same, and runs `R CMD check --as-cran` on that same tarball with
   released R on Linux, Windows and macOS and R-devel on Linux and Windows.
-  Every runner installs TinyTeX before checking and must produce the PDF
-  manual. The checks also require usage for help pages with arguments.
+  Every runner must build the PDF with TinyTeX and validate the HTML
+  manual with HTML Tidy. The checks also require usage for help pages
+  with arguments.
   Both Linux checks run in a network namespace without network access.
   Each check has its own directory outside the checkout with an empty
   `CARGO_HOME`. A WARNING or an ERROR fails the job. The weekly release
@@ -601,8 +602,8 @@ To submit a release:
 
 1. After the tag's run of the Release workflow, download the
    `cran-tarball` artifact and read all five `cran-check-*` logs. Each
-   should end `Status: OK` or with NOTEs only. Confirm that both the Rd
-   contents and the PDF manual passed. On resubmission, describe the
+   should end `Status: OK` or with NOTEs only. Confirm that the Rd contents,
+   PDF and HTML checks passed. On resubmission, describe the
    changes since the previous upload and explain any remaining NOTEs.
 2. Optionally run the same checks on CRAN's own builders: upload the
    tarball to win-builder (https://win-builder.r-project.org/upload.aspx,
@@ -629,7 +630,8 @@ validation/scripts/cran_tarball.py build <new dir>` (R, Rust and Python
 `python3 validation/scripts/cran_tarball.py check <tarball> <new dir
 outside the checkout>`, which installs S7 into a private library. Put
 TinyTeX or another complete TeX Live installation on `PATH` first.
-On Windows, check out with the
+Use a recent HTML Tidy (`tidy` on Ubuntu, `tidy-html5` in Homebrew,
+included in Rtools on Windows). On Windows, check out with the
 `.gitattributes` rules in place, so `configure` and `src/Makevars*` keep
 LF line endings.
 

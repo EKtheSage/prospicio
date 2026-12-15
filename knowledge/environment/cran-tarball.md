@@ -344,6 +344,14 @@ requires a nonempty PDF on each runner and enables the additional
 Rd usage check on R versions that support it. A new package above the
 size guideline still needs an explanation for the vendored sources.
 
+In the [first rehearsal after the fix](https://github.com/EKtheSage/prospicio/actions/runs/49509830327),
+R-devel and released R on Linux produced the PDF but skipped HTML
+validation because the runner had no `tidy` command. The macOS runner's
+system `tidy` was too old. Both conditions produced a NOTE and a zero
+exit status. The workflow installs HTML Tidy on these two systems and
+checks for an OK result on the HTML manual. Rtools supplies the Windows
+executable.
+
 ### Local Windows check
 
 On Windows 11 with R 4.5.3, an inherited `LC_CTYPE=C.UTF-8` printed
