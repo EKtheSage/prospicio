@@ -397,8 +397,8 @@ S7::method(print, negative_binomial_count) <- function(x, ...) {
 #'   rounded probabilities; the sum must be positive.
 #' @returns A `grid_distribution` object, which inherits from [distribution]. Its `report`
 #'   property is `NULL` for a grid built from probabilities, or a list with
-#'   `method`, `step`, `points`, `lower_tail_mass`, `tail_mass`, `source_mean`, `grid_mean` and
-#'   `mean_error`.
+#'   `method`, `step`, `points`, `tail_mass`, `source_mean`, `grid_mean`,
+#'   `mean_error` and `lower_tail_mass`.
 #' @param ptr Internal: an existing object to wrap.
 #' @export
 #' @examples

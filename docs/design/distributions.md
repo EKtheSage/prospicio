@@ -2150,6 +2150,9 @@ points. Operations that require nonnegative losses still check support.
 `ChfDistribution` remains useful for Fourier inversion on an arbitrary
 window that need not contain zero.
 
+The R discretization report appends `lower_tail_mass` after the seven
+original fields. The fifth entry remains `source_mean`.
+
 A discretization collects probability outside the window at the nearest
 endpoint. Report the two tails separately. On a window from `a` to `b` the
 local moment rule approximates the clipped variable `min(max(X,a),b)`.

@@ -91,14 +91,16 @@ a positive \code{zero_index} or \code{signed = TRUE} to audit signed amounts.}
 }
 \value{
 \code{recommend_portfolio_grid()}: a list as \code{\link[=recommend_grid]{recommend_grid()}}'s.
-\code{audit_grid()} and \code{audit_portfolio_grid()}: a list with \code{validation}
-(one verdict per row, \code{NULL} for a failed build) and \code{cells} (a
-data frame, the center first: \code{d_step} and \code{d_log2}, the moves from the
-center in doublings, \code{step}, \code{log2}, \code{score}, the six terms
-\code{severity_mean} to \code{aggregate_skew} (\code{NaN} when skipped), \code{tail_mass},
-\code{aliasing_error}, \code{defective}, \code{selected}, \code{note}), \code{selected} (the
-chosen row), \code{step}, \code{log2} and \code{score} of the chosen cell, \code{probed}
-(\code{FALSE} when the center met the target), \code{grew} and \code{reason}.
+\code{audit_grid()} and \code{audit_portfolio_grid()} return a list. Its first
+element, \code{cells}, is a data frame with the center first. The columns
+are \code{d_step} and \code{d_log2} (moves from the center in doublings), \code{step},
+\code{log2}, \code{score}, the six terms \code{severity_mean} to \code{aggregate_skew}
+(\code{NaN} when skipped), \code{tail_mass}, \code{aliasing_error}, \code{defective},
+\code{selected}, \code{note} and \code{zero_index}. The other list elements are
+\code{selected} (the chosen row), \code{step}, \code{log2} and \code{score} of that row,
+\code{probed} (\code{FALSE} when the center met the target), \code{grew}, \code{reason},
+\code{validation} (one verdict per row, \code{NULL} for a failed build) and
+\code{zero_index} of the chosen row.
 \code{validate_grid()}: a list with \code{passes}, \code{flags} (the failures by
 \code{aggregate}'s names), \code{description}, \code{terms} (the six, \code{NaN} when
 skipped), \code{convolution_residual} and \code{tail_mass}.

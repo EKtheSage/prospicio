@@ -22,8 +22,8 @@ rounded probabilities; the sum must be positive.}
 \value{
 A \code{grid_distribution} object, which inherits from \link{distribution}. Its \code{report}
 property is \code{NULL} for a grid built from probabilities, or a list with
-\code{method}, \code{step}, \code{points}, \code{lower_tail_mass}, \code{tail_mass}, \code{source_mean}, \code{grid_mean} and
-\code{mean_error}.
+\code{method}, \code{step}, \code{points}, \code{tail_mass}, \code{source_mean}, \code{grid_mean},
+\code{mean_error} and \code{lower_tail_mass}.
 }
 \description{
 Named \code{grid_distribution} so it does not mask \code{graphics::grid()}.
