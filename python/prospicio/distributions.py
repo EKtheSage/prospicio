@@ -150,7 +150,7 @@ def from_scipy(frozen) -> Custom:
         positive excess. For signed losses, pass a positive ``zero_index`` to
         ``Grid.rounding`` to leave room below zero. A grid starting at zero
         rejects a negative lower bound. For an annual FFT, choose the
-    annual ``zero_index`` separately to allow for several negative claims.
+        annual ``zero_index`` separately to allow for several negative claims.
 
     Notes
     -----
