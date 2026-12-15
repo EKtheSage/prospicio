@@ -80,21 +80,30 @@ impl Counting for AnyCount {
 }
 
 pub(crate) fn compound_list(r: &CompoundReport) -> List {
+    compound_report(r, None)
+}
+
+fn compound_report(r: &CompoundReport, size: Option<&prospicio_aggregate::GridSize>) -> List {
     let method = match r.method {
         CompoundMethod::Panjer => "panjer",
         CompoundMethod::Fft => "fft",
     };
-    list!(
-        method = method,
-        points = r.points as f64,
-        tail_mass = r.tail_mass,
-        lower_tail_mass = r.lower_tail_mass,
-        aliasing_error = r.aliasing_error,
-        expected_mean = r.expected_mean,
-        grid_mean = r.grid_mean,
-        mean_error = r.mean_error(),
-        validation = validation_list(&r.validation)
-    )
+    // Keep the original fields first, including sizing at position 8 for compound_auto.
+    let mut fields: Vec<(&str, Robj)> = vec![
+        ("method", method.into()),
+        ("points", (r.points as f64).into()),
+        ("tail_mass", r.tail_mass.into()),
+        ("aliasing_error", r.aliasing_error.into()),
+        ("expected_mean", r.expected_mean.into()),
+        ("grid_mean", r.grid_mean.into()),
+        ("mean_error", r.mean_error().into()),
+    ];
+    if let Some(size) = size {
+        fields.push(("sizing", grid_size_list(size).into()));
+    }
+    fields.push(("lower_tail_mass", r.lower_tail_mass.into()));
+    fields.push(("validation", validation_list(&r.validation).into()));
+    List::from_pairs(fields)
 }
 
 /// Compound distribution of `S = X_1 + ... + X_N` on the severity grid's
@@ -161,14 +170,14 @@ fn grid_size_list(g: &prospicio_aggregate::GridSize) -> List {
     };
     list!(
         step = g.step,
-        zero_index = g.zero_index as f64,
-        origin = -(g.zero_index as f64) * g.step,
         points = g.points as f64,
         extent = g.extent,
         method = method,
         moment_extent = g.moment_extent.unwrap_or(f64::NAN),
         jump_extent = g.jump_extent.unwrap_or(f64::NAN),
-        tail_estimate = g.tail_estimate
+        tail_estimate = g.tail_estimate,
+        zero_index = g.zero_index as f64,
+        origin = -(g.zero_index as f64) * g.step
     )
 }
 
@@ -298,7 +307,6 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
             .collect()
     };
     let cells = list!(
-        zero_index = col(&|c| c.zero_index as f64),
         d_step = col(&|c| f64::from(c.d_step)),
         d_log2 = col(&|c| f64::from(c.d_log2)),
         step = col(&|c| c.step),
@@ -314,25 +322,26 @@ fn grid_audit_list(a: &prospicio_aggregate::GridAudit) -> List {
         aliasing_error = col(&|c| c.aliasing_error),
         defective = a.cells.iter().map(|c| c.defective).collect::<Vec<_>>(),
         selected = a.cells.iter().map(|c| c.selected).collect::<Vec<_>>(),
-        note = a.cells.iter().map(|c| c.note.as_str()).collect::<Vec<_>>()
+        note = a.cells.iter().map(|c| c.note.as_str()).collect::<Vec<_>>(),
+        zero_index = col(&|c| c.zero_index as f64)
     );
     let b = a.best();
     list!(
         cells = cells,
+        selected = (a.selected + 1) as f64,
+        step = b.step,
+        log2 = f64::from(b.log2),
+        score = b.score,
+        probed = a.probed,
+        grew = a.grew,
+        reason = a.reason.as_str(),
         validation = List::from_values(a.cells.iter().map(|c| -> Robj {
             match &c.validation {
                 Some(v) => validation_list(v).into(),
                 None => ().into(),
             }
         })),
-        selected = (a.selected + 1) as f64,
-        step = b.step,
-        zero_index = b.zero_index as f64,
-        log2 = f64::from(b.log2),
-        score = b.score,
-        probed = a.probed,
-        grew = a.grew,
-        reason = a.reason.as_str()
+        zero_index = b.zero_index as f64
     )
 }
 
@@ -484,15 +493,10 @@ fn compound_auto_rust(
         prospicio_aggregate::fft_auto(n.as_counting(), &sev, &control)
     }
     .map_err(to_r)?;
-    let mut rep = compound_list(&report);
-    let mut names: Vec<String> = rep
-        .names()
-        .map_or_else(Vec::new, |n| n.map(String::from).collect());
-    let mut values: Vec<Robj> = rep.values().collect();
-    names.push("sizing".into());
-    values.push(grid_size_list(&size).into());
-    rep = List::from_names_and_values(names, values).map_err(|e| Error::Other(e.to_string()))?;
-    Ok(Grid::with_report(inner, rep))
+    Ok(Grid::with_report(
+        inner,
+        compound_report(&report, Some(&size)),
+    ))
 }
 
 /// Simulated years of individual losses.

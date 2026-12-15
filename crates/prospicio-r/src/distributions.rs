@@ -444,10 +444,10 @@ fn discretization_list(r: &DiscretizationReport) -> List {
         step = r.step,
         points = r.points as f64,
         tail_mass = r.tail_mass,
-        lower_tail_mass = r.lower_tail_mass,
         source_mean = r.source_mean,
         grid_mean = r.grid_mean,
-        mean_error = r.mean_error()
+        mean_error = r.mean_error(),
+        lower_tail_mass = r.lower_tail_mass
     )
 }
 

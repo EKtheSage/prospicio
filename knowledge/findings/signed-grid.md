@@ -16,6 +16,12 @@ sources:
   - id: r_amounts
     resource: ../R/prospicio/tests/test-probability-signed-grid.R
     title: Tail averages and ledger results from a signed grid
+  - id: r_order
+    resource: ../R/prospicio/tests/test-aggregate-grid-report-order.R
+    title: R sizing, report and audit positions
+  - id: py_order
+    resource: ../python/tests/test_aggregate_grid_report_order.py
+    title: Column order in Python grid audit rows
   - id: joint
     resource: ../validation/tests/aggregate_signed_grid.rs
     title: Independent pairs enumerated in amount coordinates
@@ -89,3 +95,17 @@ endpoint is at most `e G(E[exp(-d X / w)])`, where `G` is the count
 generating function. On that event, `exp(-d S / w)` is at least `1/e`.
 The tests compare both tails for a Poisson count beyond the midpoint
 and a binomial count concentrated near the full period.
+
+## Report positions
+
+For a Poisson count of mean 2 and a gamma severity of shape 2 and scale 3,
+a grid with `log2 = 9` has 512 points and no points below zero. In an R
+recommendation, placing `zero_index` second would silently change
+`size[[2]]` from 512 to 0. The equivalent risk in a discretization
+report is reading a tail probability of 0 in place of a mean of 6.
+The R reports append new fields after their original entries.[^r_order]
+Single and portfolio audits in both languages keep the original 16
+columns through `note` before the new columns.[^py_order][^r_order]
+
+[^r_order]: R/prospicio/tests/test-aggregate-grid-report-order.R
+[^py_order]: python/tests/test_aggregate_grid_report_order.py

@@ -21170,13 +21170,15 @@ class GridAudit:
     @property
     def cells(self, /) -> list[dict]:
         """
-        Each built cell has a ``validation`` verdict, ``None`` on a failed build.
-        Every cell built, the center first, as dicts: ``d_step`` and
+        Audit rows as dictionaries, center first. The fields are ``d_step`` and
         ``d_log2`` (the moves from the center, in doublings), ``step``,
         ``log2``, ``score``, the six terms (``severity_mean`` to
         ``aggregate_skew``, ``None`` when skipped), ``tail_mass`` (the mass
         beyond the grid), ``aliasing_error``, ``defective`` (mass lost, so
         never chosen while a sound cell exists), ``selected`` and ``note``.
+        Two fields follow those original columns. ``validation`` is the
+        verdict or ``None`` on a failed build, and ``zero_index`` counts
+        the grid points below zero.
         """
     @property
     def grew(self, /) -> bool:

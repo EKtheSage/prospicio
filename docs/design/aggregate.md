@@ -1915,6 +1915,12 @@ aliasing error as well.
 | Portfolio audit | Claim-weighted severity mixture and sum of independent compound cumulants |
 | Reinsurance | Gross grid and per-loss recovery before interpolation, where available |
 
+In R, append new fields after the existing report entries. This leaves
+`points` second in a grid recommendation and `sizing` eighth in the
+report from `compound_auto`. Python dictionaries and R data frames keep
+the first 16 audit columns in the same order, from `d_step` to `note`.
+Code selecting a column by position then reads the same quantity.
+
 The same moment calculations read the two grids already in memory.
 Python and R pass the reference distribution to `fft`. The Rust helper
 `fft_with_moments` lets a native host such as Excel supply raw moments
