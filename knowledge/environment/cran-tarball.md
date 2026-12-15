@@ -344,4 +344,15 @@ requires a nonempty PDF on each runner and enables the additional
 Rd usage check on R versions that support it. A new package above the
 size guideline still needs an explanation for the vendored sources.
 
+### Local Windows check
+
+On Windows 11 with R 4.5.3, an inherited `LC_CTYPE=C.UTF-8` printed
+`Setting LC_CTYPE=C.UTF-8 failed` even for `Rscript --vanilla` without
+a package. The process fell back to ASCII. With this setting, the
+0.7.2 candidate installed offline but R interpreted the startup warning
+as a DESCRIPTION check failure. Clearing that variable in the check
+process let R select `English_United States.utf8` on this machine.
+Check with `Rscript --vanilla -e 'print(Sys.getlocale("LC_CTYPE"))'`
+before investigating a package metadata failure with this message.
+
 [^staging]: `validation/scripts/test_cran_staging.py` (#1276).
