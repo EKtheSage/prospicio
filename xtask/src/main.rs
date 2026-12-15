@@ -1594,8 +1594,12 @@ fn xll_bundle() -> Result {
             xll.display()
         ));
     }
-    let py = check::find_python(Some(("openpyxl", "openpyxl")))
-        .ok_or("xll bundle: no Python with openpyxl (python3, python, uv)")?;
+    const WORKBOOK: (&str, &str) = (
+        "from openpyxl.worksheet.formula import ArrayFormula",
+        "openpyxl>=3.1",
+    );
+    let py = check::find_python(Some(WORKBOOK))
+        .ok_or("xll bundle: openpyxl >= 3.1 required (tried python3, python and uv)")?;
 
     stage_xll_bundle(&out, |bundle| {
         step("test workbook");

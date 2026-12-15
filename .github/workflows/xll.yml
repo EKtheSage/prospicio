@@ -105,7 +105,7 @@ jobs:
         run: |
           # The task runs python3 without -I: pip installs into the user
           # site, which -I leaves out.
-          python3 -m pip install --quiet openpyxl
+          python3 -m pip install --quiet 'openpyxl>=3.1'
           cargo xtask xll bundle
           (cd target/xll/prospicio-xll && sha256sum -c prospicio.xll.sha256)
       - uses: actions/upload-artifact@v4

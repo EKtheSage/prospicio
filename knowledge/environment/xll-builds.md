@@ -90,8 +90,10 @@ sources:
 * `cargo xtask xll bundle` builds a fresh folder beside the previous one
   and hashes the actual copy of the add-in after any signing. A failed
   workbook or checksum step leaves the previous folder in place.[^bundle]
-  On Windows, if the Store's `python3` stub and `python` cannot import
-  openpyxl, the task can use `uv run --no-project --with openpyxl python`.
+* The workbook imports `ArrayFormula` from `openpyxl.worksheet.formula`.
+  With openpyxl 3.0.10, `import openpyxl` succeeds but that import fails.
+  Version 3.1.0 writes the workbook. The task checks the required import
+  in `python3` and `python` before trying `uv` with `openpyxl>=3.1`.
   The December 2026 workbook at #1467 has 285 spilling formulas on 38
   sheets. The Windows test host registered 168 functions and passed 104
   checks with that build.[^harness]

@@ -174,33 +174,29 @@ fn works(mut cmd: Command) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// pyyaml, which `check_okf.py` imports: its import name and its package.
-const PYYAML: (&str, &str) = ("yaml", "pyyaml");
+/// The import that the script requires and the package to request from uv.
+const PYYAML: (&str, &str) = ("import yaml", "pyyaml");
 
-/// Finds Python the way the scripts expect: `python3`, `python`, then
-/// `uv run --no-project python`. The Windows Store's `python3` stub exits
-/// non-zero, so it is passed over. `module` also asks for a package, as its
-/// import name and the name it installs under; uv gets it with `--with`.
-pub(crate) fn find_python(module: Option<(&str, &str)>) -> Option<Python> {
-    let probe = match module {
-        Some((import, _)) => format!("import {import}"),
-        None => "import sys".to_owned(),
-    };
+/// Try `python3`, `python`, then `uv run --no-project python`. Run the
+/// actual import each script needs. A package can be installed but too
+/// old to provide it, or `python3` can be the Windows Store stub.
+pub(crate) fn find_python(requirement: Option<(&str, &str)>) -> Option<Python> {
+    let probe = requirement.map_or("import sys", |(import, _)| import);
     for name in ["python3", "python"] {
         let mut c = Command::new(name);
-        c.args(["-c", &probe]);
+        c.args(["-c", probe]);
         if works(c) {
             return Some(Python(vec![name.into()]));
         }
     }
     let mut args: Vec<String> = ["uv", "run", "--no-project"].map(String::from).into();
-    if let Some((_, package)) = module {
+    if let Some((_, package)) = requirement {
         args.extend(["--with".into(), package.into()]);
     }
     args.push("python".into());
     let py = Python(args);
     let mut c = py.command();
-    c.args(["-c", &probe]);
+    c.args(["-c", probe]);
     works(c).then_some(py)
 }
 

@@ -699,12 +699,13 @@ version check stops the build before compilation. For local builds,
 `cargo xtask xll` alone allows the smoke test to be skipped if those
 tools are unavailable.
 
-The bundle command needs Python with openpyxl or `uv`. It packages
+The bundle command looks for Python with openpyxl 3.1 or later. If
+neither `python3` nor `python` has it, the command tries `uv`. It packages
 the existing add-in, its SHA-256 checksum, this README and the test
 workbook. A failed workbook build leaves the previous bundle intact.
 
 To generate just the workbook, run `python3 harness/make_workbook.py
-prospicio-xll-test.xlsx` from this crate with openpyxl installed. The
-workbook checks example calls against published values, results from R
-or Python, and identities. A
-check reads TRUE when the function agrees.
+prospicio-xll-test.xlsx` from this crate with openpyxl 3.1 or later.
+The workbook checks example calls against published values, results
+from R or Python, and identities. A check reads TRUE when the function
+agrees.
