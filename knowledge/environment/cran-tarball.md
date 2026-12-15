@@ -352,6 +352,15 @@ exit status. The workflow installs HTML Tidy on these two systems and
 checks for an OK result on the HTML manual. Rtools supplies the Windows
 executable.
 
+The [maintenance checks with HTML Tidy](https://github.com/EKtheSage/prospicio/actions/runs/49514321387)
+passed on the same corrected 0.7.1 test archive on all five runners.
+Released R on Windows, macOS and Ubuntu and R-devel on Windows and
+Ubuntu each checked the PDF, the HTML manual and the Rd usage sections.
+The remaining NOTEs covered the archive size and, on Ubuntu, the
+unavailable time check. The Windows R-devel run used r91093, the same
+revision as the CRAN pretest. The Linux runners used Ubuntu. CRAN used
+Debian.
+
 ### Local Windows check
 
 On Windows 11 with R 4.5.3, an inherited `LC_CTYPE=C.UTF-8` printed
