@@ -5,7 +5,7 @@ name: CRAN tarball
 # package needs and the third-party crates vendored in
 # src/rust/vendor.tar.xz, so it installs offline. Then checks the tarball
 # with released R on Linux, Windows and macOS, plus R-devel on Linux and
-# Windows. Each check builds the PDF manual from the package it installs.
+# Windows. Each check builds the PDF and validates the HTML manual.
 # Each `R CMD check --as-cran` uses its own directory outside the checkout
 # with an empty CARGO_HOME. Both Linux jobs run without a network.
 # The run stores the tarball and logs as artifacts. The maintainer
@@ -123,6 +123,18 @@ jobs:
       - uses: r-lib/actions/setup-tinytex@v2
         env:
           TINYTEX_INSTALLER: TinyTeX
+      # Rtools supplies HTML Tidy on Windows. Linux lacks it and the
+      # system tidy on macOS is too old for R CMD check.
+      - name: Install HTML Tidy
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends tidy
+          else
+            brew install tidy-html5
+            echo "$(brew --prefix tidy-html5)/bin" >> "$GITHUB_PATH"
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -165,8 +177,10 @@ jobs:
           else
             "${cmd[@]}"
           fi
-          # A successful check that skipped the manual cannot qualify.
-          test -s "$RUNNER_TEMP/check/prospicio.Rcheck/prospicio-manual.pdf"
+          # R can finish with a NOTE when it skips HTML validation.
+          result="$RUNNER_TEMP/check/prospicio.Rcheck"
+          test -s "$result/prospicio-manual.pdf"
+          grep -E '^\* checking HTML version of manual .* OK[[:space:]]*$' "$result/00check.log"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
