@@ -1,5 +1,5 @@
-"""Writes a test workbook for the XLL: RAA with every function in place
-and R ChainLadder's totals beside them.
+"""Write a test workbook of XLL examples, including RAA comparisons
+with R ChainLadder. Requires openpyxl 3.1 or later.
 
     python3 make_workbook.py prospicio-xll-test.xlsx
 

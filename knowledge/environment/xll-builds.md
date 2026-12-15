@@ -5,15 +5,24 @@ description: How the 64-bit XLL cross-builds from Linux with MinGW, what it impo
 tags: [environment, excel, xll, windows, wine]
 status: stable
 generated: { by: claude-code/cloud-session, at: 2026-11-05T12:00:00Z }
-verified: { by: process:ci, at: 2026-12-12T20:15:00Z }
-stale_after: 2027-06-12T00:00:00Z
+verified: { by: process:ci, at: 2026-12-15T06:27:00Z }
+stale_after: 2027-06-15T00:00:00Z
 sources:
+  - id: probe
+    resource: ../xtask/tests/xll.rs
+    title: Strict XLL build with missing and failing tools
+  - id: bundle
+    resource: ../xtask/src/xll_tests.rs
+    title: Bundle replacement and checksum tests
   - id: omitted
     resource: ../crates/prospicio-xll/tests/cat_omitted_arguments.rs
     title: Direct calls with omitted worksheet arguments
   - id: design
     resource: ../docs/design/xll.md
     title: xll.md, the XLL design note
+  - id: workbook
+    resource: ../crates/prospicio-xll/harness/make_workbook.py
+    title: The workbook and the generated EVT examples
   - id: harness
     resource: ../crates/prospicio-xll/harness/fake_excel.c
     title: The fake-Excel smoke test
@@ -69,10 +78,34 @@ sources:
   can take.
 * On GitHub's `ubuntu-24.04` runner the XLL workflow's build job (apt
   install of MinGW and Wine, the release build, the Wine smoke test, the
-  workbook and the artifact) takes about two minutes (checked 2026-10-16,
+  workbook and the artifact) took about two minutes (checked 2026-10-16,
   PR #284). Wine runs headless there with no display. `python3 -m pip
   install` puts packages in the user site on that runner, which
   `python3 -I` leaves out, so the workbook script runs without `-I`.
+  By 2026-12-04 the job took 3 to 7 minutes on pushes to `main` (runs
+  47317490259, 47275557089 and 47158181878), of which `cargo xtask xll`
+  with fat link-time optimization on one codegen unit was 2 to 2.6
+  minutes and the rest mostly the apt install.
+* `cargo xtask xll --strict` requires a successful `--version` from
+  `x86_64-w64-mingw32-gcc` and, outside Windows, `wine`. Without the
+  flag a local build can skip the test host when those tools are
+  unavailable. A GNU cross-build still needs a working linker.[^probe]
+* `cargo xtask xll bundle` builds a fresh folder beside the previous one
+  and hashes the actual copy of the add-in after any signing. A failed
+  workbook or checksum step leaves the previous folder in place.[^bundle]
+* The workbook imports `ArrayFormula` from `openpyxl.worksheet.formula`.
+  With openpyxl 3.0.10, `import openpyxl` succeeds but that import fails.
+  Version 3.1.0 writes the workbook. The task checks the required import
+  in `python3` and `python` before trying `uv` with `openpyxl>=3.1`.
+  Versions 3.1.0 and 3.1.5 generated the same 7,014 formulas, including
+  285 spilling formulas, across 38 sheets on Windows.[^workbook]
+* The Windows workbook and the one from Linux XLL run 49462090868
+  (`0092d52a`) agreed on every formula. Two generated Burr quantiles,
+  `EVT!A499` and `EVT!A619`, differed by at most 2.3e-16. Running the
+  original script on Windows reproduced the Windows values. Compare
+  formulas and use a tolerance for numeric inputs across hosts.[^workbook]
+  The Windows test host registered 168 functions and passed 104 checks.
+  The workbook itself called 157 distinct functions.[^harness]
 * A cloud session cannot download Actions logs or artifacts: both are
   served from `*.blob.core.windows.net`, which its egress proxy refuses.
   The job's steps and annotations come from the API

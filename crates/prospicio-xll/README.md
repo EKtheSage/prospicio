@@ -681,17 +681,31 @@ labelled in `companies`, with their premiums; chain its summary into
 
 ## Build and test
 
+To reproduce the CI bundle, run these commands from the repository root.
+
 ```sh
-cargo xtask xll        # target/xll/prospicio.xll, then the fake-Excel smoke test
+cargo xtask xll --strict
+# If signing, sign target/xll/prospicio.xll in place here.
+cargo xtask xll bundle
+(cd target/xll/prospicio-xll && sha256sum -c prospicio.xll.sha256)
 ```
 
-On Windows this uses the MSVC target (`rustup target add
+On Windows the build uses the MSVC target (`rustup target add
 x86_64-pc-windows-msvc`). Elsewhere it uses the GNU target with MinGW
 (`rustup target add x86_64-pc-windows-gnu`, `apt install
-gcc-mingw-w64-x86-64`). The smoke test runs when `x86_64-w64-mingw32-gcc`
-is found, under Wine off Windows.
+gcc-mingw-w64-x86-64`). The test host needs `x86_64-w64-mingw32-gcc`
+and, outside Windows, `wine`. With `--strict`, a missing tool or a failed
+version check stops the build before compilation. For local builds,
+`cargo xtask xll` alone allows the smoke test to be skipped if those
+tools are unavailable.
 
-`python3 harness/make_workbook.py prospicio-xll-test.xlsx` (needs
-openpyxl) writes a test workbook that calls every function with a check
-beside it: a published value, R's or Python's result, or an identity. A
-check reads TRUE when the function agrees.
+The bundle command looks for Python with openpyxl 3.1 or later. If
+neither `python3` nor `python` has it, the command tries `uv`. It packages
+the existing add-in, its SHA-256 checksum, this README and the test
+workbook. A failed workbook build leaves the previous bundle intact.
+
+To generate just the workbook, run `python3 harness/make_workbook.py
+prospicio-xll-test.xlsx` from this crate with openpyxl 3.1 or later.
+The workbook checks example calls against published values, results
+from R or Python, and identities. A check reads TRUE when the function
+agrees.

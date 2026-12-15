@@ -865,12 +865,13 @@ what it is aiming for by v1.0.
 
 - **Now:** a prototype XLL for 64-bit desktop Excel (`docs/design/xll.md`):
   the chain ladder and Mack with standard errors as worksheet functions,
-  built by `cargo xtask xll`, a local file, tested by the user in Excel 365;
-  layer pricing (LEV, layer loss, layer CV, ILF) on a Pareto or lognormal
-  severity; the ODP bootstrap exhibit; built, smoke-tested and kept as an
-  artifact by CI, attached to a draft release on a version tag; the
-  bootstrap's draws as a table; Mack's bootstrap; the expected-loss
-  methods (expected loss, BF, Benktander, Cape Cod); Mack's sigma rule and
+  tested by the user in Excel 365. Pipelines run `cargo xtask xll --strict`
+  for the build and smoke test, then `cargo xtask xll bundle` after any
+  signing. CI keeps the bundle as an artifact and attaches it to a draft
+  release on a version tag. Features include layer pricing (LEV, layer
+  loss, layer CV, ILF) on a Pareto or lognormal severity, the ODP
+  bootstrap exhibit and draws, Mack's bootstrap, the expected-loss
+  methods (expected loss, BF, Benktander, Cape Cod), Mack's sigma rule and
   selected factors; the one-year view (Merz-Wuthrich, both bootstraps);
   Clark's LDF and Cape Cod; triangle helpers; severities over every
   parametric family; the Pareto helpers; the piecewise and generalized
