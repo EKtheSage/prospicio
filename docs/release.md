@@ -559,7 +559,7 @@ reproducible simulation outputs.
    conclusion even when the workflow succeeds. Reconcile every reported
    Rust API break with the release's **Breaking changes** entries. Review
    numerical behavior and binding requirements separately. Check the
-   `cran` job and its four logs before tagging. Registry publication can
+   `cran` job and its five logs before tagging. Registry publication can
    proceed independently of either job.
 
    When repeating `cargo publish --workspace --dry-run` locally for the
