@@ -625,6 +625,8 @@ def check(args: argparse.Namespace) -> None:
         # The optional packages in Suggests are not all installed here
         # (arrow, lightgbm, xgboost); CRAN's machines have them.
         _R_CHECK_FORCE_SUGGESTS_="false",
+        # CRAN's incoming Debian checks report arguments without usage.
+        _R_CHECK_RD_CONTENTS_USAGE_="true",
         _R_CHECK_CRAN_INCOMING_REMOTE_=os.environ.get("_R_CHECK_CRAN_INCOMING_REMOTE_", "false"),
     )
     env.pop("NOT_CRAN", None)

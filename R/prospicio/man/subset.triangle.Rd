@@ -3,6 +3,10 @@
 \name{subset.triangle}
 \alias{subset.triangle}
 \title{Select segments and columns of a triangle by name}
+\usage{
+## S7 method for class <prospicio::triangle>
+\special{subset(x, ..., columns = NULL)}
+}
 \arguments{
 \item{x}{A \link{triangle}.}
 

@@ -38,7 +38,7 @@ A data frame, one row per unit and a \code{"total"} row, with
 \code{premium_to_capital} and \code{return_on_capital}.
 }
 \description{
-The premium of the portfolio's loss capped at the assets, \verb{X ∧ a}, under
+The premium of the portfolio's loss capped at the assets, \code{min(X, a)}, under
 a distortion \code{g}, and its allocation to the units: each unit's loss
 (equal priority in default), margin, premium, capital and assets.
 \code{"linear"} gives each unit its expected share of the assets above \code{a};

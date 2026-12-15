@@ -280,7 +280,7 @@ jobs:
 
   # The R package's CRAN source tarball, with its third-party crates
   # vendored, checked with `R CMD check --as-cran` offline on Linux, Windows
-  # and macOS and with R-devel on Linux (cran.yml, #1276).
+  # and macOS and with R-devel on Linux and Windows (cran.yml, #1276).
   # The maintainer submits `cran-tarball` to CRAN by hand. The publish
   # jobs run independently (docs/release.md, "The CRAN submission").
   cran:

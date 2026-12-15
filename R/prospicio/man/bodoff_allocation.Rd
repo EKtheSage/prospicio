@@ -29,7 +29,7 @@ list with \code{total} and \code{units} (named). \code{assets_for_epd()}: a numb
 \code{bodoff_allocation()} is Bodoff's percentile layer of capital: each
 unit's share of the assets, \verb{integral of E[X_i / X | X > x] dx} up to the
 assets. \code{epd_ratio()} is the expected policyholder deficit ratio,
-\verb{(E[X] - E[X ∧ a]) / E[X]}, in total and by unit under equal priority.
+\code{(E[X] - E[min(X, a)]) / E[X]}, in total and by unit under equal priority.
 \code{assets_for_epd()} is the smallest assets with a total EPD ratio at most
 \code{epd}.
 }
