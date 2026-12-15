@@ -27,12 +27,12 @@ the assets in \code{attr(, "assets")}. \code{priority_kappa()}: a data frame wit
 }
 \description{
 \code{priority_ladder()} is each unit's recovery from the assets \code{a} when it
-ranks ahead of the other units pooled (senior, \verb{E[X_i ∧ a]}), pro rata
+ranks ahead of the other units pooled (senior, \code{E[min(X_i, a)]}), pro rata
 (equal, \verb{E[X_i min(1, a / X)]}), or behind them (junior,
 \verb{E[min(X_i, (a - X_\{-i\})^+)]}), with its expected policyholder deficit
 ratio under each, as \code{aggregate}'s \code{priority_epd_df}. Each rule reads one
 unit against the rest pooled, so on three or more units only the equal
-recoveries add up to \verb{E[X ∧ a]}. Exact under any dependence for a
+recoveries add up to \code{E[min(X, a)]}. Exact under any dependence for a
 portfolio built from scenarios.
 }
 \details{

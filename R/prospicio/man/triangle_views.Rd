@@ -2,17 +2,33 @@
 % Please edit documentation in R/reserving.R
 \name{triangle_views}
 \alias{triangle_views}
+\alias{summary,prospicio::triangle-method}
+\alias{format,prospicio::triangle-method}
+\alias{print,prospicio::triangle-method}
 \title{View, summarise and print a triangle}
+\usage{
+## S7 method for class <prospicio::triangle>
+\special{as.matrix(x, ..., column = NULL)}
+
+## S7 method for class <prospicio::triangle>
+\special{summary(object, ...)}
+
+## S7 method for class <prospicio::triangle>
+\special{format(x, max_rows = 20, max_cols = 12, ...)}
+
+## S7 method for class <prospicio::triangle>
+\special{print(x, ...)}
+}
 \arguments{
 \item{x, object}{A \link{triangle}.}
+
+\item{...}{For \code{as.matrix()}, key conditions as \code{key = value}. For \code{print()},
+arguments passed to \code{format()}. Unused otherwise.}
 
 \item{column}{Name of the measure, or \code{NULL} for the only one.}
 
 \item{max_rows, max_cols}{Rows and development ages shown before the
 middle ones are left out; 0 for no limit.}
-
-\item{...}{For \code{as.matrix()}, key conditions as \code{key = value}; unused
-otherwise.}
 }
 \value{
 \code{as.matrix()}: a numeric matrix. \code{summary()}: a data.frame.

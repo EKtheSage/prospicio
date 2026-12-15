@@ -183,3 +183,4 @@ The lane's finished items, oldest first, from [../reserving.md](../reserving.md)
 - [multi-year-help] Document the internal constructor pointer of `multi_year_fit`. The installed R help checks now catch a missing argument description before the CRAN run (#1393, #1276).
 - [r-bootstrap-options] #1393 Preserve abbreviated `triangle` calls to `munich_bootstrap()` and reject rank correlation on single-segment multi-year paths in R.
 - [odp-gamma-overflow] #1393 Report an overflowing ODP gamma shape through the existing lifetime, one-year and multi-year errors (#1439).
+- [cran-triangle-usage] #1276 Generate S7 usage for all six triangle methods on the three affected help pages. The R tests check the installed help database for arguments without usage.
