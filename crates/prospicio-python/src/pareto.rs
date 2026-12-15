@@ -2404,7 +2404,9 @@ fn py_callback(f: Py<PyAny>) -> prospicio_prob::custom::Callback {
 /// A loss severity defined by your own distribution function: the slow
 /// path for a distribution the library does not have.
 ///
-/// Give the cdf, and the quantile function if you have one (sampling
+/// For a frozen continuous SciPy law use ``from_scipy``, which preserves
+/// its support and statistics. For your own non-negative loss, give the
+/// cdf, and the quantile function if you have one (sampling
 /// inverts the cdf by bisection otherwise, about a hundred cdf calls per
 /// draw). The mean, variance, limited expected values and layer moments
 /// are computed by Gauss–Legendre quadrature of the survival function
@@ -2443,8 +2445,12 @@ fn py_callback(f: Py<PyAny>) -> prospicio_prob::custom::Callback {
 #[pyclass(name = "Custom", module = "prospicio.distributions", frozen)]
 pub(crate) struct PyCustom {
     pub(crate) inner: prospicio_prob::Custom,
-    cdf: Py<PyAny>,
-    quantile_fn: Option<Py<PyAny>>,
+    source: CustomSource,
+}
+
+enum CustomSource {
+    Callbacks(Py<PyAny>, Option<Py<PyAny>>),
+    Scipy(Py<PyAny>),
 }
 
 severity_class!(PyCustom {
@@ -2469,8 +2475,28 @@ severity_class!(PyCustom {
         .map_err(to_py)?;
         Ok(Self {
             inner,
-            cdf,
-            quantile_fn: quantile,
+            source: CustomSource::Callbacks(cdf, quantile),
+        })
+    }
+
+    #[staticmethod]
+    fn _from_scipy(
+        frozen: &Bound<'_, PyAny>,
+        support: (f64, f64),
+        statistics: [f64; 4],
+    ) -> PyResult<Self> {
+        let inner = prospicio_prob::Custom::from_continuous(
+            frozen.getattr("dist")?.getattr("name")?.extract::<String>()?,
+            py_callback(frozen.getattr("cdf")?.unbind()),
+            py_callback(frozen.getattr("sf")?.unbind()),
+            py_callback(frozen.getattr("ppf")?.unbind()),
+            support,
+            statistics,
+            false,
+        ).map_err(to_py)?;
+        Ok(Self {
+            inner,
+            source: CustomSource::Scipy(frozen.clone().unbind()),
         })
     }
 
@@ -2486,7 +2512,14 @@ severity_class!(PyCustom {
         self.inner.has_quantile()
     }
 
-    /// The ``1 - 1e-12`` quantile, where the moment integrals stop.
+    /// The lower end of the support, zero for a user-supplied cdf.
+    #[getter]
+    fn lower_bound(&self) -> f64 {
+        self.inner.lower_bound()
+    }
+
+    /// The upper end of a SciPy law's support, or the ``1 - 1e-12``
+    /// quantile where the integrals for a user-supplied cdf stop.
     #[getter]
     fn upper(&self) -> f64 {
         self.inner.upper()
@@ -2498,12 +2531,22 @@ severity_class!(PyCustom {
         self.inner.error()
     }
 
-    fn __getnewargs__(&self, py: Python<'_>) -> (Py<PyAny>, Option<Py<PyAny>>, String) {
-        (
-            self.cdf.clone_ref(py),
-            self.quantile_fn.as_ref().map(|q| q.clone_ref(py)),
-            self.inner.name().to_string(),
-        )
+    fn __reduce__<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<(Bound<'py, PyAny>, Bound<'py, pyo3::types::PyTuple>)> {
+        // Passing just cdf and ppf to Custom would lose the law's support
+        // and recompute truncated moments on unpickling.
+        match &self.source {
+            CustomSource::Callbacks(cdf, q) => Ok((
+                py.get_type::<Self>().into_any(),
+                (cdf, q.as_ref(), self.inner.name()).into_pyobject(py)?,
+            )),
+            CustomSource::Scipy(frozen) => Ok((
+                py.import("prospicio.distributions")?.getattr("from_scipy")?,
+                (frozen,).into_pyobject(py)?,
+            )),
+        }
     }
 
     fn __repr__(&self) -> String {

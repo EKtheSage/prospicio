@@ -12422,7 +12422,9 @@ class Custom:
     A loss severity defined by your own distribution function: the slow
     path for a distribution the library does not have.
     
-    Give the cdf, and the quantile function if you have one (sampling
+    For a frozen continuous SciPy law use ``from_scipy``, which preserves
+    its support and statistics. For your own non-negative loss, give the
+    cdf, and the quantile function if you have one (sampling
     inverts the cdf by bisection otherwise, about a hundred cdf calls per
     draw). The mean, variance, limited expected values and layer moments
     are computed by Gauss–Legendre quadrature of the survival function
@@ -12459,9 +12461,11 @@ class Custom:
     >>> round(d.lev(50), 6) == round(100 * (1 - math.exp(-0.5)), 6)
     True
     """
-    def __getnewargs__(self, /) -> tuple[Any, Any |None, str]: ...
     def __new__(cls, /, cdf: Any, quantile: Any |None = None, name: str = "custom") -> Custom: ...
+    def __reduce__(self, /) -> tuple[Any, tuple]: ...
     def __repr__(self, /) -> str: ...
+    @staticmethod
+    def _from_scipy(frozen: Any, support: tuple[float, float], statistics: Sequence[float]) -> Custom: ...
     def cdf(self, /, x: float) -> float:
         """
         Distribution function ``P(X <= x)``.
@@ -12564,6 +12568,11 @@ class Custom:
         Returns
         -------
         float
+        """
+    @property
+    def lower_bound(self, /) -> float:
+        """
+        The lower end of the support, zero for a user-supplied cdf.
         """
     def mean(self, /) -> float:
         """
@@ -12693,7 +12702,8 @@ class Custom:
     @property
     def upper(self, /) -> float:
         """
-        The ``1 - 1e-12`` quantile, where the moment integrals stop.
+        The upper end of a SciPy law's support, or the ``1 - 1e-12``
+        quantile where the integrals for a user-supplied cdf stop.
         """
     def var(self, /, p: float) -> float:
         """

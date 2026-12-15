@@ -93,6 +93,12 @@ pub(crate) fn reliable(value: f64, error: f64) -> f64 {
 /// ([`Dist::skewness`]). A statistic may also come back infinite; the
 /// callers turn that into NaN.
 pub(crate) fn shape_statistics(dist: &Dist) -> (f64, f64) {
+    // The supplied statistics also cover supports unbounded below.
+    if let Dist::Custom(d) = dist
+        && let Some(stats) = d.shape_statistics()
+    {
+        return stats;
+    }
     match dist {
         Dist::Lognormal(d) => {
             let excess = (d.sdlog() * d.sdlog()).exp_m1();
@@ -342,6 +348,8 @@ impl Dist {
     /// [`Grid`](crate::Grid), a
     /// [`SizeOfLoss`](crate::SizeOfLoss) and a [`Sampled`](crate::Sampled)
     /// sum the powers of the distance to the mean over their points.
+    /// A [`Custom`](crate::Custom) law with supplied statistics uses them
+    /// directly, with the accuracy of the source.
     ///
     /// Any other severity (truncated, capped by policy limits, a mixture,
     /// a Pareto, and so on) goes by the first four moments of the loss

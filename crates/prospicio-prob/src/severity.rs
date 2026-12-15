@@ -8,12 +8,13 @@ use crate::distribution::Distribution;
 
 /// A loss severity with exact limited moments.
 ///
-/// A loss is not negative, with three exceptions whose support starts below
+/// A loss is not negative, with some exceptions whose support starts below
 /// zero ([`Distribution::lower_bound`]): an [`Affine`](crate::Affine) with
 /// a negative shift, a generalised Pareto from a negative location
 /// ([`Gpd::shifted`](crate::evt::Gpd::shifted)) and a
 /// [`Kappa`](crate::Kappa) whose parameters put its finite lower end below
-/// zero, and a mixture that holds one. For those too, `lev` and `stop_loss`
+/// zero, a [`Custom`](crate::Custom) law with signed support, and a
+/// mixture that holds one. For those too, `lev` and `stop_loss`
 /// are of the loss as it is, and a layer from zero pays the positive part
 /// of the loss. What needs a loss from zero up refuses them
 /// ([`Distribution::require_non_negative`]).
@@ -24,7 +25,7 @@ use crate::distribution::Distribution;
 /// zero or above. At a negative attachment the families differ: those with
 /// closed limited moments, the generalised Pareto, the kappa, `Affine`,
 /// `Truncated` and policy limits read it as zero in every layer method, while the
-/// lognormal, a size-of-loss table, a grid, an ogive and a custom severity
+/// lognormal, a size-of-loss table, a grid, an ogive and a cdf-only custom severity
 /// take the first layer moment from the attachment given. Implementations should
 /// compute `stop_loss` directly rather than as `mean() - lev(d)`, which
 /// loses all precision for retentions far in the tail.
@@ -108,7 +109,7 @@ pub trait Severity: Distribution {
         let a = attachment.max(0.0);
         if limit == f64::INFINITY {
             let third = self.third_moment();
-            if third == Some(f64::INFINITY) || self.mean().is_infinite() {
+            if third == Some(f64::INFINITY) || self.mean() == f64::INFINITY {
                 return f64::INFINITY;
             }
             // A ground-up layer pays the positive part of a shifted loss.
@@ -230,10 +231,14 @@ pub trait Severity: Distribution {
                 reason: "must be in [0, 1)",
             });
         }
-        if self.mean().is_infinite() {
+        if self.mean() == f64::INFINITY {
             return Ok(f64::INFINITY);
         }
         let var = self.quantile(p)?;
+        if p == 0.0 && var == f64::NEG_INFINITY {
+            // A law unbounded below would give -inf + inf.
+            return Ok(self.mean());
+        }
         Ok(var + self.stop_loss(var) / (1.0 - p))
     }
 }
