@@ -14,7 +14,7 @@ from prospicio.pricing import ilf, layer_cv
 from scipy import stats
 
 
-def test_scipy_is_optional():
+def test_scipy_is_optional(tmp_path):
     # A new interpreter is needed because the other tests already imported SciPy.
     subprocess.run(
         [
@@ -33,6 +33,8 @@ else:
     raise AssertionError("expected a missing SciPy error")
 """,
         ],
+        # The source tree has no native extension when CI installs a wheel.
+        cwd=tmp_path,
         check=True,
     )
 
