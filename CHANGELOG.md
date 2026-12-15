@@ -7,6 +7,14 @@ under "Unreleased" until then.
 
 ## Unreleased
 
+## 0.7.2 (2026-12-15)
+
+### Packaging
+
+- The R reference manual now builds with pdfLaTeX. The triangle help
+  pages show how to call `aggregate()`, `subset()`, `as.matrix()`,
+  `summary()`, `format()` and `print()` (#1276, #1468).
+
 ## 0.7.1 (2026-12-13)
 
 ### Aggregate and reinsurance
