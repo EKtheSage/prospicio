@@ -20,6 +20,9 @@ sources:
   - id: design
     resource: ../docs/design/xll.md
     title: xll.md, the XLL design note
+  - id: workbook
+    resource: ../crates/prospicio-xll/harness/make_workbook.py
+    title: The workbook and the generated EVT examples
   - id: harness
     resource: ../crates/prospicio-xll/harness/fake_excel.c
     title: The fake-Excel smoke test
@@ -94,9 +97,15 @@ sources:
   With openpyxl 3.0.10, `import openpyxl` succeeds but that import fails.
   Version 3.1.0 writes the workbook. The task checks the required import
   in `python3` and `python` before trying `uv` with `openpyxl>=3.1`.
-  The December 2026 workbook at #1467 has 285 spilling formulas on 38
-  sheets. The Windows test host registered 168 functions and passed 104
-  checks with that build.[^harness]
+  Versions 3.1.0 and 3.1.5 generated the same 7,014 formulas, including
+  285 spilling formulas, across 38 sheets on Windows.[^workbook]
+* The Windows workbook and the one from Linux XLL run 49462090868
+  (`0092d52a`) agreed on every formula. Two generated Burr quantiles,
+  `EVT!A499` and `EVT!A619`, differed by at most 2.3e-16. Running the
+  original script on Windows reproduced the Windows values. Compare
+  formulas and use a tolerance for numeric inputs across hosts.[^workbook]
+  The Windows test host registered 168 functions and passed 104 checks.
+  The workbook itself called 157 distinct functions.[^harness]
 * A cloud session cannot download Actions logs or artifacts: both are
   served from `*.blob.core.windows.net`, which its egress proxy refuses.
   The job's steps and annotations come from the API
