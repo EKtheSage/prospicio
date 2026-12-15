@@ -1,5 +1,9 @@
 # Bundle history
 
+## 2026-12-15
+
+* **Update**: [The CRAN tarball](/environment/cran-tarball.md) explains why the 0.7.1 PDF failed, how to check S7 help pages for missing usage and how a Windows locale warning affected the local check (#1276).
+
 ## 2026-12-13
 
 * **Creation**: [Python reference links](/environment/python-reference-links.md) explains why the inventory can point to the wrong class and how to check the rendered section names.
