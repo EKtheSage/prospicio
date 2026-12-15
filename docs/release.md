@@ -358,9 +358,11 @@ in Excel, and preparation for the R package's first CRAN submission.
 | Excel | #1223 (simulated-year towers and counterparty `Panel` default) |
 | Packaging | #1276 (the first CRAN submission) |
 
-The 0.6.0 release PR sets the package versions. The logistic credibility
-implementation and validation are on main (#1282, #1284, #1286, #1288,
-#1289, #1291, #1292). Two milestone issues remain open.
+The 0.6.0 release included the logistic credibility implementation and
+validation (#1282, #1284, #1286, #1288, #1289, #1291, #1292). Two
+milestone issues carried over. The Munich bootstrap work closed in
+[PR #1456](https://github.com/EKtheSage/prospicio/pull/1456). The
+maintainer's first CRAN submission (#1276) remains open.
 
 - **Lloyd's replication (#1275).** The public Munich bootstrap (#1283)
   averaged 2,188.25 for total paid prediction error and 2,279.87 for total
@@ -433,8 +435,10 @@ cuts (#1391), multi-year results (#1393), premium patterns (#1394),
 discounted portfolio cash flows (#1396), column arithmetic (#1397) and
 version reporting (#1400). It includes the design corrections (#1333),
 the Munich bootstrap option and reference checks (#1275) and CRAN
-packaging fixes (#1276). Replicating the paper's prediction errors
-and submitting the R package remain separate tasks.
+packaging fixes (#1276). The later check of the published percentages
+(#1456) found three discrepancies in the paid chain ladder controls.
+Reproducing the Table 9 prediction errors still depends on obtaining the
+authors' spreadsheets or run settings.
 
 The [0.7.1 tag run](https://github.com/EKtheSage/prospicio/actions/runs/49192392033)
 built the R source archive. It passed on Linux, Windows, macOS and Linux
