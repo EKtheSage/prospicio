@@ -2189,6 +2189,26 @@ real Excel.
     layer of `pnl.md` decision 10. The fake Excel checks the new export
     and all 168 registrations.
 
+72. **Use the same build and bundle commands in each pipeline** (user,
+    2026-12-04, #1296). A second build system can work from a copy of the
+    repository without maintaining a second set of packaging scripts.
+
+    - `cargo xtask xll --strict` checks `x86_64-w64-mingw32-gcc` and, off
+      Windows, `wine` before building. Each must exit successfully on
+      `--version`. The build copies the DLL from the selected Cargo target
+      directory to `target/xll/prospicio.xll` and runs the test host.
+      Local builds without `--strict` can skip the test when tools are
+      unavailable. CI requires the test.
+    - `cargo xtask xll bundle` packages the existing add-in after any
+      signing (decision 16). It creates the workbook with Python and
+      openpyxl, copies the README and the add-in, and hashes the bundled
+      bytes. It replaces `target/xll/prospicio-xll` only after all four
+      files are ready. The checksum is readable by `sha256sum -c`.
+
+    The artifact name and layout stay as in decision 15. Each pipeline
+    handles its own signing, upload and release. The GitHub workflow uses
+    stable Rust as before. No workspace toolchain pin is needed.
+
 ## Parity plan
 
 The user's direction (2026-10-16): move toward parity with the Python and

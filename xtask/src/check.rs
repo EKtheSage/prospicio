@@ -157,10 +157,10 @@ pub(crate) fn wanted(changed: &[String]) -> Wanted {
 
 /// How to start Python: the command and its leading arguments.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Python(Vec<String>);
+pub(crate) struct Python(Vec<String>);
 
 impl Python {
-    fn command(&self) -> Command {
+    pub(crate) fn command(&self) -> Command {
         let mut c = Command::new(&self.0[0]);
         c.args(&self.0[1..]);
         c
@@ -174,16 +174,14 @@ fn works(mut cmd: Command) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Finds Python the way the scripts expect: `python3`, `python`, then
-/// `uv run --no-project python`. The Windows Store's `python3` stub exits
-/// non-zero, so it is passed over. `need_yaml` also asks for pyyaml, which
-/// `check_okf.py` imports; uv gets it with `--with pyyaml`.
-fn find_python(need_yaml: bool) -> Option<Python> {
-    let probe = if need_yaml {
-        "import yaml"
-    } else {
-        "import sys"
-    };
+/// The import that the script requires and the package to request from uv.
+const PYYAML: (&str, &str) = ("import yaml", "pyyaml");
+
+/// Try `python3`, `python`, then `uv run --no-project python`. Run the
+/// actual import each script needs. A package can be installed but too
+/// old to provide it, or `python3` can be the Windows Store stub.
+pub(crate) fn find_python(requirement: Option<(&str, &str)>) -> Option<Python> {
+    let probe = requirement.map_or("import sys", |(import, _)| import);
     for name in ["python3", "python"] {
         let mut c = Command::new(name);
         c.args(["-c", probe]);
@@ -192,8 +190,8 @@ fn find_python(need_yaml: bool) -> Option<Python> {
         }
     }
     let mut args: Vec<String> = ["uv", "run", "--no-project"].map(String::from).into();
-    if need_yaml {
-        args.extend(["--with".into(), "pyyaml".into()]);
+    if let Some((_, package)) = requirement {
+        args.extend(["--with".into(), package.into()]);
     }
     args.push("python".into());
     let py = Python(args);
@@ -335,7 +333,7 @@ pub(crate) fn check(changed: bool, fast: bool) -> Result {
     rep.cmd("cargo fmt --all --check", fmt);
 
     let scripts = root.join("validation/scripts");
-    match find_python(true) {
+    match find_python(Some(PYYAML)) {
         Some(py) => {
             let mut c = py.command();
             c.arg(scripts.join("check_okf.py")).arg("knowledge");
@@ -346,7 +344,7 @@ pub(crate) fn check(changed: bool, fast: bool) -> Result {
             "no Python with pyyaml (python3, python, uv)",
         ),
     }
-    let plain = find_python(false);
+    let plain = find_python(None);
     for (name, cmds) in SCRIPTS {
         match &plain {
             Some(py) => rep.task(name, || {
