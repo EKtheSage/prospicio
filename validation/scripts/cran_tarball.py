@@ -592,6 +592,8 @@ def build(args: argparse.Namespace) -> None:
     licences = write_authors(stage / "inst" / "AUTHORS", kept, stubbed, version)
     add_authors_entry(stage / "DESCRIPTION")
     leave_out_tests(stage)
+    # Leave the PDF out of the source package. Each R CMD check then
+    # builds the manual from the archived Rd files, as CRAN does.
     run([r, "CMD", "build", "--no-build-vignettes", "--no-manual", str(stage)], cwd=out)
     tarball = out / f"prospicio_{version}.tar.gz"
     print()
