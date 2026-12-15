@@ -1,1 +1,0 @@
-* **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) compares the observed and backward-fitted claims in residual scaling, then measures the effect of feeding conditional means into later projections (#1275).

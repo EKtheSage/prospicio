@@ -1,6 +1,6 @@
 Package: prospicio
 Title: Actuarial Modeling on a Rust Core
-Version: 0.7.0
+Version: 0.8.0
 Authors@R: person("Ethan", "Kang", role = c("aut", "cre"), email = "ethan.yskang@gmail.com")
 Description: Fit actuarial models to insurance claims, estimate unpaid losses
     from development triangles and compare reserve estimates with subsequent

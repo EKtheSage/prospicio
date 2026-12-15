@@ -13,6 +13,18 @@ sources:
   - id: tower
     resource: ../crates/prospicio-aggregate/src/reinsurance/tower.rs
     title: Tower::year_by_event, the occurrence path for layers on the loss basis
+  - id: old-ylt
+    resource: https://github.com/EKtheSage/prospicio/blob/v0.7.1/R/prospicio/tests/test-aggregate-occurrence-ids.R
+    title: The seven names returned for version 1 in R 0.7.1
+  - id: old-fields
+    resource: https://github.com/EKtheSage/prospicio/blob/v0.7.1/python/tests/test_aggregate_loss_table_documents.py
+    title: The Python 0.7.1 dictionary without optional fields
+  - id: ylt-fields
+    resource: ../python/tests/test_aggregate_loss_table_documents.py
+    title: A year loss table without optional columns
+  - id: ylt-list
+    resource: ../R/prospicio/R/aggregate.R
+    title: ylt_from_json returns the occurrence_ids element in R
   - id: note
     resource: ../docs/design/aggregate.md
     title: Design note, "One occurrence across classes (#1383)"
@@ -46,6 +58,19 @@ class. Occurrence ids (`EventSet::with_occurrence_ids`, #1383) keep both.[^note]
   year by occurrence, so an occurrence split across two years and two
   classes uses at most one limit, as a single loss does.[^test]
 
+## Year loss tables without occurrence ids
+
+The same version 1 document produces different field counts across
+releases. Both 0.7.1 readers returned seven fields.[^old-ylt][^old-fields]
+In 0.8.0, `ylt_from_json` includes an eighth field, `occurrence_ids`,
+with `None` in Python or `NULL` in R.[^ylt-fields][^ylt-list] A change
+in the returned field count does not imply a change to the saved
+document. A check of function arguments alone misses this difference.
+
+[^old-ylt]: The R 0.7.1 list names test.
+[^old-fields]: The Python 0.7.1 dictionary comparison.
+[^ylt-fields]: The Python year loss table document tests.
+[^ylt-list]: The R reader in `aggregate.R`.
 [^test]: `validation/tests/aggregate_occurrence_ids.rs`.
 [^tower]: `crates/prospicio-aggregate/src/reinsurance/tower.rs`, `year_by_event`.
 [^note]: `docs/design/aggregate.md`, "One occurrence across classes (#1383)".

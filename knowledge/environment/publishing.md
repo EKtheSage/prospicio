@@ -52,6 +52,15 @@ sources:
   against a temporary local registry, so it checks the workspace before
   any crate is on crates.io. All 11 crates passed on 2026-10-07; the
   packages are 11 kB to 117 kB, far under the 10 MB limit.[^release]
+* Repeating a dry run for the same unpublished version can reuse old
+  source from Cargo's temporary registry. On Windows with Cargo 1.98.1,
+  the 0.8.0 `prospicio-prob` archive included `Grid::zero_index` and
+  agreed with the checkout. The copy of `src/grid.rs` under
+  `CARGO_HOME/registry/src` for that temporary registry lacked the
+  method. With fresh `CARGO_HOME` and `CARGO_TARGET_DIR` directories,
+  the extracted source matched the archive and all 12 crates passed
+  the dry run. Use separate directories for successive candidates of
+  the same version.[^release]
 * A path dependency must also carry a `version` for `cargo publish`; the
   `prospicio-*` entries in `[workspace.dependencies]` repeat the workspace
   version for that reason.

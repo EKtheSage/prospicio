@@ -1,1 +1,0 @@
-* **Creation**: [Frozen SciPy severities](/references/scipy-severities.md) records the inverse Weibull moment boundary, the examples in aggregate 2.1.0 and the compound generalized gamma comparison (#1369).

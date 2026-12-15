@@ -1,1 +1,0 @@
-* **Update**: [Liu and Verrall's Munich example](/references/liu-verrall-2010-munich-bootstrap.md) checks all 40 published ratios with rounding intervals. Three paid chain ladder controls fall outside them (#1275).

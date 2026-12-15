@@ -1,1 +1,0 @@
-* **Update**: [Liu and Verrall's Munich bootstrap](/references/liu-verrall-2010-munich-bootstrap.md) tests the effect of a shared final factor draw on the two Table 4 chain ladder controls, with a separate R simulation (#1275).
