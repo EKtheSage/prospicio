@@ -2189,32 +2189,25 @@ real Excel.
     layer of `pnl.md` decision 10. The fake Excel checks the new export
     and all 168 registrations.
 
-72. **Any build system builds what CI ships** (user, 2026-12-04). A second
-    build system that works from a copy of the repository must produce
-    the bundle that `xll.yml` produces, without a copy of the workflow's
-    shell steps that would drift from it. So the steps are tasks:
-    - **`cargo xtask xll --strict`** fails, before it builds, when
-      `x86_64-w64-mingw32-gcc` or (off Windows) `wine` is missing.
-      Without the flag the task builds and skips the smoke test with a
-      note, which suits a developer's machine; in a pipeline that is an
-      add-in nobody tested behind a green job. `xll.yml` passes
-      `--strict`.
-    - **`cargo xtask xll bundle`** writes `target/xll/prospicio-xll`: the
-      add-in, the test workbook (`harness/make_workbook.py`, so it needs
-      Python with openpyxl: `python3`, `python` or `uv`, which fetches
-      it), the README and `prospicio.xll.sha256` in `sha256sum`'s
-      format. It is a task of its own because signing comes between the
-      build and the hash (decision 16): build, sign when there is a
-      certificate, bundle.
+72. **Use the same build and bundle commands in each pipeline** (user,
+    2026-12-04, #1296). A second build system can work from a copy of the
+    repository without maintaining a second set of packaging scripts.
 
-    The bundle's four files, their names and the hash line are as they
-    were (decision 15), so the release job and the README's "Get it" are
-    unchanged. Signing, the upload and the release stay in the workflow:
-    they are each system's own. The compiler is not pinned: `xll.yml`
-    builds with the stable toolchain of the day and a second system names
-    its own, since a `rust-toolchain` file would change the compiler of
-    every lane's CI, a decision for a PR of its own. Each build is
-    smoke-tested where it is built, which is what `--strict` is for.
+    - `cargo xtask xll --strict` checks `x86_64-w64-mingw32-gcc` and, off
+      Windows, `wine` before building. Each must exit successfully on
+      `--version`. The build copies the DLL from the selected Cargo target
+      directory to `target/xll/prospicio.xll` and runs the test host.
+      Local builds without `--strict` can skip the test when tools are
+      unavailable. CI requires the test.
+    - `cargo xtask xll bundle` packages the existing add-in after any
+      signing (decision 16). It creates the workbook with Python and
+      openpyxl, copies the README and the add-in, and hashes the bundled
+      bytes. It replaces `target/xll/prospicio-xll` only after all four
+      files are ready. The checksum is readable by `sha256sum -c`.
+
+    The artifact name and layout stay as in decision 15. Each pipeline
+    handles its own signing, upload and release. The GitHub workflow uses
+    stable Rust as before. No workspace toolchain pin is needed.
 
 ## Parity plan
 

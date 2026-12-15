@@ -5,9 +5,15 @@ description: How the 64-bit XLL cross-builds from Linux with MinGW, what it impo
 tags: [environment, excel, xll, windows, wine]
 status: stable
 generated: { by: claude-code/cloud-session, at: 2026-11-05T12:00:00Z }
-verified: { by: process:ci, at: 2026-12-12T20:15:00Z }
-stale_after: 2027-06-12T00:00:00Z
+verified: { by: process:ci, at: 2026-12-15T06:27:00Z }
+stale_after: 2027-06-15T00:00:00Z
 sources:
+  - id: probe
+    resource: ../xtask/tests/xll.rs
+    title: Strict XLL build with missing and failing tools
+  - id: bundle
+    resource: ../xtask/src/xll_tests.rs
+    title: Bundle replacement and checksum tests
   - id: omitted
     resource: ../crates/prospicio-xll/tests/cat_omitted_arguments.rs
     title: Direct calls with omitted worksheet arguments
@@ -77,16 +83,18 @@ sources:
   47317490259, 47275557089 and 47158181878), of which `cargo xtask xll`
   with fat link-time optimization on one codegen unit was 2 to 2.6
   minutes and the rest mostly the apt install.
-* `cargo xtask xll` returns success without the smoke test when
-  `x86_64-w64-mingw32-gcc` or Wine is missing: it builds and prints that
-  it skipped the check. `--strict` fails first, before the build (7 s on
-  a Windows machine without MinGW, most of it compiling `xtask`; checked
-  2026-12-04), which is what a pipeline wants. `cargo xtask xll bundle`
-  then writes `target/xll/prospicio-xll`, the four files CI uploads; it
-  runs after any signing, since the SHA-256 is of the signed file. On a
-  Windows machine whose `python3` is the Store's stub it falls back to
-  `uv run --no-project --with openpyxl python` and writes the workbook
-  with 282 spilling formulas (checked 2026-12-04).[^design]
+* `cargo xtask xll --strict` requires a successful `--version` from
+  `x86_64-w64-mingw32-gcc` and, outside Windows, `wine`. Without the
+  flag a local build can skip the test host when those tools are
+  unavailable. A GNU cross-build still needs a working linker.[^probe]
+* `cargo xtask xll bundle` builds a fresh folder beside the previous one
+  and hashes the actual copy of the add-in after any signing. A failed
+  workbook or checksum step leaves the previous folder in place.[^bundle]
+  On Windows, if the Store's `python3` stub and `python` cannot import
+  openpyxl, the task can use `uv run --no-project --with openpyxl python`.
+  The December 2026 workbook at #1467 has 285 spilling formulas on 38
+  sheets. The Windows test host registered 168 functions and passed 104
+  checks with that build.[^harness]
 * A cloud session cannot download Actions logs or artifacts: both are
   served from `*.blob.core.windows.net`, which its egress proxy refuses.
   The job's steps and annotations come from the API

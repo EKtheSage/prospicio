@@ -19,7 +19,9 @@
 //!   pull request runs.
 //! - `xll`: build the 64-bit Excel add-in as `target/xll/prospicio.xll`
 //!   and, when a MinGW compiler (and off Windows, Wine) is found, run the
-//!   fake-Excel smoke test on it (docs/design/xll.md).
+//!   fake-Excel smoke test on it (docs/design/xll.md). `--strict` requires
+//!   the test. After optional signing, `xll bundle` assembles the add-in,
+//!   workbook, README and checksum for distribution.
 //! - `wasm`: build the JavaScript package (`crates/prospicio-wasm`, with
 //!   `wasm-bindgen`) as `target/wasm/pkg` and run its tests under Node
 //!   (docs/design/wasm.md).
@@ -31,6 +33,8 @@
 //! again).
 
 mod check;
+#[cfg(test)]
+mod xll_tests;
 
 use std::env;
 use std::ffi::OsStr;
@@ -75,8 +79,7 @@ tasks:
   --thin-lto  xll: thin link-time optimization on the default codegen units,
               a faster build of a slightly larger add-in (pull requests);
               without it, fat LTO on one unit, as a release is built
-  --strict    xll: fail before building when the smoke test's tools are
-              missing, where the default is to build and skip the test
+  --strict    xll: require working smoke-test tools before building
 ";
 
 /// Generated files that are committed, per binding: the build must leave
@@ -116,13 +119,14 @@ fn main() -> ExitCode {
         })
         .collect();
     let result = match tasks.as_slice() {
+        _ if strict && tasks != ["xll"] => Err("--strict requires the xll build task".into()),
         ["python"] => python(opts),
         ["r"] => r(opts),
         ["rust"] => rust(),
         ["docs"] => docs(opts),
         ["generated"] => generated(opts),
         ["xll"] => xll(thin_lto, strict),
-        ["xll", "bundle"] => xll_bundle(),
+        ["xll", "bundle"] if !thin_lto => xll_bundle(),
         ["wasm"] => wasm(opts),
         ["check"] => check::check(changed, fast),
         [] | ["help"] | ["-h"] | ["--help"] => {
@@ -1417,7 +1421,7 @@ fn found(program: &str) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .is_ok()
+        .is_ok_and(|status| status.success())
 }
 
 /// The smoke test's tools that this machine lacks: MinGW's compiler for the
@@ -1441,7 +1445,7 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
     let missing = missing_smoke_tools();
     if strict && !missing.is_empty() {
         return Err(format!(
-            "xll --strict: the fake-Excel smoke test needs {}, not found on the path",
+            "xll --strict: the fake-Excel smoke test needs a working {} on PATH",
             missing.join(" and ")
         ));
     }
@@ -1452,6 +1456,9 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
         "x86_64-pc-windows-gnu"
     };
     step(&format!("cargo build prospicio-xll ({target})"));
+    // Copy the output of this build even if the runner uses a separate
+    // Cargo cache. The bundle itself always lives under target/xll.
+    let build_dir = root.join(env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()));
     let mut build = Command::new(cargo());
     build
         .current_dir(&root)
@@ -1463,6 +1470,8 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
             "--target",
             target,
         ])
+        .arg("--target-dir")
+        .arg(&build_dir)
         .args(["--config", "profile.release.strip=true"]);
     if thin_lto {
         // A pull request's build (#966): thin LTO on the default codegen
@@ -1483,7 +1492,7 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
 
     let out = root.join("target/xll");
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let dll = root.join(format!("target/{target}/release/prospicio_xll.dll"));
+    let dll = build_dir.join(format!("{target}/release/prospicio_xll.dll"));
     let xll = out.join("prospicio.xll");
     fs::copy(&dll, &xll).map_err(|e| format!("copy {}: {e}", dll.display()))?;
     println!("built {}", xll.display());
@@ -1492,7 +1501,7 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
     let wine = !cfg!(windows);
     if !missing.is_empty() {
         println!(
-            "skipping the fake-Excel smoke test: no {} on the path",
+            "skipping the fake-Excel smoke test: {} unavailable on PATH",
             missing.join(" and ")
         );
         return Ok(());
@@ -1525,6 +1534,51 @@ fn sha256_line(digest: &str) -> Result<String> {
     Ok(format!("{}  prospicio.xll\n", digest.to_ascii_lowercase()))
 }
 
+/// Build beside the current bundle. A failed workbook or checksum must
+/// leave the last complete bundle available, even on a second local run.
+fn stage_xll_bundle(out: &Path, assemble: impl FnOnce(&Path) -> Result) -> Result {
+    let bundle = out.join("prospicio-xll");
+    let staging = out.join(format!(".xll-bundle-{}", std::process::id()));
+    let previous = staging.join("previous");
+    let next = staging.join("next");
+    fs::create_dir(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    let publish = || -> Result {
+        fs::create_dir(&next).map_err(|e| format!("{}: {e}", next.display()))?;
+        assemble(&next)?;
+
+        // A rename cannot replace a non-empty directory. Keep the old one
+        // until the replacement is in place, including on Windows.
+        let old = bundle
+            .try_exists()
+            .map_err(|e| format!("{}: {e}", bundle.display()))?;
+        if old {
+            if !bundle.is_dir() || bundle.is_symlink() {
+                return Err(format!(
+                    "expected a bundle directory at {}",
+                    bundle.display()
+                ));
+            }
+            fs::rename(&bundle, &previous).map_err(|e| format!("{}: {e}", bundle.display()))?;
+        }
+        if let Err(err) = fs::rename(&next, &bundle) {
+            if old && let Err(restore) = fs::rename(&previous, &bundle) {
+                return Err(format!(
+                    "installing the bundle failed ({err}), and restoring it failed ({restore}). The prior bundle is at {}",
+                    previous.display()
+                ));
+            }
+            return Err(format!("{}: {err}", bundle.display()));
+        }
+        Ok(())
+    };
+    let result = publish();
+    // On a failed rollback the backup is the only copy. Never discard it.
+    if result.is_ok() || matches!(previous.try_exists(), Ok(false)) {
+        fs::remove_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    }
+    result
+}
+
 /// The bundle that CI keeps and a release carries (xll.md, decisions 15 and
 /// 72): the add-in that `cargo xtask xll` built, signed or not, the test
 /// workbook, the README and the add-in's SHA-256, in
@@ -1536,55 +1590,52 @@ fn xll_bundle() -> Result {
     let xll = out.join("prospicio.xll");
     if !xll.is_file() {
         return Err(format!(
-            "{}: not found; run `cargo xtask xll` first",
+            "{} is missing. Run `cargo xtask xll` first",
             xll.display()
         ));
     }
     let py = check::find_python(Some(("openpyxl", "openpyxl")))
         .ok_or("xll bundle: no Python with openpyxl (python3, python, uv)")?;
 
+    stage_xll_bundle(&out, |bundle| {
+        step("test workbook");
+        let harness = root.join("crates/prospicio-xll/harness");
+        run(py
+            .command()
+            .arg(harness.join("make_workbook.py"))
+            .arg(bundle.join("prospicio-xll-test.xlsx")))?;
+
+        step("bundle");
+        let copy = |from: &Path, name: &str| {
+            fs::copy(from, bundle.join(name))
+                .map(drop)
+                .map_err(|e| format!("copy {}: {e}", from.display()))
+        };
+        copy(&xll, "prospicio.xll")?;
+        copy(&root.join("crates/prospicio-xll/README.md"), "README.md")?;
+
+        const DIGEST: &str = "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())";
+        let hashed = py
+            .command()
+            .args(["-c", DIGEST])
+            .arg(bundle.join("prospicio.xll"))
+            .output()
+            .map_err(|e| format!("hashing the add-in: {e}"))?;
+        if !hashed.status.success() {
+            return Err(format!(
+                "hashing the add-in failed: {}",
+                String::from_utf8_lossy(&hashed.stderr)
+            ));
+        }
+        let sums = bundle.join("prospicio.xll.sha256");
+        fs::write(
+            &sums,
+            sha256_line(&String::from_utf8_lossy(&hashed.stdout))?,
+        )
+        .map_err(|e| format!("{}: {e}", sums.display()))?;
+        Ok(())
+    })?;
     let bundle = out.join("prospicio-xll");
-    if bundle.exists() {
-        fs::remove_dir_all(&bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
-    }
-    fs::create_dir_all(&bundle).map_err(|e| format!("{}: {e}", bundle.display()))?;
-
-    step("test workbook");
-    let harness = root.join("crates/prospicio-xll/harness");
-    run(py
-        .command()
-        .arg(harness.join("make_workbook.py"))
-        .arg(bundle.join("prospicio-xll-test.xlsx")))?;
-
-    step("bundle");
-    let copy = |from: &Path, name: &str| {
-        fs::copy(from, bundle.join(name))
-            .map(drop)
-            .map_err(|e| format!("copy {}: {e}", from.display()))
-    };
-    copy(&xll, "prospicio.xll")?;
-    copy(&root.join("crates/prospicio-xll/README.md"), "README.md")?;
-
-    const DIGEST: &str =
-        "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())";
-    let hashed = py
-        .command()
-        .args(["-c", DIGEST])
-        .arg(bundle.join("prospicio.xll"))
-        .output()
-        .map_err(|e| format!("hashing the add-in: {e}"))?;
-    if !hashed.status.success() {
-        return Err(format!(
-            "hashing the add-in failed: {}",
-            String::from_utf8_lossy(&hashed.stderr)
-        ));
-    }
-    let sums = bundle.join("prospicio.xll.sha256");
-    fs::write(
-        &sums,
-        sha256_line(&String::from_utf8_lossy(&hashed.stdout))?,
-    )
-    .map_err(|e| format!("{}: {e}", sums.display()))?;
     println!("bundled {}", bundle.display());
     Ok(())
 }
@@ -1783,20 +1834,8 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::{
         TocPage, TocSection, article, check_toc, executed, executed_r, fence_info, page, parse_toc,
-        r_articles_block, sha256_line, staged_name,
+        r_articles_block, staged_name,
     };
-
-    #[test]
-    fn the_hash_line_is_one_sha256sum_reads() {
-        let digest = "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
-        assert_eq!(
-            sha256_line(&format!("{digest}\r\n")).unwrap(),
-            "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08  prospicio.xll\n"
-        );
-        assert!(sha256_line("").is_err());
-        assert!(sha256_line(&digest[1..]).is_err());
-        assert!(sha256_line(&digest.replace('9', "g")).is_err());
-    }
 
     const TOC: &str = "# comment
 - section: One
