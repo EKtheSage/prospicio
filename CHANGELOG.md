@@ -35,6 +35,10 @@ under "Unreleased" until then.
   versions 1 and 2 and year loss table version 1. Omit the field for
   separate losses. To group losses, use event set version 3 or year
   loss table version 2 (#1383, #1406, #1449).
+- When a year loss table has no occurrence ids, `ylt_from_json` now
+  returns an eighth field, `occurrence_ids`, with `None` in Python or
+  `NULL` in R. Read fields by name if you also support 0.7.1. The
+  version 1 JSON still omits the field (#1383, #1406, #1449).
 - `per_risk_inuring` now calculates each event's recovery directly.
   Subtracting rounded cumulative amounts could overpay a small event
   or miss it entirely. This can change net losses on the same inputs

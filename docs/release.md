@@ -500,8 +500,14 @@ the differences from 0.7.1.
   on 0.7.
 - An old event set or year loss table document with a non-null
   `occurrence_ids` extension now fails validation. Write the ids in
-  event set version 3 or year loss table version 2 (#1383). Review
-  numerical baselines that use `per_risk_inuring`. A fully covered
+  event set version 3 or year loss table version 2 (#1383).
+- For a year loss table without occurrence ids, `ylt_from_json`
+  returned seven fields in 0.7.1. It now appends `occurrence_ids`
+  as the eighth field. The version 1 JSON stays the same. To read
+  either result, use `table.get("occurrence_ids")` in Python or
+  `table$occurrence_ids` in R. Both handle a missing field as well as
+  an explicit `None` or `NULL` (#1383).
+- Review numerical baselines that use `per_risk_inuring`. A fully covered
   loss of 0.25 after a loss of 10^16 now leaves zero net loss where
   0.7.1 left 0.25 (#1415).
 
