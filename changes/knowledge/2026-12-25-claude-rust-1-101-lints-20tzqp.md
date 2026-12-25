@@ -1,3 +1,3 @@
 * **Update**: [prospicio-nn in the Python and R bindings](/environment/nn-in-bindings.md): every crate declares Rust 1.101, so Burn's 1.92 no longer sets the minimum (#1473).
-* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md): `trim-paths` takes the build machine's paths out of the add-in, and Wine 9.0 aborted on every program in one cloud session (#1473).
+* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md): `trim-paths` takes the build machine's paths out of the add-in, GNU ld before 2.44 breaks thread-local data from Rust 1.101 so rustc's LLD links it, and a set `TMPDIR` makes Wine 9.0 abort (#1473).
 * **Update**: [Publishing to PyPI and crates.io](/environment/publishing.md): the macOS and Windows runners build wheels with their image's own Rust unless the workflow installs stable first (#1473).

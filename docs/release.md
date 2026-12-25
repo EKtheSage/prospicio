@@ -681,7 +681,8 @@ What the tarball holds, beyond `R/prospicio`:
   look, after the PATH, so they run the same tools; it prints their
   versions in the installation log, and stops with install instructions
   when either is missing or `rustc` is older than `SystemRequirements`
-  says (1.101, the workspace's minimum). CRAN's Windows machine had
+  says (1.101, the workspace's minimum). On Windows it also has Rtools'
+  GCC link with rustc's LLD (`src/rust-lld.specs`). CRAN's Windows machine had
   rustc 1.92.0 when it checked 0.7.2 on 2026-12-15, so it cannot install
   a tarball built from `main` until its Rust is updated. Read the version
   in the installation log of a win-builder upload before submitting.

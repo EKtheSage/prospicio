@@ -334,7 +334,7 @@ def copy_package(stage: Path) -> None:
         out = {n for n in names if n.endswith((".o", ".so", ".dll", ".dylib", ".Rout"))}
         out |= {n for n in names if n in {".Rhistory", ".Rproj.user", "docs"}}
         if rel == Path("src"):
-            out |= {"rust", ".cargo", "vendor"}
+            out |= {"rust", ".cargo", "vendor", "rust-lld.specs"}
         return out
 
     shutil.copytree(PKG, stage, ignore=ignore)

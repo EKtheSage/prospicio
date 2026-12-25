@@ -2219,6 +2219,17 @@ real Excel.
     the task, not in `Cargo.toml`, so the other release builds keep full
     paths in their panic messages.
 
+74. **Off Windows, rustc's LLD links the add-in** (2026-12-25, #1473).
+    Rust 1.101 keeps thread-local data in the DLL's TLS section on
+    `x86_64-pc-windows-gnu`. GNU ld before 2.44 also relocates the
+    offsets into that section, so an add-in linked by Ubuntu 24.04's
+    MinGW (ld 2.41) crashed in `PRO.RES.ODP`, its first hash map. MinGW
+    GCC still supplies the startup files and system libraries.
+    `cargo xtask xll` passes it a specs file that names the `ld.lld` in
+    rustc's sysroot, since Ubuntu's GCC ignores `-fuse-ld=lld`. A
+    pipeline that runs the task needs nothing new. The fake-Excel smoke
+    test catches the crash.
+
 ## Parity plan
 
 The user's direction (2026-10-16): move toward parity with the Python and
