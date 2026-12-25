@@ -1472,7 +1472,11 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
         ])
         .arg("--target-dir")
         .arg(&build_dir)
-        .args(["--config", "profile.release.strip=true"]);
+        .args(["--config", "profile.release.strip=true"])
+        // Panic messages name source files. Without this the add-in ships
+        // the absolute paths of the machine that built it (xll.md,
+        // decision 73).
+        .args(["--config", "profile.release.trim-paths=\"object\""]);
     if thin_lto {
         // A pull request's build (#966): thin LTO on the default codegen
         // units links in a fraction of the time, for a larger file.

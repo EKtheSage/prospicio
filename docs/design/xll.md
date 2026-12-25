@@ -2209,6 +2209,16 @@ real Excel.
     handles its own signing, upload and release. The GitHub workflow uses
     stable Rust as before. No workspace toolchain pin is needed.
 
+73. **The add-in names no path of the machine that built it** (user,
+    2026-12-25, #1473). `cargo xtask xll` passes
+    `profile.release.trim-paths="object"` beside its other release
+    settings. Panic messages then name `crates/prospicio-xll/src/glm.rs`
+    instead of a folder under the builder's home directory, which matters
+    most for a build made on somebody's own machine. The setting needs
+    Rust 1.101, the workspace's minimum from the same change. It stays in
+    the task, not in `Cargo.toml`, so the other release builds keep full
+    paths in their panic messages.
+
 ## Parity plan
 
 The user's direction (2026-10-16): move toward parity with the Python and

@@ -55,6 +55,15 @@ sources:
   --size-sort -C` on the unstripped DLL, grouped by the first crate path
   in each symbol. `cargo xtask xll` with LTO took 5 minutes on a cloud
   container, Wine smoke test included.
+* `cargo xtask xll` sets `trim-paths = "object"` (stable since Rust
+  1.101). Without it the add-in carried 163 absolute paths of the build
+  machine in its panic messages, with it none, at about the same 19.8 MB
+  with thin LTO (2026-12-25, #1473). To check a build: `strings -n 6
+  target/xll/prospicio.xll | grep -E '/home/|/root/'` prints nothing.
+* In a cloud session of 2026-12-25 every program under Ubuntu 24.04's
+  Wine 9.0, an empty `main` included, aborted with `free(): invalid
+  pointer`, so the smoke test could not run there and CI's XLL job ran
+  it. Try a one-line program before suspecting the add-in.
 * xlfRegister's macro type (its sixth argument) 0 registers a function
   that calculates on a sheet but is not listed in the Insert Function
   dialog; 1 is a listed worksheet function, 2 a command. That is
