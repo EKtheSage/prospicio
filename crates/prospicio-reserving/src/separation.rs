@@ -571,7 +571,7 @@ fn geometric(
         })
         .sum();
     let df = rows.len() - p;
-    let sigma2 = (df > 0).then(|| rss / df as f64);
+    let sigma2 = (df > 0).then_some(rss / df as f64);
     let dev: Vec<f64> = (0..n)
         .map(|j| if j == 0 { 1.0 } else { beta[j].exp() })
         .collect();

@@ -1086,7 +1086,7 @@ impl ProjectionPaths {
                 }
             }
         }
-        let shortfall = (hits > 0).then(|| short / hits as f64);
+        let shortfall = (hits > 0).then_some(short / hits as f64);
         if let Some(x) = shortfall
             && !x.is_finite()
         {

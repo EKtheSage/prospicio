@@ -15,6 +15,10 @@ under "Unreleased" until then.
   must add `exclude: Vec::new()` to keep all links eligible. Exhaustive
   matches on `prospicio_reserving::Error` need a `LinkExclusion(_)`
   arm (#1387, #1410).
+- Building from source needs Rust 1.101 or later, up from 1.92: the Rust
+  crates, the Python source distribution, a checkout and the R package.
+  Run `rustup update stable`. The published wheels and the npm package
+  need no Rust (#1473).
 - Handle `prospicio_core::Error::Cancelled` in exhaustive Rust matches
   (#1385, #1412).
 - In Rust, use `..` in grid report patterns or include the new fields

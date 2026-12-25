@@ -1195,7 +1195,7 @@ fn factors<'a>(rows: impl Iterator<Item = &'a Vec<f64>> + Clone, nd: usize) -> V
         .map(|d| {
             let linked = rows.clone().filter(|row| row.len() > d + 1);
             let (up, down) = linked.fold((0.0, 0.0), |(u, l), row| (u + row[d + 1], l + row[d]));
-            (down > 0.0 && up > 0.0).then(|| up / down)
+            (down > 0.0 && up > 0.0).then_some(up / down)
         })
         .collect()
 }

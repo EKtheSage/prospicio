@@ -111,13 +111,13 @@ beside the `.md` files and on the [docs site](https://ekthesage.github.io/prospi
 
 Installing the published Python wheel needs only **Python >= 3.9** (it pulls in
 `numpy >= 1.22` and requires no Rust compiler). Compiling from source (for the
-Rust workspace, a Python checkout or the R package) requires **Rust >= 1.92**
-(the workspace minimum in `Cargo.toml` for Burn in `prospicio-nn`).
+Rust workspace, a Python checkout or the R package) requires **Rust >= 1.101**
+(the workspace minimum in `Cargo.toml`). `rustup update stable` installs it.
 
 | | macOS / Linux | Windows (PowerShell) |
 |---|---|---|
 | Python >= 3.9 (wheel install) | `pip install prospicio` | `pip install prospicio` |
-| Rust >= 1.92 (source builds & R) | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` then `winget install Rustlang.Rustup` |
+| Rust >= 1.101 (source builds & R) | `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \| sh` | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` then `winget install Rustlang.Rustup` |
 | uv (Python source builds) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `winget install astral-sh.uv` |
 | R >= 4.2.0, S7 >= 1.0.0, GNU make | R from CRAN, then `install.packages("S7")` | R from CRAN, **Rtools** matching your R version, `install.packages("S7")`, then `rustup target add x86_64-pc-windows-gnu` |
 | Quarto (docs only; Python docs need Python >= 3.11) | from [quarto.org](https://quarto.org/docs/get-started/) | `winget install Posit.Quarto` |
@@ -126,7 +126,7 @@ Open a new terminal after installing so `cargo`, `uv` and `R` are on `PATH`.
 
 ### Rust
 
-All pure-Rust crates and the parity suite (requires Rust >= 1.92):
+All pure-Rust crates and the parity suite (requires Rust >= 1.101):
 
 ```bash
 cargo test
@@ -140,7 +140,7 @@ Install the published wheel (Python >= 3.9; no Rust toolchain required):
 pip install prospicio
 ```
 
-Build and test from a checkout with `uv` (requires Rust >= 1.92):
+Build and test from a checkout with `uv` (requires Rust >= 1.101):
 
 ```bash
 cd python
@@ -153,7 +153,7 @@ uv run python        # a Python shell with prospicio installed
 
 ### R
 
-Without a checkout, with R >= 4.2.0, GNU make and Rust (`cargo`, `rustc` >= 1.92) installed:
+Without a checkout, with R >= 4.2.0, GNU make and Rust (`cargo`, `rustc` >= 1.101) installed:
 
 ```r
 install.packages(c("remotes", "pkgbuild", "S7"))

@@ -55,6 +55,28 @@ sources:
   --size-sort -C` on the unstripped DLL, grouped by the first crate path
   in each symbol. `cargo xtask xll` with LTO took 5 minutes on a cloud
   container, Wine smoke test included.
+* `cargo xtask xll` sets `trim-paths = "object"` (stable since Rust
+  1.101). Built with thin LTO on 1.101.0, the add-in named 153 source
+  files under the build machine's folders without it and none with it,
+  at 19.8 MB either way (2026-12-25, #1473). To check a build: `strings -n 6
+  target/xll/prospicio.xll | grep -E '/home/|/root/'` prints nothing.
+* Rust 1.101 turned on native thread-local storage for
+  `x86_64-pc-windows-gnu` (`has-thread-local` in the target
+  specification, absent in 1.100.1). GNU ld before 2.44 writes 32-bit
+  base relocations onto the TLS offsets, so a DLL that Windows does not
+  load at its preferred address crashes at the first thread-local read.
+  The add-in linked with ld 2.41 had 168 such relocations and died in
+  `PRO.RES.ODP`. With rustc's LLD it has none and passes every
+  fake-Excel check (2026-12-25, #1473). The R package had the same
+  exposure under Rtools45 (ld 2.43), so `tools/rust-check.R` writes
+  `src/rust-lld.specs`. The Python wheel is built with MSVC and is not
+  affected.
+* Ubuntu's MinGW GCC has the path of its linker built in, so
+  `-fuse-ld=lld` with `-B` is accepted and ignored. A specs file with a
+  `*linker:` entry works.
+* In a cloud session where `TMPDIR` is set, Ubuntu 24.04's Wine 9.0
+  aborts on every program with `free(): invalid pointer`. Run
+  `env -u TMPDIR cargo xtask xll --strict` (2026-12-25).
 * xlfRegister's macro type (its sixth argument) 0 registers a function
   that calculates on a sheet but is not listed in the Insert Function
   dialog; 1 is a listed worksheet function, 2 a command. That is

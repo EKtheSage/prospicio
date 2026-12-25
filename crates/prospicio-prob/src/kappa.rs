@@ -1601,7 +1601,7 @@ mod tests {
     use crate::evt::Gpd;
     use crate::{Affine, Dist, Grid, Mixture, PolicyLimits, SeverityDist, Truncated};
 
-    const EULER: f64 = 0.577_215_664_901_532_9;
+    const EULER: f64 = std::f64::consts::EULER_GAMMA;
 
     fn kappa(xi: f64, alpha: f64, k: f64, h: f64) -> Kappa {
         Kappa::new(xi, alpha, k, h).unwrap()

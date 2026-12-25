@@ -1437,6 +1437,39 @@ fn missing_smoke_tools() -> Vec<&'static str> {
     missing
 }
 
+/// The LLD that comes with rustc, under the name (`ld.lld`) that makes it
+/// take GNU ld's options.
+fn rust_lld() -> Result<PathBuf> {
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let ask = |args: &[&str]| -> Result<String> {
+        let out = Command::new(&rustc)
+            .args(args)
+            .output()
+            .map_err(|e| format!("rustc {}: {e}", args.join(" ")))?;
+        if !out.status.success() {
+            return Err(format!("rustc {} failed", args.join(" ")));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let sysroot = ask(&["--print", "sysroot"])?;
+    let version = ask(&["-vV"])?;
+    let host = version
+        .lines()
+        .find_map(|l| l.strip_prefix("host: "))
+        .ok_or("rustc -vV names no host")?;
+    let lld = Path::new(&sysroot)
+        .join("lib/rustlib")
+        .join(host)
+        .join("bin/gcc-ld/ld.lld");
+    if !lld.is_file() {
+        return Err(format!(
+            "xll: {} is missing. Install Rust with rustup, whose toolchains include it",
+            lld.display()
+        ));
+    }
+    Ok(lld)
+}
+
 fn xll(thin_lto: bool, strict: bool) -> Result {
     let root = root();
     // A build that ships must have been smoke-tested (xll.md, decision 72):
@@ -1463,8 +1496,9 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
     build
         .current_dir(&root)
         .args([
-            "build",
+            "rustc",
             "--release",
+            "--lib",
             "-p",
             "prospicio-xll",
             "--target",
@@ -1472,7 +1506,11 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
         ])
         .arg("--target-dir")
         .arg(&build_dir)
-        .args(["--config", "profile.release.strip=true"]);
+        .args(["--config", "profile.release.strip=true"])
+        // Panic messages name source files. Without this the add-in ships
+        // the absolute paths of the machine that built it (xll.md,
+        // decision 73).
+        .args(["--config", "profile.release.trim-paths=\"object\""]);
     if thin_lto {
         // A pull request's build (#966): thin LTO on the default codegen
         // units links in a fraction of the time, for a larger file.
@@ -1487,6 +1525,21 @@ fn xll(thin_lto: bool, strict: bool) -> Result {
     let linker = "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER";
     if !cfg!(windows) && env::var_os(linker).is_none() {
         build.env(linker, MINGW_GCC);
+    }
+    if !cfg!(windows) {
+        // Since 1.101 Rust keeps thread-local data in the DLL's TLS section
+        // on this target. GNU ld before 2.44 (Ubuntu 24.04 has 2.41) also
+        // relocates the offsets into that section, so the add-in crashes at
+        // its first thread-local read. rustc's LLD does not (xll.md,
+        // decision 74). A specs file names it, because Ubuntu's MinGW GCC
+        // has its linker's path built in and ignores `-fuse-ld=lld`.
+        let specs = build_dir.join("xll-lld.specs");
+        fs::create_dir_all(&build_dir).map_err(|e| format!("{}: {e}", build_dir.display()))?;
+        fs::write(&specs, format!("*linker:\n{}\n\n", rust_lld()?.display()))
+            .map_err(|e| format!("{}: {e}", specs.display()))?;
+        build
+            .args(["--", "-C"])
+            .arg(format!("link-arg=-specs={}", specs.display()));
     }
     run(&mut build)?;
 

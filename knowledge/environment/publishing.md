@@ -73,6 +73,12 @@ sources:
   "sdist" }]` copies whatever is in `python/prospicio`, including a local
   `prospicio_native.abi3.so` and `__pycache__`. Build the sdist from a
   clean checkout, as the release workflow does.[^workflow]
+* `PyO3/maturin-action@v1` installs the current stable Rust in the
+  manylinux container, but on a macOS or Windows runner it builds with
+  the runner image's own Rust unless it is told otherwise. On 2026-12-25
+  both images still had 1.100.1, below the workspace's 1.101, so
+  `release.yml` runs `dtolnay/rust-toolchain@stable` first
+  (#1473).[^workflow]
 * The sdist holds the workspace `Cargo.toml`, `Cargo.lock` and the crates
   the Python binding depends on (not `prospicio-nn`, `prospicio-r`,
   `validation` or `xtask`), and builds a wheel on its own.

@@ -502,7 +502,7 @@ impl Row {
         if let Some(d) = &self.delta {
             return Some(d.0.cv()? - d.1.cv()?);
         }
-        (self.mean.abs() > NOISE).then(|| self.sd / self.mean)
+        (self.mean.abs() > NOISE).then_some(self.sd / self.mean)
     }
 
     /// The skewness off the atoms; `None` when the standard deviation is 0.
@@ -1919,8 +1919,8 @@ impl Ledger {
                 e_lr,
                 e_er,
                 e_cr,
-                p_share: (first.0.abs() > NOISE).then(|| p / first.0),
-                m_share: (first.1.abs() > NOISE).then(|| m / first.1),
+                p_share: (first.0.abs() > NOISE).then_some(p / first.0),
+                m_share: (first.1.abs() > NOISE).then_some(m / first.1),
             });
         }
         out

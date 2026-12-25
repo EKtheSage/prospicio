@@ -3,7 +3,7 @@ name = "prospicio-r"
 description = "R bindings (extendr). Thin wrappers only: no algorithms live here."
 version.workspace = true
 edition.workspace = true
-# The workspace minimum, 1.92 (Burn 0.21 in the default `nn` feature).
+# The workspace minimum, 1.101.
 rust-version.workspace = true
 publish = false
 license.workspace = true

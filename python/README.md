@@ -28,7 +28,7 @@ pip install prospicio
 
 Prebuilt wheels require Python >= 3.9 and install `numpy >= 1.22` (no Rust
 toolchain needed; `nn`, `bayes` and triangle file `io` are included by
-default). Building from source requires Rust (`rustc >= 1.92`).
+default). Building from source requires Rust (`rustc >= 1.101`).
 
 ## P&C task map
 

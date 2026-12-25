@@ -26,7 +26,10 @@ STATLIB = $(LIBDIR)/libprospicio_r.a
 # R itself (-lR) is added by R's own link command. Rerun it after a Rust
 # release: Rust 1.100 added -lsynchronization (WakeByAddressSingle and
 # WakeByAddressAll), and without it the link fails with undefined references.
-PKG_LIBS = -L$(LIBDIR) -lprospicio_r -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization
+# configure.win writes rust-lld.specs, which makes GCC link with rustc's LLD:
+# Rtools' GNU ld breaks the thread-local data of Rust 1.101 and later.
+RUST_LINKER = $(if $(wildcard rust-lld.specs),-specs=rust-lld.specs)
+PKG_LIBS = $(RUST_LINKER) -L$(LIBDIR) -lprospicio_r -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lsynchronization
 
 # The CRAN tarball (validation/scripts/cran_tarball.py, #1276) carries the
 # third-party crates in rust/vendor.tar.xz: build offline from them, with a

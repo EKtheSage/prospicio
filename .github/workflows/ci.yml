@@ -242,7 +242,7 @@ jobs:
           retention-days: 7
 
   # The workspace builds on the rust-version it declares (Cargo.toml,
-  # 1.92), so the manifest cannot drift from the code again (#829). The R
+  # 1.101), so the manifest cannot drift from the code again (#829). The R
   # bindings need R installed, so they are checked by the r job instead.
   # Nightly and on manual runs; a pull request runs it only when it touches
   # a manifest or the lock file (#966), since a dependency's new

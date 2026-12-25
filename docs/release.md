@@ -514,6 +514,10 @@ the differences from 0.7.1.
   either result, use `table.get("occurrence_ids")` in Python or
   `table$occurrence_ids` in R. Both handle a missing field as well as
   an explicit `None` or `NULL` (#1383).
+- Install Rust 1.101 or later (`rustup update stable`) before building
+  0.8.0 from source: a Rust crate, the Python source distribution, a
+  checkout or the R package. 0.7 needed 1.92. The published wheels and
+  the npm package need no Rust (#1473).
 - Review numerical baselines that use `per_risk_inuring`. A fully covered
   loss of 0.25 after a loss of 10^16 now leaves zero net loss where
   0.7.1 left 0.25 (#1415).
@@ -677,7 +681,11 @@ What the tarball holds, beyond `R/prospicio`:
   look, after the PATH, so they run the same tools; it prints their
   versions in the installation log, and stops with install instructions
   when either is missing or `rustc` is older than `SystemRequirements`
-  says (1.92, Burn's minimum).
+  says (1.101, the workspace's minimum). On Windows it also has Rtools'
+  GCC link with rustc's LLD (`src/rust-lld.specs`). CRAN's Windows machine had
+  rustc 1.92.0 when it checked 0.7.2 on 2026-12-15, so it cannot install
+  a tarball built from `main` until its Rust is updated. Read the version
+  in the installation log of a win-builder upload before submitting.
 - `inst/AUTHORS`: each vendored crate's authors, licence and repository;
   `DESCRIPTION`'s `Authors@R` gains a `ctb`/`cph` entry for the crates'
   authors that points to it. `cargo deny` keeps their licences on CRAN's

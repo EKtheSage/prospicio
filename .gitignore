@@ -11,6 +11,7 @@ __pycache__/
 *.o
 *.dll
 R/prospicio/src/*.so
+R/prospicio/src/rust-lld.specs
 .Rhistory
 *.pdb
 

@@ -26,12 +26,17 @@ if (.Platform$OS.type == "windows") {
   home_bin <- file.path(Sys.getenv("USERPROFILE"), ".cargo", "bin")
 }
 
-tool_version <- function(tool) {
+tool_path <- function(tool) {
   path <- Sys.which(tool)
   if (!nzchar(path)) {
     candidate <- file.path(home_bin, paste0(tool, if (.Platform$OS.type == "windows") ".exe" else ""))
     if (file.exists(candidate)) path <- candidate
   }
+  path
+}
+
+tool_version <- function(tool) {
+  path <- tool_path(tool)
   out <- if (nzchar(path)) {
     tryCatch(suppressWarnings(system2(path, "--version", stdout = TRUE, stderr = TRUE)), error = function(e) character())
   } else {
@@ -63,4 +68,39 @@ if (utils::compareVersion(found, msrv) < 0) {
     install_help,
     "----------------------------------------------------"
   ), collapse = "\n"), call. = FALSE)
+}
+
+# On Windows the package's DLL is linked by Rtools' GCC. Since Rust 1.101
+# thread-local data sits in the DLL's TLS section, and GNU ld before 2.44
+# (Rtools45 has 2.43) also relocates the offsets into that section, so R
+# crashes at the first use. The LLD that comes with rustc links it
+# correctly: src/rust-lld.specs tells GCC to use it (src/Makevars.win).
+if (.Platform$OS.type == "windows") {
+  specs <- file.path("src", "rust-lld.specs")
+  unlink(specs)
+  rustc_path <- tool_path("rustc")
+  sysroot <- system2(rustc_path, c("--print", "sysroot"), stdout = TRUE)[1]
+  host <- sub("^host: ", "", grep("^host: ", system2(rustc_path, "-vV", stdout = TRUE), value = TRUE))
+  lld <- file.path(sysroot, "lib", "rustlib", host, "bin", "gcc-ld", "ld.lld.exe")
+  if (file.exists(lld)) {
+    # The folder's short path has no spaces, which a specs file would split
+    # at. The file keeps its name: Rust's wrapper refuses to run as LDLLD~1.
+    lld <- file.path(gsub("\\", "/", utils::shortPathName(dirname(lld)), fixed = TRUE), basename(lld))
+    writeLines(c("*linker:", lld, ""), specs)
+    message("prospicio: linking with rustc's LLD, ", lld)
+  } else {
+    ld <- tryCatch(suppressWarnings(system2("ld", "--version", stdout = TRUE, stderr = TRUE)), error = function(e) "")[1]
+    ld_version <- regmatches(ld, regexpr("[0-9]+\\.[0-9]+(\\.[0-9]+)?", ld))
+    if (length(ld_version) != 1 || utils::compareVersion(ld_version, "2.44") < 0) {
+      stop(paste(c(
+        "------------------ [NO USABLE LINKER] ------------------",
+        "prospicio needs the LLD linker that comes with Rust, or GNU ld 2.44",
+        sprintf("or later. %s does not exist, and Rtools has:", lld),
+        if (nzchar(ld)) ld else "no ld on the PATH",
+        "Install Rust with rustup (https://rustup.rs/), which includes LLD.",
+        "--------------------------------------------------------"
+      ), collapse = "\n"), call. = FALSE)
+    }
+    message("prospicio: linking with ", ld)
+  }
 }

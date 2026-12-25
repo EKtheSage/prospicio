@@ -10,7 +10,7 @@ use prospicio_math::special::{ln_gamma, norm_cdf};
 
 use crate::distribution::{Distribution, check_probability};
 
-use std::f64::consts::PI;
+use std::f64::consts::{EULER_GAMMA, PI};
 
 /// Above `α = 1` the tail series is asymptotic: its error is about its
 /// smallest term, which must be at most this fraction of the sum.
@@ -487,7 +487,6 @@ impl Stable {
             if v < 20.0 {
                 return Err(outside("too close for the two-term expansion at alpha 1"));
             }
-            const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
             let c = 2.0 / PI;
             return Ok(c / v + c * c * (v.ln() + EULER_GAMMA - 1.0) / (v * v));
         }
