@@ -83,8 +83,9 @@ if (.Platform$OS.type == "windows") {
   host <- sub("^host: ", "", grep("^host: ", system2(rustc_path, "-vV", stdout = TRUE), value = TRUE))
   lld <- file.path(sysroot, "lib", "rustlib", host, "bin", "gcc-ld", "ld.lld.exe")
   if (file.exists(lld)) {
-    # The short path has no spaces, which a specs file would split at.
-    lld <- gsub("\\", "/", utils::shortPathName(lld), fixed = TRUE)
+    # The folder's short path has no spaces, which a specs file would split
+    # at. The file keeps its name: Rust's wrapper refuses to run as LDLLD~1.
+    lld <- file.path(gsub("\\", "/", utils::shortPathName(dirname(lld)), fixed = TRUE), basename(lld))
     writeLines(c("*linker:", lld, ""), specs)
     message("prospicio: linking with rustc's LLD, ", lld)
   } else {
