@@ -212,7 +212,7 @@ impl CaseAdequacy {
                 (0..ages.len())
                     .map(|d| {
                         let (i, p, n) = (incurred[o][d]?, paid[o][d]?, open[o][d]?);
-                        (n != 0.0).then(|| (i - p) / n)
+                        (n != 0.0).then_some((i - p) / n)
                     })
                     .collect()
             })
@@ -277,7 +277,7 @@ impl CaseAdequacy {
                     .map(|((i, p), n)| {
                         let n = (*n)?;
                         let (i, p) = ((*i)?, (*p)?);
-                        (n != 0.0).then(|| (i - p) / n)
+                        (n != 0.0).then_some((i - p) / n)
                     })
                     .collect()
             })

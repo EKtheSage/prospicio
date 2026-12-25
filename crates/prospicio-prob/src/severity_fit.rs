@@ -503,7 +503,7 @@ fn fit_body(
     let sd = lv.sqrt().max(0.05);
     let weibull_start = {
         let k = (std::f64::consts::PI / (sd * 6f64.sqrt())).clamp(0.05, 20.0);
-        vec![k, (lm + 0.577_215_664_901_532_9 / k).exp()]
+        vec![k, (lm + std::f64::consts::EULER_GAMMA / k).exp()]
     };
     let starts: Vec<Vec<f64>> = match (warm, family) {
         (Some(p), _) => vec![p.to_vec()],
@@ -616,7 +616,7 @@ const MOST_MOVES: usize = 40_000;
 /// when no loss exceeds its threshold.
 fn exponential_mean(data: &LargeLosses, w_unc: f64) -> Option<f64> {
     let exposure: f64 = data.rows().map(|(y, r, _, w)| w * (y - r)).sum();
-    (exposure > 0.0 && w_unc > 0.0).then(|| exposure / w_unc)
+    (exposure > 0.0 && w_unc > 0.0).then_some(exposure / w_unc)
 }
 
 /// A fit from its parameters: the distribution, the likelihood at them and

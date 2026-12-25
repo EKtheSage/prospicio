@@ -299,7 +299,7 @@ impl Discrete {
                     var,
                     tvar: self.tvar(p)?,
                     excess: var - mean,
-                    var_to_mean: (mean.abs() > 1e-12).then(|| var / mean),
+                    var_to_mean: (mean.abs() > 1e-12).then_some(var / mean),
                 })
             })
             .collect()

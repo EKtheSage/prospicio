@@ -1,6 +1,6 @@
 //! Special functions.
 
-use std::f64::consts::{FRAC_1_SQRT_2, LN_2, PI};
+use std::f64::consts::{EULER_GAMMA, FRAC_1_SQRT_2, LN_2, PI};
 
 /// Standard normal density.
 pub fn norm_pdf(x: f64) -> f64 {
@@ -31,7 +31,7 @@ pub fn ln_gamma(x: f64) -> f64 {
 /// use prospicio_math::special::digamma;
 ///
 /// // ψ(1) = -γ (Euler's constant).
-/// assert!((digamma(1.0) + 0.5772156649015329).abs() < 1e-14);
+/// assert!((digamma(1.0) + std::f64::consts::EULER_GAMMA).abs() < 1e-14);
 /// ```
 pub fn digamma(x: f64) -> f64 {
     if x.is_nan() || x <= 0.0 {
@@ -808,9 +808,6 @@ fn ln1p_minus(u: f64, ratio: f64) -> f64 {
     }
 }
 
-/// Euler's constant `γ`.
-const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
-
 /// The unnormalized lower incomplete beta
 /// `B(a, b; x) = ∫_0^x t^(a-1) (1-t)^(b-1) dt` for `a > 0`, any `b`, and
 /// `0 <= x < 1` (finite for every `b`, since `x < 1`).
@@ -1304,7 +1301,7 @@ mod tests {
     #[test]
     fn digamma_matches_the_derivative_of_ln_gamma() {
         // ψ(1/2) = -γ - 2 ln 2; ψ(n) = H_{n-1} - γ.
-        let gamma = 0.5772156649015329;
+        let gamma = EULER_GAMMA;
         assert!((digamma(0.5) + gamma + 2.0 * 2f64.ln()).abs() < 1e-14);
         assert!((digamma(10.0) - (7129.0 / 2520.0 - gamma)).abs() < 1e-14);
         for x in [0.01, 0.3, 2.7, 45.0, 1e4] {
