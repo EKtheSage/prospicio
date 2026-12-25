@@ -23,7 +23,7 @@ Actuarial and risk modeling on a Rust core, for R and Python.
 ## Install
 
 Requires R >= 4.2.0, `S7` >= 1.0.0, GNU make and Rust (`cargo`, `rustc` >=
-1.92; on Windows, Rtools matching your R version and
+1.101; on Windows, Rtools matching your R version and
 `rustup target add x86_64-pc-windows-gnu`). The default build includes
 `nn`, `bayes` and triangle file `io`.
 

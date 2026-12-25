@@ -27,9 +27,10 @@ resolver = "3"
 [workspace.package]
 version = "0.8.0"
 edition = "2024"
-# One minimum for every crate (#829): Burn 0.21 in prospicio-nn needs 1.92,
-# and CI's `msrv` job checks the workspace on it.
-rust-version = "1.92"
+# One minimum for every crate (#829): the current stable Rust when it was
+# last raised (user, 2026-12-25), above the 1.92 that Burn 0.21 in
+# prospicio-nn needs. CI's `msrv` job checks the workspace on it.
+rust-version = "1.101"
 license = "MIT OR Apache-2.0"
 authors = ["Ethan Kang <ethan.yskang@gmail.com>"]
 repository = "https://github.com/EKtheSage/prospicio"
