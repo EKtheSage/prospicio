@@ -56,9 +56,9 @@ sources:
   in each symbol. `cargo xtask xll` with LTO took 5 minutes on a cloud
   container, Wine smoke test included.
 * `cargo xtask xll` sets `trim-paths = "object"` (stable since Rust
-  1.101). Without it the add-in carried 163 absolute paths of the build
-  machine in its panic messages, with it none, at about the same 19.8 MB
-  with thin LTO (2026-12-25, #1473). To check a build: `strings -n 6
+  1.101). Built with thin LTO on 1.101.0, the add-in named 153 source
+  files under the build machine's folders without it and none with it,
+  at 19.8 MB either way (2026-12-25, #1473). To check a build: `strings -n 6
   target/xll/prospicio.xll | grep -E '/home/|/root/'` prints nothing.
 * In a cloud session of 2026-12-25 every program under Ubuntu 24.04's
   Wine 9.0, an empty `main` included, aborted with `free(): invalid
