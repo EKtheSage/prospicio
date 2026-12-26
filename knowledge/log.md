@@ -1,5 +1,16 @@
 # Bundle history
 
+## 2026-12-25
+
+* **Update**: [prospicio-nn in the Python and R bindings](/environment/nn-in-bindings.md): every crate declares Rust 1.101, so Burn's 1.92 no longer sets the minimum (#1473).
+* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md): `trim-paths` takes the build machine's paths out of the add-in, GNU ld before 2.44 breaks thread-local data from Rust 1.101 so rustc's LLD links it, and a set `TMPDIR` makes Wine 9.0 abort (#1473).
+* **Update**: [Publishing to PyPI and crates.io](/environment/publishing.md): the macOS and Windows runners build wheels with their image's own Rust unless the workflow installs stable first (#1473).
+
+## 2026-12-15
+
+* **Update**: [The CRAN tarball](/environment/cran-tarball.md) explains why the 0.7.1 PDF failed, how to check S7 help pages for missing usage and how a Windows locale warning affected the local check (#1276).
+* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md) records the strict compiler and Wine checks, the openpyxl 3.1 requirement, packaging after signing, and recovery from an incomplete workbook build (#1296). All 7,014 formulas matched the Linux workbook on Windows. Two example values differed by at most 2.3e-16.
+
 ## 2026-12-14
 
 * **Update**: [The moment verdict](/findings/validation-verdict.md) distinguishes discretization error from compounding error on the same annual probabilities (#1367).

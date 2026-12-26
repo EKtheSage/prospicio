@@ -1,1 +1,0 @@
-* **Update**: [Building and testing the Excel XLL without Excel](/environment/xll-builds.md) records the strict compiler and Wine checks, the openpyxl 3.1 requirement, packaging after signing, and recovery from an incomplete workbook build (#1296). All 7,014 formulas matched the Linux workbook on Windows. Two example values differed by at most 2.3e-16.
