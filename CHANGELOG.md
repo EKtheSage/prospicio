@@ -7,7 +7,7 @@ under "Unreleased" until then.
 
 ## Unreleased
 
-## 0.8.0 (2026-12-14)
+## 0.8.0 (2026-12-26)
 
 ### Breaking changes
 
@@ -140,6 +140,23 @@ under "Unreleased" until then.
 - Smaller Linux and macOS Python wheels with the same supported Python
   versions. Windows retains its existing build settings (#1371, PR #1455).
 
+### Excel
+
+- The add-in's panic messages no longer hold the folder paths of the
+  machine that built it (#1473).
+- The add-in built off Windows is linked with the linker that comes with
+  Rust. Rust 1.101 with an older MinGW linker gave an add-in that
+  crashed at the first bootstrap (#1473).
+
+### Packaging
+
+- On Windows the R package is linked with the linker that comes with
+  Rust, because the one in Rtools45 breaks libraries built with Rust
+  1.101 (#1473).
+- The R reference manual now builds with pdfLaTeX. The triangle help
+  pages show how to call `aggregate()`, `subset()`, `as.matrix()`,
+  `summary()`, `format()` and `print()` (#1276, #1469).
+
 ### Guides
 
 - Plot cumulative triangles and compare ultimate loss ratios with reported
@@ -148,6 +165,14 @@ under "Unreleased" until then.
 - Follow links between Python guides, their R versions and supporting
   files on GitHub. Links from both sites to numbered Python sections
   now use the headings on the rendered page (#1465).
+
+## 0.7.2 (2026-12-15)
+
+### Packaging
+
+- The R reference manual now builds with pdfLaTeX. The triangle help
+  pages show how to call `aggregate()`, `subset()`, `as.matrix()`,
+  `summary()`, `format()` and `print()` (#1276, #1468).
 
 ## 0.7.1 (2026-12-13)
 

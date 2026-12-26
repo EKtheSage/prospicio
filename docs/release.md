@@ -5,7 +5,7 @@ crates to crates.io and the JavaScript package `prospicio` to npm from one
 version tag. `.github/workflows/release.yml`
 does the work; this note is the checklist around it.
 
-> **0.8.0 is in preparation on `main`.** See the
+> **0.8.0 is released from `main`.** See the
 > [upgrade notes](#080-upgrade-from-071) before changing versions.
 > [0.7.1](https://github.com/EKtheSage/prospicio/tree/v0.7.1) was
 > tagged at `f997aecf` on `maintenance/0.7` after Azure DevOps integration.
@@ -460,6 +460,12 @@ plots (#1306). Some of these additions could ship on their own in a
 patch. A release containing all of them needs the new minor version
 because of the changes below. The [changelog](../CHANGELOG.md) lists
 the differences from 0.7.1.
+
+Status on 2026-12-26: every item is merged, the last one in #1473 (the
+minimum Rust 1.101), and the release PR dates 0.8.0. The R manual fix
+that 0.7.2 shipped from `maintenance/0.7` (#1468) is in it too (#1469).
+CRAN gets no 0.8.0 archive yet, because its Windows machine had Rust
+1.92 when it checked 0.7.2 (#1276).
 
 - For a Rust client that lists every field, add `exclude: Vec::new()`
   to `Development` and `OdpBootstrap`. In exhaustive error matches,
