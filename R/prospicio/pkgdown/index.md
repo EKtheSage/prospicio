@@ -1,4 +1,4 @@
-# prospicio<img src="prospicio.svg" class="logo" alt="" width="144" height="144">
+# prospicio
 
 Actuarial and risk modeling on a Rust core, for R and Python.
 

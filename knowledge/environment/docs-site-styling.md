@@ -110,11 +110,15 @@ Found on 2026-11-07 and 2026-11-08 with great-docs as installed in
   `CARGO_TARGET_DIR` is set, rustdoc writes its site under that
   directory's `doc/`. The CSS can use paths relative to the stylesheet,
   including rustdoc's `theme.css` from `--extend-css`. A relative link in
-  a shared HTML header resolves
-  from the current page. To find the icon on nested pages, use the URL
-  of pkgdown's `extra.js` or the `data-root-path` on rustdoc's
-  `rustdoc-vars` meta tag. In the pkgdown home heading, a space before
-  the image changes the existing `#prospicio` link to `#prospicio-`.
+  a shared HTML header resolves from the current page. To find the icon
+  on nested pages, use the URL of pkgdown's `extra.js` or the
+  `data-root-path` on rustdoc's `rustdoc-vars` meta tag.
+* **Images on the R home page.** pkgdown 2.2.1 checks local `<img>` paths
+  before `build_site()` returns. It also rejects a new output directory
+  that already contains images but no `pkgdown.yml`. The R and Python
+  home pages use the sticker as a decorative CSS background. This keeps
+  the heading text and anchor intact, and lets `xtask` copy the shared
+  images after each site builds.
 * **Guides that run on the Python site.** A guide with the line
   `<!-- site: execute -->` is staged as a Quarto document (`executed` in
   `xtask/src/main.rs`) and run by great-docs' Quarto build with the

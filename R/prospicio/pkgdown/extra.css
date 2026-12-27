@@ -74,9 +74,14 @@ a:hover {
   color: var(--p-ink);
 }
 
-.template-home img.logo {
+/* As on the Python site, the sticker leaves the heading and its anchor intact. */
+.template-home .page-header h1::before {
+  content: "";
+  float: right;
   width: clamp(80px, 24%, 144px);
-  height: auto;
+  aspect-ratio: 1;
+  margin-left: 1rem;
+  background: url("prospicio.svg") center / contain no-repeat;
 }
 
 /* The bar: the page's ground, the wordmark plain, as on the Python site. */
