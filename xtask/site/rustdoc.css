@@ -1,0 +1,22 @@
+/* rustdoc puts theme.css at the site root, beside the two SVGs. */
+.sidebar-crate::before {
+  content: "";
+  width: 100%;
+  height: 112px;
+  background: url("prospicio.svg") center / contain no-repeat;
+}
+
+/* Keep the crate name beside the icon on narrow screens. */
+rustdoc-topbar h2 {
+  font-size: clamp(.95rem, 4.75vw, 1.5rem);
+}
+
+rustdoc-topbar h2::before {
+  content: "";
+  display: inline-block;
+  width: 1.4em;
+  height: 1.4em;
+  margin-right: .3em;
+  vertical-align: middle;
+  background: url("favicon.svg") center / contain no-repeat;
+}

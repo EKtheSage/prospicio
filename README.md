@@ -1,4 +1,4 @@
-# prospicio
+# prospicio<a href="https://ekthesage.github.io/prospicio/"><img src="xtask/site/prospicio.svg" align="right" width="144" height="144" alt="prospicio documentation" /></a>
 
 prospicio is a library for actuarial and risk models. The core is in Rust.
 The Python and R packages call the same Rust code, so all three languages

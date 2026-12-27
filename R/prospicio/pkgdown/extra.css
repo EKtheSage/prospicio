@@ -74,6 +74,11 @@ a:hover {
   color: var(--p-ink);
 }
 
+.template-home img.logo {
+  width: clamp(80px, 24%, 144px);
+  height: auto;
+}
+
 /* The bar: the page's ground, the wordmark plain, as on the Python site. */
 .navbar,
 .navbar.bg-light,
@@ -88,6 +93,16 @@ a:hover {
   color: var(--p-ink);
   font-weight: 700;
   letter-spacing: -0.02em;
+}
+
+.navbar .navbar-brand::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 1.6em;
+  height: 1.6em;
+  margin-right: .35em;
+  background: url("favicon.svg") center / contain no-repeat;
 }
 
 .navbar .nav-link {

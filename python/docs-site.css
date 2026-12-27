@@ -107,6 +107,16 @@ a:hover {
   color: var(--p-ink);
 }
 
+/* The home page uses the full sticker. The Python README also goes to PyPI. */
+.gd-homepage #prospicio > h1::before {
+  content: "";
+  float: right;
+  width: clamp(80px, 24%, 144px);
+  aspect-ratio: 1;
+  margin: 0 0 12px 16px;
+  background: url("prospicio.svg") center / contain no-repeat;
+}
+
 /* The bar: the page's ground, the wordmark plain, no boxes. */
 #quarto-header,
 #quarto-header .navbar {
@@ -287,29 +297,37 @@ table.table td {
   line-height: 1.5;
 }
 
-/* Landing link and navigation toggle, added to the navbar by the script in
-   great-docs.yml. The toggle shows only where the sidebar is beside the text
-   (Quarto's lg breakpoint); below it, Quarto's own menu button opens it. */
-.p-landing,
+/* The fox links to all the docs. The title links to the Python site. */
+#quarto-header .navbar-logo {
+  width: 32px;
+  height: 32px;
+  max-height: 32px;
+}
+
+/* Leave room for the menu button beside the centered wordmark. */
+@media (max-width: 360px) {
+  #quarto-header .navbar-brand-container {
+    padding-left: 2rem;
+  }
+}
+
+/* Only show the sidebar toggle where the sidebar sits beside the text.
+   Below Quarto's lg breakpoint its own menu button opens the sidebar. */
 .p-sidebar-toggle {
   font: 500 0.875rem/1 var(--p-font);
   color: var(--p-muted);
   text-decoration: none;
   margin-right: 1rem;
   white-space: nowrap;
-}
-
-.p-landing:hover,
-.p-sidebar-toggle:hover {
-  color: var(--p-accent);
-}
-
-.p-sidebar-toggle {
   display: none;
   background: transparent;
   border: 1px solid var(--p-rule);
   padding: 0.4rem 0.6rem;
   cursor: pointer;
+}
+
+.p-sidebar-toggle:hover {
+  color: var(--p-accent);
 }
 
 @media (min-width: 992px) {

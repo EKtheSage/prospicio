@@ -1,0 +1,11 @@
+<script>
+  // rustdoc supplies a different relative path for each module depth.
+  {
+    const root = document.querySelector('meta[name="rustdoc-vars"]')?.dataset.rootPath;
+    const icon = document.querySelector('link[rel="icon"]');
+    if (root !== undefined && icon) {
+      document.querySelector('link[rel="alternate icon"]')?.remove();
+      icon.href = root + "favicon.svg";
+    }
+  }
+</script>
