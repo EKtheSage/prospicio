@@ -206,6 +206,7 @@ fn python(opts: Options) -> Result {
         .args(["run", "great-docs", "build"])
         .env("PYTHONIOENCODING", "utf-8")
         .env("PYTHONUTF8", "1"))?;
+    copy_brand(&dir.join("great-docs/_site"))?;
     step("python: resolve API links against the rendered sections");
     run(uv().args([
         "run",
@@ -657,6 +658,7 @@ fn r(opts: Options) -> Result {
     }
     let built = with_generated_articles(&root, &mut cmd);
     built?;
+    copy_brand(&root.join("R/prospicio/docs"))?;
     check_r_examples()?;
     if opts.check {
         unchanged(R_GENERATED)?;
@@ -1304,12 +1306,34 @@ fn check_r_examples() -> Result {
     Ok(())
 }
 
+/// Keep the landing page and each independently built site self-contained.
+fn copy_brand(site: &Path) -> Result {
+    let source = root().join("xtask/site");
+    for file in ["prospicio.svg", "favicon.svg"] {
+        fs::copy(source.join(file), site.join(file))
+            .map_err(|e| format!("copying {file} into {}: {e}", site.display()))?;
+    }
+    Ok(())
+}
+
+// The assets and the collector must follow rustdoc into a shared Cargo target.
+fn rustdoc_target() -> PathBuf {
+    root().join(env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
+}
+
 fn rust() -> Result {
     step("rust: rustdoc");
+    let target = rustdoc_target();
     run(Command::new(cargo())
-        .args(["doc", "--no-deps"])
-        .env("RUSTDOCFLAGS", "-D warnings")
-        .current_dir(root()))
+        .args(["doc", "--no-deps", "--target-dir"])
+        .arg(&target)
+        .env(
+            "RUSTDOCFLAGS",
+            "-D warnings --extend-css xtask/site/rustdoc.css \
+             --html-in-header xtask/site/rustdoc-head.html",
+        )
+        .current_dir(root()))?;
+    copy_brand(&target.join("doc"))
 }
 
 fn docs(opts: Options) -> Result {
@@ -1323,12 +1347,12 @@ fn docs(opts: Options) -> Result {
         fs::remove_dir_all(&site).map_err(|e| format!("clearing {}: {e}", site.display()))?;
     }
     for (from, to) in [
-        ("target/doc", "rust"),
-        ("python/great-docs/_site", "python"),
-        ("R/prospicio/docs", "r"),
+        (rustdoc_target().join("doc"), "rust"),
+        (root.join("python/great-docs/_site"), "python"),
+        (root.join("R/prospicio/docs"), "r"),
     ] {
-        copy_dir(&root.join(from), &site.join(to))
-            .map_err(|e| format!("copying {from} into the site: {e}"))?;
+        copy_dir(&from, &site.join(to))
+            .map_err(|e| format!("copying {} into the site: {e}", from.display()))?;
     }
     step("docs: resolve links from R articles to Python guide sections");
     run(Command::new("uv")
@@ -1341,6 +1365,7 @@ fn docs(opts: Options) -> Result {
         ])
         .arg(&site)
         .current_dir(root.join("python")))?;
+    copy_brand(&site)?;
     let index = INDEX;
     fs::write(site.join("index.html"), index)
         .map_err(|e| format!("writing the site index: {e}"))?;

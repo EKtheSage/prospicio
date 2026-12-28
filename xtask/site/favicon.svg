@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>prospicio fox</title>
+  <path fill="#071441" stroke="#fff3da" stroke-width="2" d="M32 1.5 58.4 16.75v30.5L32 62.5 5.6 47.25v-30.5Z"/>
+  <path fill="#e95710" d="M9 43C11 28 14 20 20 20c9 0 6 23 25 22q8-6 4-12c11 6 5 19-6 19C30 49 22 37 9 43Z"/>
+  <path fill="#e95710" d="M33 37q-2-7 5-12 0-6 3-10l3 4 4-3v6l6 4-8 4-3 10Z"/>
+  <path fill="#fff3da" d="M40 28q4-5 14-2l-8 4-3 10q-2-8 0-12Zm5 14q8-6 4-12 9 5 3 15v-3l-4 3 1-3Z"/>
+  <circle cx="47" cy="23.5" r="1.4" fill="#071441"/>
+</svg>

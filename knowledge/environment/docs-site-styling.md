@@ -2,10 +2,10 @@
 type: Environment Fact
 title: Styling the great-docs and pkgdown sites
 description: Where each docs site takes a stylesheet and fonts, why great-docs' tables scrolled sideways, which selectors and variables carry each site's colours and dark mode, and how to check a stylesheet without the hour-long docs build.
-tags: [environment, docs, python, r, css]
+tags: [environment, docs, python, r, rust, css]
 status: stable
-generated: { by: claude-code/local-session, at: 2026-11-08T12:00:00Z }
-stale_after: 2027-05-08T00:00:00Z
+generated: { by: codex/local-session, at: 2026-12-27T10:03:00Z }
+stale_after: 2027-06-27T00:00:00Z
 sources:
   - id: great-docs
     resource: ../python/great-docs.yml
@@ -19,6 +19,18 @@ sources:
   - id: r-css
     resource: ../R/prospicio/pkgdown/extra.css
     title: The R site's stylesheet
+  - id: docs-build
+    resource: ../xtask/src/main.rs
+    title: Site builds and shared assets
+  - id: rust-css
+    resource: ../xtask/site/rustdoc.css
+    title: The Rust site's stylesheet
+  - id: rust-head
+    resource: ../xtask/site/rustdoc-head.html
+    title: Browser icon on rustdoc pages
+  - id: pkgdown-js
+    resource: ../R/prospicio/pkgdown/extra.js
+    title: Browser icon on pkgdown pages
 ---
 
 # Styling the great-docs and pkgdown sites
@@ -84,14 +96,29 @@ Found on 2026-11-07 and 2026-11-08 with great-docs as installed in
   was a paragraph (curly quotes and all) until `cargo xtask python` began
   staging it as `{.python .no-run}` (`fence_info` in `xtask/src/main.rs`).
   The source keeps the bare form, which `python/tests/test_guides.py` reads.
-* **No navbar or sidebar settings in great-docs.** great-docs writes the
-  Quarto navbar itself and strips the sidebar's section toggles; nothing in
-  `great-docs.yml` adds a navbar link or hides the sidebar. The script in
-  `include_in_header` adds the link back to the landing page (resolved
-  from `.navbar-brand`'s href, so it works at any depth) and a button that
-  hides `#quarto-sidebar` and widens `main.content` to `page-start`, kept
-  in `localStorage` under `prospicio-sidebar-hidden`. On the R site,
+* **Navigation.** With `logo.show_title` enabled, great-docs 0.17 gives
+  the logo and title separate links. Quarto applies `logo-href` to both
+  and leaves `../index.html` unchanged on nested pages. The script in
+  `include_in_header` resolves the landing page from the logo link
+  (`.navbar-brand-logo`) at any depth. The title still links to the
+  Python home page. A button hides `#quarto-sidebar` and widens
+  `main.content` to `page-start`. The script saves that choice in
+  `localStorage` under `prospicio-sidebar-hidden`. On the R site,
   `navbar: components:` in `_pkgdown.yml` takes a relative `href`.
+* **Sticker and browser icon.** `cargo xtask` copies `prospicio.svg` and
+  `favicon.svg` from `xtask/site/` to the root of each site. When
+  `CARGO_TARGET_DIR` is set, rustdoc writes its site under that
+  directory's `doc/`. The CSS can use paths relative to the stylesheet,
+  including rustdoc's `theme.css` from `--extend-css`. A relative link in
+  a shared HTML header resolves from the current page. To find the icon
+  on nested pages, use the URL of pkgdown's `extra.js` or the
+  `data-root-path` on rustdoc's `rustdoc-vars` meta tag.
+* **Images on the R home page.** pkgdown 2.2.1 checks local `<img>` paths
+  before `build_site()` returns. It also rejects a new output directory
+  that already contains images but no `pkgdown.yml`. The R and Python
+  home pages use the sticker as a decorative CSS background. This keeps
+  the heading text and anchor intact, and lets `xtask` copy the shared
+  images after each site builds.
 * **Guides that run on the Python site.** A guide with the line
   `<!-- site: execute -->` is staged as a Quarto document (`executed` in
   `xtask/src/main.rs`) and run by great-docs' Quarto build with the
