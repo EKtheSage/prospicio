@@ -411,7 +411,11 @@ output. For 0.8.0 (Rust 1.92, linked as R links it) that was 38.1 MB in
 909,000 lines, 84% of them the unwind data of 64,000 functions. A build
 with `lto = "fat"` and one codegen unit leaves 18,600 functions and
 14.9 MB, and the DLL shrinks from 50.2 to 31.4 MB. `VENDOR_CONFIG` in the
-script turns it on for the tarball alone.
+script turns it on for the tarball alone. Optimizing for size as well
+(`opt-level = "s"`) took the DLL to 23.5 MB but left the listing at 14.5
+MB, so the tarball keeps the normal level. On Linux the installed library
+is 36.9 MB instead of 74.1 MB. The last step of the build runs on one
+thread for minutes and used 2.8 GB of memory.
 
 The other cut is in the tests. Each of the 71 files was a process of its
 own that spent about a second loading the package (0.9 s here, most of it

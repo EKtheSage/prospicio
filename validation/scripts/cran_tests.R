@@ -34,6 +34,7 @@ local({
   for (file in files) {
     opts <- options()
     start <- proc.time()[["elapsed"]]
+    options(prospicio.test_file = file)
     ok <- tryCatch({
       source(file, local = FALSE, echo = FALSE, keep.source = FALSE)
       TRUE
