@@ -503,7 +503,7 @@ fn fit_body(
     let sd = lv.sqrt().max(0.05);
     let weibull_start = {
         let k = (std::f64::consts::PI / (sd * 6f64.sqrt())).clamp(0.05, 20.0);
-        vec![k, (lm + std::f64::consts::EULER_GAMMA / k).exp()]
+        vec![k, (lm + prospicio_math::special::EULER_GAMMA / k).exp()]
     };
     let starts: Vec<Vec<f64>> = match (warm, family) {
         (Some(p), _) => vec![p.to_vec()],

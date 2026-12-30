@@ -1,7 +1,7 @@
 ---
 type: Environment Fact
 title: The R package's CRAN tarball and its vendored Rust crates
-description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 611 crates (about 800 MB); cutting the crates no CRAN platform or host builds to their manifests leaves 252 with sources; with every crate's licence files kept, 15.6 MB as vendor.tar.xz and a 19.0 MB source tarball, over CRAN's 10 MB guideline. The initial tarball omitted 82 of 105 test files. The staging check now distinguishes standalone comments from code that uses checkout data.
+description: CRAN's Rust policy wants the crates in the package, built offline with at most two jobs, the rustc version reported, and their authors credited. cargo vendor of prospicio-r's lock file writes 612 crates (about 800 MB); 258 keep sources, less the data and Windows bindings no build reads, which makes a 12.5 MB vendor.tar.xz in a 16.4 MB tarball, over CRAN's 10 MB guideline. CRAN's Windows machine had Rust 1.92 on 2026-12-19, so the tarball declares that minimum while the workspace needs 1.101. R's check of compiled code takes minutes on Windows in proportion to the library's unwind data.
 tags: [environment, r, release, cran, rust]
 status: stable
 generated: { by: claude-code/local-session, at: 2026-12-03T12:00:00Z }
@@ -35,6 +35,12 @@ sources:
   - id: incoming-debian-071
     resource: https://win-builder.r-project.org/incoming_pretest/prospicio_0.7.1_20261215_063053/Debian/00check.log
     title: Debian incoming check for prospicio 0.7.1 on 2026-12-15
+  - id: caviarpd
+    resource: https://www.r-project.org/nosvn/R.check/r-devel-windows-x86_64/caviarpd-00install.html
+    title: Installation log of another package with Rust on CRAN's Windows machine (2026-12-19)
+  - id: r-sotools
+    resource: https://github.com/wch/r-source/blob/trunk/src/library/tools/R/sotools.R
+    title: R's check of compiled code (read_symbols_from_dll, check_compiled_code), read on 2026-12-30
   - id: rehearsal-dec12
     resource: https://github.com/EKtheSage/prospicio/actions/runs/48957503661
     title: Cross-platform CRAN rehearsal on 6d0e3a10 (2026-12-12)
@@ -372,4 +378,71 @@ process let R select `English_United States.utf8` on this machine.
 Check with `Rscript --vanilla -e 'print(Sys.getlocale("LC_CTYPE"))'`
 before investigating a package metadata failure with this message.
 
+# CRAN's Rust versions
+
+Another package with Rust prints its versions in the installation logs on
+CRAN's check pages. Read on 2026-12-30, `caviarpd` was built with rustc
+1.92.0 on `r-devel-windows-x86_64` (log of 2026-12-19), 1.99.1 on
+`r-devel-linux-x86_64-debian-gcc` (2026-12-29) and 1.93.0 on
+`r-release-macos-arm64` (2026-09-25).[^caviarpd] The workspace's minimum,
+1.101, is newer than all of them, so the script writes 1.92 (`CRAN_RUST`)
+into the tarball's manifest and `SystemRequirements` and leaves the
+sources alone. In 0.8.0 one name was missing on 1.92: the standard
+library's `f64::consts::EULER_GAMMA` (since 1.94), which
+`prospicio_math::special::EULER_GAMMA` replaces. No vendored crate asks
+for more than 1.92 (Burn's and CubeCL's own minimum). `tools/rust-check.R`
+asks for rustc's LLD on Windows only from 1.101 on, since the fault it
+avoids starts there (`xll-builds.md`).
+
+# The check time on Windows
+
+CRAN's incoming check of 0.7.2 took 12 minutes on Windows without the
+installation, over the limit of 10. R prints a time for a few steps only,
+and those came to 6 minutes: examples 97 s, tests 108 s, R code 52 s, the
+PDF manual 47 s, the HTML manual 43 s and the incoming step 13 s. The
+timestamps of CI's own logs show the step without a printed time that
+held most of the rest: `checking compiled code` took 205 to 375 s in
+the four Windows runs of 0.7.2 and 0.8.0.
+
+`tools:::check_compiled_code` calls `objdump -x` on the DLL three times
+and reads its output through a pipe, one byte at a time (`rpipeGetc` in
+R's `src/gnuwin32/run.c`), so the step's time follows the size of the
+output. For 0.8.0 (Rust 1.92, linked as R links it) that was 38.1 MB in
+909,000 lines, 84% of them the unwind data of 64,000 functions. A build
+with `lto = "fat"` and one codegen unit leaves 18,600 functions and
+14.9 MB, and the DLL shrinks from 50.2 to 31.4 MB. `VENDOR_CONFIG` in the
+script turns it on for the tarball alone.
+
+The other cut is in the tests. Each of the 71 files was a process of its
+own that spent about a second loading the package (0.9 s here, most of it
+S7 registering methods). In one process (`cran_tests.R`) all 71 take 7 s
+on Linux.
+
+The examples' time is mostly garbage collection: R's
+`_R_CHECK_CONNECTIONS_LEFT_OPEN_` calls `gc()` after each of the 464
+topics, 0.1 s each with the package loaded.
+
+# What the archive leaves out
+
+`vendor.tar.xz` went from 16.5 to 12.5 MB, and the tarball from 20.4 to
+16.4 MB, with three cuts (2026-12-30):
+
+- Data files that no code line of their crate names (test inputs,
+  benchmark results, papers, lock files). A comment that names one does
+  not keep it, nor an `examples/` directory (the `csv` crate's was 5.6 MB
+  unpacked).
+- The modules of `windows-sys` whose feature no build turns on: 1.9 MB
+  unpacked stay of 18.2 MB, in each of its two versions.
+- Crates reached only through dependencies of a platform outside
+  `PLATFORMS`: the script intersected cargo's two views by package, and
+  now does so by dependency. `tokio` had come in through Burn's
+  WebAssembly dependencies. The `gnullvm` Windows hosts are off the list:
+  `Makevars.win` builds for the GNU target only.
+
+Leaving the neural networks (Burn) out would bring the archive to about
+7.7 MB and the tarball to about 11.6 MB, still over 10 MB, so they stay.
+
+[^caviarpd]: [Windows](https://www.r-project.org/nosvn/R.check/r-devel-windows-x86_64/caviarpd-00install.html),
+    [Debian](https://www.r-project.org/nosvn/R.check/r-devel-linux-x86_64-debian-gcc/caviarpd-00install.html) and
+    [macOS](https://www.r-project.org/nosvn/R.check/r-release-macos-arm64/caviarpd-00install.html) logs.
 [^staging]: `validation/scripts/test_cran_staging.py` (#1276).

@@ -75,9 +75,13 @@ if (utils::compareVersion(found, msrv) < 0) {
 # (Rtools45 has 2.43) also relocates the offsets into that section, so R
 # crashes at the first use. The LLD that comes with rustc links it
 # correctly: src/rust-lld.specs tells GCC to use it (src/Makevars.win).
+# Older compilers, which only the CRAN tarball accepts, keep Rtools' own
+# linker: their thread-local data does not use that section.
 if (.Platform$OS.type == "windows") {
+  unlink(file.path("src", "rust-lld.specs"))
+}
+if (.Platform$OS.type == "windows" && utils::compareVersion(found, "1.101.0") >= 0) {
   specs <- file.path("src", "rust-lld.specs")
-  unlink(specs)
   rustc_path <- tool_path("rustc")
   sysroot <- system2(rustc_path, c("--print", "sysroot"), stdout = TRUE)[1]
   host <- sub("^host: ", "", grep("^host: ", system2(rustc_path, "-vV", stdout = TRUE), value = TRUE))

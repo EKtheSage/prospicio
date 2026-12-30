@@ -647,7 +647,10 @@ checks the file (#1276):
   with arguments.
   Both Linux checks run in a network namespace without network access.
   Each check has its own directory outside the checkout with an empty
-  `CARGO_HOME`. A WARNING or an ERROR fails the job. The weekly release
+  `CARGO_HOME`. A WARNING or an ERROR fails the job. So does a check that
+  takes over 7 minutes, the installation aside, on Windows with R-devel:
+  CRAN rejects a new package automatically over 10 minutes there. Each job
+  prints the seconds of every step (`check-times.tsv`). The weekly release
   report includes the CRAN result. Each `00check.log` lists its NOTEs.
 - Its artifacts are the tarball with `inst/AUTHORS` (`cran-tarball`) and
   the check logs and example timings for released R (`cran-check-<os>`)
@@ -687,11 +690,23 @@ What the tarball holds, beyond `R/prospicio`:
   look, after the PATH, so they run the same tools; it prints their
   versions in the installation log, and stops with install instructions
   when either is missing or `rustc` is older than `SystemRequirements`
-  says (1.101, the workspace's minimum). On Windows it also has Rtools'
-  GCC link with rustc's LLD (`src/rust-lld.specs`). CRAN's Windows machine had
-  rustc 1.92.0 when it checked 0.7.2 on 2026-12-15, so it cannot install
-  a tarball built from `main` until its Rust is updated. Read the version
-  in the installation log of a win-builder upload before submitting.
+  says. With rustc 1.101 or later on Windows it also has Rtools' GCC link
+  with rustc's LLD (`src/rust-lld.specs`).
+- A lower Rust minimum than the workspace's. `main` requires the current
+  stable Rust (1.101); CRAN's machines update late, and its Windows
+  machine still had 1.92.0 on 2026-12-19. The script declares `CRAN_RUST`
+  (1.92) in the tarball's manifest and `SystemRequirements` and changes no
+  source, so the crates `prospicio-r` builds must compile on it. The two
+  R-devel jobs of `cran.yml` compile with that version, so a pull request
+  that needs a newer Rust there and touches the workflow's paths fails, and
+  the weekly release run finds the rest. Then either avoid the new feature
+  in those crates or, once CRAN's Windows machine has moved on, raise
+  `CRAN_RUST`. The installation log of any package with Rust on CRAN's
+  check pages shows the version.
+- Whole-program optimization (`VENDOR_CONFIG` in the script): it takes the
+  functions the package never calls out of the library, which shortens the
+  check on Windows (`knowledge/environment/cran-tarball.md`, "The check
+  time on Windows").
 - `inst/AUTHORS`: each vendored crate's authors, licence and repository;
   `DESCRIPTION`'s `Authors@R` gains a `ctb`/`cph` entry for the crates'
   authors that points to it. `cargo deny` keeps their licences on CRAN's
@@ -699,7 +714,9 @@ What the tarball holds, beyond `R/prospicio`:
 - The test files that read the checkout (`validation/reference/`, the
   guides) or run five seconds or more (the NUTS-heavy files, listed in
   the script's `SLOW_TESTS`) are left out of the tarball; CI runs every
-  file from the checkout as before. Under `R CMD check`, `.onLoad` gives
+  file from the checkout as before. The others are in `tests/cases/`, and
+  `tests/run-all.R` (`validation/scripts/cran_tests.R`) runs them in one R
+  process. Under `R CMD check`, `.onLoad` gives
   rayon two threads (`R/zzz.R`) unless `RAYON_NUM_THREADS` is set.
 
 To submit a release:
@@ -709,6 +726,10 @@ To submit a release:
    should end `Status: OK` or with NOTEs only. Confirm that the Rd contents,
    PDF and HTML checks passed. On resubmission, describe the
    changes since the previous upload and explain any remaining NOTEs.
+   `R/prospicio/cran-comments.md` holds the text for the form's comment
+   field; bring its sizes and check results up to date from these logs.
+   CRAN's submission page says when it is closed (2026-12-22 to 2027-01-07
+   for the holidays).
 2. Optionally run the same checks on CRAN's own builders: upload the
    tarball to win-builder (https://win-builder.r-project.org/upload.aspx,
    R-devel) and the macOS builder (https://mac.r-project.org/macbuilder/).

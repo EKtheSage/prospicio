@@ -1,6 +1,14 @@
 //! Special functions.
 
-use std::f64::consts::{EULER_GAMMA, FRAC_1_SQRT_2, LN_2, PI};
+use std::f64::consts::{FRAC_1_SQRT_2, LN_2, PI};
+
+/// Euler's constant `γ`, the double `std::f64::consts::EULER_GAMMA`.
+///
+/// The standard library has had it since Rust 1.94. The R package's CRAN
+/// tarball builds these sources with an older compiler
+/// (`docs/release.md`, "The CRAN submission"), so they use this copy.
+#[allow(clippy::approx_constant)]
+pub const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
 
 /// Standard normal density.
 pub fn norm_pdf(x: f64) -> f64 {
@@ -28,10 +36,10 @@ pub fn ln_gamma(x: f64) -> f64 {
 /// `ψ(x) = ψ(x + 1) - 1/x` up to `x ≥ 10`, then the asymptotic series.
 ///
 /// ```
-/// use prospicio_math::special::digamma;
+/// use prospicio_math::special::{EULER_GAMMA, digamma};
 ///
 /// // ψ(1) = -γ (Euler's constant).
-/// assert!((digamma(1.0) + std::f64::consts::EULER_GAMMA).abs() < 1e-14);
+/// assert!((digamma(1.0) + EULER_GAMMA).abs() < 1e-14);
 /// ```
 pub fn digamma(x: f64) -> f64 {
     if x.is_nan() || x <= 0.0 {
@@ -1300,6 +1308,7 @@ mod tests {
 
     #[test]
     fn digamma_matches_the_derivative_of_ln_gamma() {
+        assert_eq!(EULER_GAMMA, std::f64::consts::EULER_GAMMA);
         // ψ(1/2) = -γ - 2 ln 2; ψ(n) = H_{n-1} - γ.
         let gamma = EULER_GAMMA;
         assert!((digamma(0.5) + gamma + 2.0 * 2f64.ln()).abs() < 1e-14);
