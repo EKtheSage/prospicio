@@ -686,8 +686,9 @@ fn r_install_with_wrappers(root: &Path) -> Result {
         &format!(
             concat!(
                 r#"invisible(asNamespace("prospicio")); "#,
-                r#"x <- .Call("wrap__make_prospicio_wrappers", use_symbols = TRUE, "#,
-                r#"package_name = "prospicio", PACKAGE = "prospicio"); "#,
+                // By its symbol: src/entrypoint.c refuses a name in quotes.
+                r#"x <- .Call(prospicio:::wrap__make_prospicio_wrappers, use_symbols = TRUE, "#,
+                r#"package_name = "prospicio"); "#,
                 r#"writeLines(x, "{}", useBytes = TRUE)"#,
             ),
             raw.display().to_string().replace('\\', "/")
