@@ -12,8 +12,8 @@ New submission. 0.7.1 and 0.7.2 were archived by the incoming checks on
 * Check time. The incoming check of 0.7.2 took 12 minutes on Windows. The
   library is now optimized as a whole and is much smaller, which shortens
   the check of the compiled code, and the tests run in one R process. The
-  check without the installation takes MINUTES minutes on GitHub's Windows
-  runner with R-devel.
+  check without the installation now takes 4.0 minutes on GitHub's Windows
+  runner with R-devel and Rust 1.92, where 0.7.2 also took 12.
 * Size. The source package is 16.4 MB instead of 20.4 MB. 12.5 MB of it is
   src/rust/vendor.tar.xz, the sources and licences of the Rust crates the
   package builds from, bundled so that it installs without a network, as

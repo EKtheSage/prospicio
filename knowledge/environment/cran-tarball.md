@@ -422,6 +422,21 @@ own that spent about a second loading the package (0.9 s here, most of it
 S7 registering methods). In one process (`cran_tests.R`) all 71 take 7 s
 on Linux.
 
+Measured on GitHub's `windows-latest` runner with R-devel, without the
+installation and the second examples run (`--run-donttest`), which CRAN's
+machine does not do:
+
+| Package | Rust | Total | Compiled code | Tests |
+|---|---|---:|---:|---:|
+| 0.7.2 (run 49570856631) | 1.100.1 | 12.0 min | 375 s | 93 s |
+| 0.8.0 (run 51900656979) | 1.101.0 | 8.4 min | 205 s | 83 s |
+| 0.8.0 (run 52081632512) | 1.101.0 | 9.7 min | 245 s | 100 s |
+| 0.8.0 with the cuts above (run 52867104606) | 1.92.0 | 4.0 min | 75 s | under 10 s |
+
+CRAN's own total for 0.7.2 was 12 minutes too, so this runner is a fair
+guide, though single steps took up to twice as long there. R-devel's NOTE
+about `forceSymbols` is gone in the last run.
+
 The examples' time is mostly garbage collection: R's
 `_R_CHECK_CONNECTIONS_LEFT_OPEN_` calls `gc()` after each of the 464
 topics, 0.1 s each with the package loaded.
