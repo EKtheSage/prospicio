@@ -1,13 +1,19 @@
 Package: prospicio
-Title: Actuarial Modeling on a Rust Core
+Title: Actuarial Modeling on a 'Rust' Core
 Version: 0.8.0
 Authors@R: person("Ethan", "Kang", role = c("aut", "cre"), email = "ethan.yskang@gmail.com")
 Description: Fit actuarial models to insurance claims, estimate unpaid losses
     from development triangles and compare reserve estimates with subsequent
     experience. Simulate aggregate losses, apply reinsurance contracts and
-    evaluate portfolio cash flows. The models share a 'Rust' implementation
-    with the 'Python' package.
+    evaluate portfolio cash flows. Reserving methods include the chain
+    ladder standard errors of Mack (1993) <doi:10.2143/AST.23.2.2005092>
+    and the stochastic models reviewed by England and Verrall (2002)
+    <doi:10.1017/S1357321700003809>. The models share a 'Rust'
+    implementation with the 'Python' package.
 License: MIT + file LICENSE | Apache License (== 2.0)
+URL: https://ekthesage.github.io/prospicio/,
+    https://github.com/EKtheSage/prospicio
+BugReports: https://github.com/EKtheSage/prospicio/issues
 Encoding: UTF-8
 SystemRequirements: Cargo (Rust's package manager), rustc >= 1.101, GNU make
 Depends: R (>= 4.2.0)

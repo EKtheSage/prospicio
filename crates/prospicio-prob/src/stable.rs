@@ -6,11 +6,11 @@ use prospicio_core::{Error, Result};
 use prospicio_math::fft::Complex64;
 use prospicio_math::integrate::adaptive_gauss_legendre;
 use prospicio_math::roots::{Stop, illinois, try_bisect};
-use prospicio_math::special::{ln_gamma, norm_cdf};
+use prospicio_math::special::{EULER_GAMMA, ln_gamma, norm_cdf};
 
 use crate::distribution::{Distribution, check_probability};
 
-use std::f64::consts::{EULER_GAMMA, PI};
+use std::f64::consts::PI;
 
 /// Above `α = 1` the tail series is asymptotic: its error is about its
 /// smallest term, which must be at most this fraction of the sum.

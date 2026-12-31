@@ -49,9 +49,18 @@ thousands; each file's columns carry a suffix per line (\verb{_C}, \verb{_B},
 key is \code{company}, the \code{GRCODE} as text.
 }
 \examples{
-\dontrun{
-tri <- schedule_p_triangle("comauto_pos.csv", company = 353)
-}
+# A file in the database's layout, with one made-up company
+cells <- expand.grid(DevelopmentLag = 1:3, AccidentYear = 1995:1997)
+cells$GRCODE <- 353
+cells$IncurLoss_C <- 1000
+cells$CumPaidLoss_C <- 300 * cells$DevelopmentLag
+cells$BulkLoss_C <- 300 - 100 * cells$DevelopmentLag
+cells$EarnedPremDIR_C <- 1500
+cells$EarnedPremNet_C <- 1400
+path <- tempfile(fileext = ".csv")
+write.csv(cells, path, row.names = FALSE)
+schedule_p_triangle(path, company = 353, accident_years = c(1995, 1997))
+unlink(path)
 }
 \seealso{
 \code{\link[=read_triangle]{read_triangle()}}, \code{\link[=triangle]{triangle()}}.

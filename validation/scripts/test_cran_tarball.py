@@ -69,12 +69,79 @@ LICENCES_COMPILED = {
     "tests/LICENSE-THIRD-PARTY": "a licence inside a pruned directory\n",
 }
 SOURCES_COMPILED = {
-    "src/lib.rs": "pub fn g() {}\n",
+    "src/lib.rs": '#![doc = include_str!("../README.md")]\n'
+                  '// See tests/it.rs, benches/b.rs and notes.txt.\n'
+                  'pub const DOC: &str = include_str!("../examples/doc.rs");\n'
+                  'pub const TABLE: &str = include_str!("tables/a.csv");\n',
+    "README.md": "included by lib.rs\n",
+    "src/tables/a.csv": "1,2\n",
+    "src/tables/b.csv": "in a directory that the code names\n",
     "tests/it.rs": "#[test] fn t() {}\n",
     "benches/b.rs": "fn main() {}\n",
     "examples/doc.rs": "fn main() {}\n",
-    "src/doc.md": "see examples/doc.rs\n",
+    "notes.txt": "only a comment names this\n",
+    "data/paper.pdf": "nothing names this\n",
+    "proto/schema.proto": "not a data suffix: a build script may read it\n",
 }
+
+
+def check_windows_bindings(tmp):
+    """windows-sys loses the modules whose feature no build turns on."""
+    mod = '#[cfg(feature = "Win32_{0}")]\npub mod {0};\n'
+    crate = write_crate(tmp / "raw2", "windows-sys", {
+        "src/lib.rs": "",
+        "src/Windows/mod.rs": '#[cfg(feature = "Win32")]\npub mod Win32;\n#[cfg(feature = "Wdk")]\npub mod Wdk;\n',
+        "src/Windows/Wdk/mod.rs": "",
+        "src/Windows/Win32/mod.rs": mod.format("Foundation") + mod.format("Gaming"),
+        "src/Windows/Win32/Foundation/mod.rs": "",
+        "src/Windows/Win32/Gaming/mod.rs": '#[cfg(feature = "Win32_Gaming_Input")]\npub mod Input;\n',
+        "src/Windows/Win32/Gaming/Input/mod.rs": "",
+    })
+    on = {"Win32", "Win32_Foundation"}
+    check("windows-sys drops unused modules", ct.unused_bindings(crate, "windows-sys", on)
+          == {"src/Windows/Wdk", "src/Windows/Win32/Gaming"})
+    check("other crates keep every module", ct.unused_bindings(crate, "other", on) == set())
+    ct.copy_crate(crate, tmp / "windows-sys", compiled=True, features=on)
+    left = {p.relative_to(tmp / "windows-sys").as_posix() for p in (tmp / "windows-sys").rglob("mod.rs")}
+    check("the copy holds the used modules", left == {
+        "src/Windows/mod.rs", "src/Windows/Win32/mod.rs", "src/Windows/Win32/Foundation/mod.rs"})
+
+
+def check_lower_minimum(tmp):
+    """The staged package declares CRAN_RUST, and nothing else changes."""
+    stage = tmp / "stage"
+    (stage / "src" / "rust").mkdir(parents=True)
+    manifest, description = stage / "src" / "rust" / "Cargo.toml", stage / "DESCRIPTION"
+    manifest.write_text((ct.ROOT / "Cargo.toml").read_text(encoding="utf-8"), encoding="utf-8")
+    description.write_text((ct.PKG / "DESCRIPTION").read_text(encoding="utf-8"), encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        ct.lower_minimum(stage)
+    for name, before, after in [
+        ("Cargo.toml", (ct.ROOT / "Cargo.toml").read_text(encoding="utf-8"), manifest.read_text(encoding="utf-8")),
+        ("DESCRIPTION", (ct.PKG / "DESCRIPTION").read_text(encoding="utf-8"), description.read_text(encoding="utf-8")),
+    ]:
+        changed = [b for a, b in zip(before.splitlines(), after.splitlines(), strict=True) if a != b]
+        check(f"one line of {name} changes, to CRAN_RUST", len(changed) == 1 and ct.CRAN_RUST in changed[0])
+
+
+def check_times(tmp):
+    """The steps of a check, and which of them CRAN's limit counts."""
+    lines = [
+        "* using log directory 'x'\n", "* checking for file 'p/DESCRIPTION' ... OK\n",
+        "* checking whether package 'p' can be installed ... [15m] OK\n", "* checking tests ...\n",
+        "  Running 'run-all.R'\n", " [9s] OK\n", "* checking examples with --run-donttest ... [71s] OK\n",
+        "* checking PDF version of manual ... [16s] OK\n", "* DONE\n",
+    ]
+    with contextlib.redirect_stdout(io.StringIO()) as echoed:
+        names = [name for name, _ in ct.timed_steps(lines)]
+        minutes = ct.report_times(
+            [("checking tests", 60.0), ("checking whether package 'p' can be installed", 900.0),
+             ("checking examples with --run-donttest", 90.0), ("checking examples", 60.0)], tmp / "times.tsv")
+    check("every line of the check is echoed", all(line in echoed.getvalue() for line in lines))
+    check("each step is found once", names == [
+        "checking for file 'p/DESCRIPTION'", "checking whether package 'p' can be installed", "checking tests",
+        "checking examples with --run-donttest", "checking PDF version of manual"])
+    check("the total leaves out the installation and the second examples run", minutes == 2.0)
 
 
 def main():
@@ -102,12 +169,13 @@ def main():
               set(stub_sums["files"]) == set(LICENCES_STUB) | {"Cargo.toml"})
 
         check("compiled crate drops benches/", not (out / "compiled" / "benches").exists())
-        check("compiled crate keeps examples/ that its docs name", (out / "compiled" / "examples" / "doc.rs").is_file())
+        check("compiled crate keeps examples/ that its code names", (out / "compiled" / "examples" / "doc.rs").is_file())
         check("compiled crate drops tests/ but its licence", not (out / "compiled" / "tests" / "it.rs").exists()
               and (out / "compiled" / "tests" / "LICENSE-THIRD-PARTY").is_file())
         comp_sums = json.loads((out / "compiled" / ".cargo-checksum.json").read_text())
         check("compiled crate's checksum file lists exactly the kept files",
-              set(comp_sums["files"]) == {"Cargo.toml", "LICENSE-MIT", "tests/LICENSE-THIRD-PARTY", "src/lib.rs", "examples/doc.rs", "src/doc.md"})
+              set(comp_sums["files"]) == {"Cargo.toml", "LICENSE-MIT", "tests/LICENSE-THIRD-PARTY", "src/lib.rs", "examples/doc.rs", "README.md",
+                                        "src/tables/a.csv", "src/tables/b.csv", "proto/schema.proto"})
 
         archive = tmp / "vendor.tar.xz"
         with contextlib.redirect_stdout(io.StringIO()):
@@ -135,6 +203,10 @@ def main():
             check("the audit fails on a changed file", False)
         except SystemExit as e:
             check("the audit names the changed file", "NOTICE.txt" in str(e))
+
+        check_windows_bindings(tmp)
+        check_lower_minimum(tmp)
+        check_times(tmp)
 
     if FAILURES:
         for f in FAILURES:

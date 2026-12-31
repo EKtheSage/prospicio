@@ -8,6 +8,9 @@ name: CRAN tarball
 # Windows. Each check builds the PDF and validates the HTML manual.
 # Each `R CMD check --as-cran` uses its own directory outside the checkout
 # with an empty CARGO_HOME. Both Linux jobs run without a network.
+# Two jobs compile with the oldest Rust the tarball accepts, which is what
+# CRAN's Windows machine has (CRAN_RUST in the script). The Windows R-devel
+# job, the setup of CRAN's incoming check, also has a time limit.
 # The run stores the tarball and logs as artifacts. The maintainer
 # handles CRAN submission (docs/release.md, "The CRAN submission").
 #
@@ -34,6 +37,7 @@ on:
       - "R/prospicio/.Rbuildignore"
       - "R/prospicio/R/zzz.R"
       - "validation/scripts/cran_tarball.py"
+      - "validation/scripts/cran_tests.R"
       - "validation/scripts/test_cran_tarball.py"
       - ".github/workflows/cran.yml"
 
@@ -96,13 +100,22 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         r: [release]
+        rust: [stable]
         # CRAN asks for a check with current R-devel before submission.
         # Build only once with released R and check the exact same bytes.
         include:
           - os: ubuntu-latest
             r: devel
+            rust: oldest
+          # CRAN's incoming check on Windows, and the one that can turn a
+          # new package away for its check time: more than 10 minutes
+          # without the installation. CRAN's machine took one to two times
+          # as long as this runner on the steps both logs show, so the
+          # limit here is well below that.
           - os: windows-latest
             r: devel
+            rust: oldest
+            max_minutes: 7
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -111,8 +124,19 @@ jobs:
       # The checkout is for the script only: the check runs on the tarball,
       # in a directory outside it.
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # `oldest`: CRAN_RUST in the script, the minimum the tarball declares.
+      - name: Rust version
+        id: rust
+        run: |
+          version=stable
+          if [ "${{ matrix.rust }}" = oldest ]; then
+            version=$(sed -n 's/^CRAN_RUST = "\([0-9.]*\)"$/\1/p' validation/scripts/cran_tarball.py)
+            [ -n "$version" ]
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ steps.rust.outputs.version }}
           targets: ${{ matrix.os == 'windows-latest' && 'x86_64-pc-windows-gnu' || '' }}
       - uses: r-lib/actions/setup-r@v2  # installs Rtools on Windows
         with:
@@ -170,6 +194,7 @@ jobs:
             if command -v "$tool"; then echo "$tool is still on the PATH"; exit 1; fi
           done
           cmd=(python validation/scripts/cran_tarball.py check "$tarball" "$RUNNER_TEMP/check" --lib "$RLIB")
+          if [ -n "${{ matrix.max_minutes }}" ]; then cmd+=(--max-minutes "${{ matrix.max_minutes }}"); fi
           if [ "$RUNNER_OS" = Linux ]; then
             # A network namespace with no network: the install cannot
             # reach crates.io or anything else.
@@ -188,6 +213,7 @@ jobs:
           path: |
             ${{ runner.temp }}/check/prospicio.Rcheck/00check.log
             ${{ runner.temp }}/check/prospicio.Rcheck/00install.out
+            ${{ runner.temp }}/check/prospicio.Rcheck/check-times.tsv
             ${{ runner.temp }}/check/prospicio.Rcheck/prospicio-manual.pdf
             ${{ runner.temp }}/check/prospicio.Rcheck/prospicio-manual.log
             ${{ runner.temp }}/check/prospicio.Rcheck/tests/*.Rout*

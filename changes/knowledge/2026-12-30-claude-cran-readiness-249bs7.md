@@ -1,0 +1,1 @@
+* **Update**: [The R package's CRAN tarball](/environment/cran-tarball.md) records the Rust versions of CRAN's machines, why `checking compiled code` took minutes on Windows and how whole-program optimization shortens it, and what the smaller archive leaves out.

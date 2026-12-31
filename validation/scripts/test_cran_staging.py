@@ -16,9 +16,14 @@ class TestStaging(unittest.TestCase):
             stage = Path(tmp)
             tests = stage / "tests"
             shutil.copytree(ct.PKG / "tests", tests, ignore=shutil.ignore_patterns("*.Rout*"))
-            self.assertTrue((tests / "helper.R").is_file())
+            total = len(list(tests.glob("test-*.R")))
             omitted = ct.leave_out_tests(stage)
-            self.assertGreater(len(list(tests.glob("test-*.R"))), len(omitted))
+            cases = tests / "cases"
+            self.assertEqual(len(list(cases.glob("test-*.R"))), total - len(omitted))
+            self.assertGreater(total, len(omitted))
+            self.assertTrue((cases / "helper.R").is_file())
+            # R CMD check starts a process for each file here: one driver.
+            self.assertEqual([p.name for p in tests.glob("*.R")], ["run-all.R"])
 
     def test_unrecognised_helper_lookup_reports_the_test(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -34,6 +39,7 @@ class TestStaging(unittest.TestCase):
             stage = Path(tmp)
             tests = stage / "tests"
             tests.mkdir()
+            (tests / "helper.R").write_text("near <- function(a, b) TRUE\n", encoding="utf-8")
             standalone = tests / "test-standalone.R"
             standalone.write_text(
                 'source("R/prospicio/tests/helper.R")\n'
@@ -44,7 +50,9 @@ class TestStaging(unittest.TestCase):
             data = tests / "test-with-data.R"
             data.write_text('read.csv(validation("data", "raa.csv"))\n', encoding="utf-8")
             self.assertEqual(ct.leave_out_tests(stage), [data.name])
-            self.assertEqual(standalone.read_text(encoding="utf-8").splitlines()[0], 'source("helper.R")')
+            staged = tests / "cases" / standalone.name
+            self.assertEqual(staged.read_text(encoding="utf-8").splitlines()[0], 'source("helper.R")')
+            self.assertEqual([p.name for p in tests.iterdir() if p.is_file()], ["run-all.R"])
 
 
 if __name__ == "__main__":

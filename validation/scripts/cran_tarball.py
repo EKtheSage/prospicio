@@ -12,7 +12,9 @@ Rust asks (https://cran.r-project.org/web/packages/using_rust.html):
    `bootstrap.R` (PROSPICIO_BOOTSTRAP_OUT) to put the workspace crates the
    package needs, with the root manifest and `Cargo.lock`, into its
    `src/rust/`. Every copied workspace file is compared byte for byte with
-   its source.
+   its source. The staged manifest and DESCRIPTION then declare
+   `CRAN_RUST`, the Rust of CRAN's machines, instead of the workspace's
+   newer minimum.
 2. It lets cargo cut the lock file down to `prospicio-r`'s graph and checks
    that every remaining entry has the version and checksum of the root
    `Cargo.lock`: the package builds the versions the workspace tests.
@@ -23,8 +25,9 @@ Rust asks (https://cran.r-project.org/web/packages/using_rust.html):
    their `Cargo.toml` and lose their sources, so cargo still resolves the
    lock file offline but the tarball does not carry them. Tests, benches and
    examples of the kept crates go too (cargo does not build them for a
-   dependency), and each `.cargo-checksum.json` keeps the package checksum
-   and drops the per-file list, as `cargo vendor` users do when they prune.
+   dependency), and so do data files that no code names and the parts of
+   the Windows API bindings that no build turns on. Each
+   `.cargo-checksum.json` lists the files that stay.
 4. The vendored crates become `src/rust/vendor.tar.xz` (xz, as CRAN asks),
    written in a fixed order with fixed owners and times, so the same lock
    file gives the same bytes; `src/rust/vendor-config.toml` points cargo at
@@ -35,7 +38,8 @@ Rust asks (https://cran.r-project.org/web/packages/using_rust.html):
 6. The test files that need this checkout (`validation/reference/`, the
    guides) or run for more than a few seconds (`SLOW_TESTS`, the
    NUTS-heavy files) stay out of the tarball; CI runs them all from the
-   checkout as before.
+   checkout as before. The others go to tests/cases/ and run in one R
+   process, started from tests/run-all.R (`cran_tests.R`).
 7. `R CMD build` makes the tarball, and the script prints its size and the
    vendored archive's size and SHA-256.
 
@@ -43,7 +47,9 @@ Rust asks (https://cran.r-project.org/web/packages/using_rust.html):
 checkout), points CARGO_HOME at an empty directory, sets
 CARGO_NET_OFFLINE, and runs `R CMD check --as-cran` there with
 `R_LIBS` set to a private library under WORK when `--lib` is not given.
-CI wraps it in a network namespace without a network on Linux.
+CI wraps it in a network namespace without a network on Linux. It times
+every step, and `--max-minutes` fails a check that takes too long: CRAN
+turns away a new package whose check takes over 10 minutes on Windows.
 
 Neither command deletes anything outside OUT or WORK, and both refuse a
 directory that exists and is not empty.
@@ -62,17 +68,20 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PKG = ROOT / "R" / "prospicio"
+TEST_DRIVER = ROOT / "validation" / "scripts" / "cran_tests.R"
 
 # The targets the CRAN tarball builds on: CRAN's check machines (Linux,
 # macOS on both architectures, Windows with Rtools' GNU toolchain) and the
 # other systems R users build source packages on, and each as the host
-# that runs build scripts (rustup installs the MSVC host on Windows). A
-# crate no target here builds is cut to its manifest.
+# that runs build scripts (rustup installs the MSVC host on Windows, and
+# src/Makevars.win always builds for the GNU target). A crate no target
+# here builds is cut to its manifest.
 PLATFORMS = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -83,10 +92,35 @@ PLATFORMS = [
     "aarch64-apple-darwin",
     "x86_64-pc-windows-gnu",
     "x86_64-pc-windows-msvc",
-    "x86_64-pc-windows-gnullvm",
-    "aarch64-pc-windows-gnullvm",
     "x86_64-unknown-freebsd",
 ]
+
+# The oldest Rust the tarball builds on. The workspace's own minimum
+# (`rust-version`) follows the current stable release, but CRAN's machines
+# update late: in December 2026 rustc was 1.92.0 on Windows, 1.93.0 on macOS
+# and 1.99.1 on Debian (knowledge/environment/cran-tarball.md). `build`
+# writes this version into the staged manifest and SystemRequirements, and
+# CI compiles the tarball with it on Windows. Burn 0.21 needs 1.92 too. Raise
+# it when CRAN's Windows machine has a newer Rust.
+CRAN_RUST = "1.92"
+
+# The cargo configuration of the tarball's build: the vendored crates in
+# place of crates.io, and whole-program optimization (LTO), which drops the
+# functions the package never calls. On Windows `checking compiled code`
+# runs `objdump -x` on the DLL three times and R reads its output a byte at a
+# time. The output lists every function's unwind data: 38 MB without LTO,
+# which took 3 to 6 minutes on CI's runners, and 15 MB with it.
+VENDOR_CONFIG = """\
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+"""
 
 # Test files left out of the CRAN tarball for their run time: each took
 # five seconds or more with one rayon thread (in CI or in the staged
@@ -143,22 +177,79 @@ HELPER_LINES = (HELPER_LINE, 'source("R/prospicio/tests/helper.R")')
 PRUNED_DIRS = {"tests", "benches", "examples"}
 
 
+# Files that hold data or text rather than code: test inputs, benchmark
+# results, papers, lock files, READMEs. rustc reads one only where a source
+# file names it (`include_str!("../README.md")`), so one that no code line
+# names stays out of the archive.
+DATA_SUFFIXES = {
+    ".bin", ".csv", ".dat", ".gz", ".html", ".jpg", ".json", ".lock", ".log", ".mca", ".md", ".mtx",
+    ".ndjson", ".orig", ".pdf", ".png", ".svg", ".txt", ".yaml", ".yml",
+}
+
+
+def code_lines(crate: Path) -> str:
+    """The Rust code of a crate outside PRUNED_DIRS, without its `//`
+    comment lines (documentation names many files that nothing includes),
+    but with `#[doc = include_str!(...)]` attributes, which are code."""
+    lines = []
+    for f in crate.rglob("*.rs"):
+        if f.relative_to(crate).parts[0] in PRUNED_DIRS:
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        lines += [line for line in text.splitlines() if not line.lstrip().startswith("//")]
+    return "\n".join(lines)
+
+
 def prunable(crate: Path) -> set[str]:
-    """The PRUNED_DIRS of a crate that no file outside them mentions (its
-    Cargo.toml aside, which lists the test and bench targets)."""
+    """The PRUNED_DIRS of a crate that its code outside them does not name."""
     present = {d for d in PRUNED_DIRS if (crate / d).is_dir()}
     if not present:
         return set()
-    text = []
-    for f in crate.rglob("*"):
+    code = code_lines(crate)
+    return {d for d in present if f"{d}/" not in code}
+
+
+def unread_data(crate: Path) -> set[str]:
+    """The data files of a crate (DATA_SUFFIXES, by path from the crate)
+    whose name, and whose directory's name, appear on no line of its code.
+    Licence files are decided elsewhere and always stay."""
+    data = [f for f in crate.rglob("*") if f.is_file() and f.suffix.lower() in DATA_SUFFIXES]
+    if not data:
+        return set()
+    code = code_lines(crate)
+    out = set()
+    for f in data:
         rel = f.relative_to(crate)
-        if f.is_file() and rel.parts[0] not in PRUNED_DIRS and rel.as_posix() != "Cargo.toml" and f.suffix in {".rs", ".md", ".toml", ""}:
-            try:
-                text.append(f.read_text(encoding="utf-8"))
-            except (UnicodeDecodeError, OSError):
-                pass
-    joined = "\n".join(text)
-    return {d for d in present if f"{d}/" not in joined}
+        folder = rel.parent.name
+        named = f.name in code or (folder not in {"", "src"} and f"{folder}/" in code)
+        if not named and rel.as_posix() != ".cargo-checksum.json":
+            out.add(rel.as_posix())
+    return out
+
+
+def unused_bindings(crate: Path, name: str, features: set[str]) -> set[str]:
+    """Directories of `windows-sys` (by path from the crate) whose cargo
+    feature is off in every build of prospicio-r. The crate has one module
+    per part of the Windows API, src/Windows/Win32/System/Threading for the
+    feature `Win32_System_Threading`, each behind `#[cfg(feature = "...")]`,
+    so rustc does not open the files of the others. A feature turns on its
+    parents, so the directories above a used one stay."""
+    if name != "windows-sys":
+        return set()
+    base = crate / "src" / "Windows"
+    off = set()
+    for d in sorted(p for p in base.rglob("*") if p.is_dir()):
+        rel = d.relative_to(base).as_posix()
+        if rel.replace("/", "_") in features or any(rel.startswith(f"{o}/") for o in off):
+            continue
+        gate = f'#[cfg(feature = "{rel.replace("/", "_")}")]'
+        if gate not in (d.parent / "mod.rs").read_text(encoding="utf-8"):
+            sys.exit(f"{crate.name}: no {gate} in {d.parent}/mod.rs")
+        off.add(rel)
+    return {f"src/Windows/{o}" for o in off}
 
 
 # A crate's licence and notice texts stay in the archive byte for byte,
@@ -194,19 +285,22 @@ def licence_files(crate: Path) -> set[str]:
     return found
 
 
-def copy_crate(src: Path, dst: Path, compiled: bool) -> None:
-    """Copy one vendored crate: all of it but its prunable directories when
-    it is compiled, else its manifest, its licence files and an empty
+def copy_crate(src: Path, dst: Path, compiled: bool, features: set[str] = frozenset()) -> None:
+    """Copy one vendored crate: all of it but its prunable directories, its
+    unread data files and its unused Windows bindings when it is compiled
+    (with `features`, the union over every build), else its manifest, its licence files and an empty
     lib.rs. Either way every licence file comes along, and the checksum
     file lists the kept files with their upstream checksums, which cargo
     verifies when it builds."""
     upstream = json.loads((src / ".cargo-checksum.json").read_text(encoding="utf-8"))
     lib = None
     if compiled:
-        drop = prunable(src)
+        name = tomllib.loads((src / "Cargo.toml").read_text(encoding="utf-8"))["package"]["name"]
+        drop = prunable(src) | unread_data(src) | unused_bindings(src, name, features)
 
-        def ignore(directory: str, names: list[str], top=src, drop=drop) -> set[str]:
-            return set(names) & drop if Path(directory) == top else set()
+        def ignore(directory: str, names: list[str]) -> set[str]:
+            rel = Path(directory).relative_to(src)
+            return {n for n in names if (rel / n).as_posix() in drop}
         shutil.copytree(src, dst, ignore=ignore)
     else:
         # The manifest alone: cargo reads it to resolve the lock file,
@@ -356,6 +450,22 @@ def bootstrap(stage: Path, rscript: str) -> None:
     print(f"workspace crates: {len(list(crates.iterdir()))}, {count} files identical to the checkout")
 
 
+def lower_minimum(stage: Path) -> None:
+    """Declare CRAN_RUST as the minimum in the staged workspace manifest,
+    whose version every prospicio-* crate inherits, and in DESCRIPTION's
+    SystemRequirements, which tools/rust-check.R reads. The sources stay as
+    they are."""
+    for path, pattern, new in [
+        (stage / "src" / "rust" / "Cargo.toml", r'^rust-version = "[0-9.]+"$', f'rust-version = "{CRAN_RUST}"'),
+        (stage / "DESCRIPTION", r"(?<=rustc >= )[0-9.]+(?=,)", CRAN_RUST),
+    ]:
+        text, n = re.subn(pattern, new, path.read_text(encoding="utf-8"), flags=re.M)
+        if n != 1:
+            sys.exit(f"{path.name}: expected one minimum Rust version, found {n}")
+        path.write_text(text, encoding="utf-8", newline="\n")
+    print(f"minimum Rust in the tarball: {CRAN_RUST}")
+
+
 def trim_lock(rust: Path, offline: bool) -> dict:
     """Let cargo cut the copied lock file to prospicio-r's graph, then check
     that it kept the workspace's versions and checksums."""
@@ -374,11 +484,13 @@ def trim_lock(rust: Path, offline: bool) -> dict:
     return json.loads(meta.stdout)
 
 
-def built_packages(rust: Path, offline: bool) -> set[tuple[str, str]]:
+def built_packages(rust: Path, offline: bool) -> dict[tuple[str, str], set[str]]:
     """Packages (name, version) that a build of prospicio-r with its default
     features can compile when the target, and the host that runs build
-    scripts and proc macros, are any of PLATFORMS. Two cargo views,
-    intersected, so the answer does not depend on the machine running this:
+    scripts and proc macros, are any of PLATFORMS, each with the features it
+    is built with (the union over its builds). Two cargo views, whose
+    dependency edges are intersected, so the answer does not depend on the
+    machine running this:
 
     - `cargo tree --target all` applies the feature resolver (only the
       optional dependencies the default features turn on) but keeps every
@@ -391,15 +503,25 @@ def built_packages(rust: Path, offline: bool) -> set[tuple[str, str]]:
     flags = ["--offline"] if offline else []
     out = subprocess.run(
         ["cargo", "tree", "-p", "prospicio-r", "-e", "normal,build", "--target", "all",
-         "--prefix", "none", "-f", "{p}", *flags],
+         "--prefix", "depth", "-f", "|{p}|{f}|", *flags],
         cwd=rust, check=True, capture_output=True, text=True, encoding="utf-8",
     ).stdout
-    resolved = set()
+    # Each line is a depth, the package and its features; the package above
+    # it at the depth before depends on it. A package seen before is listed
+    # without its dependencies.
+    resolved: set[tuple] = set()
+    features: dict[tuple[str, str], set[str]] = {}
+    path: list[tuple[str, str]] = []
     for line in out.splitlines():
-        m = re.match(r"(\S+) v(\S+)", line)
-        if m:
-            resolved.add((m.group(1), m.group(2)))
-    on_platforms: set[tuple[str, str]] = set()
+        m = re.match(r"(\d+)\|(\S+) v([^ |]+)[^|]*\|([^|]*)\|", line)
+        if not m:
+            continue
+        depth, key = int(m[1]), (m[2], m[3])
+        features.setdefault(key, set()).update(f for f in m[4].split(",") if f)
+        path = [*path[:depth], key]
+        if depth:
+            resolved.add((path[depth - 1], key))
+    built: set[tuple[str, str]] = set()
     for target in PLATFORMS:
         meta = json.loads(subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--filter-platform", target, *flags],
@@ -410,13 +532,16 @@ def built_packages(rust: Path, offline: bool) -> set[tuple[str, str]]:
         root = next(i for i, nv in names.items() if nv[0] == "prospicio-r")
         seen, queue = {root}, [root]
         while queue:
-            for dep in nodes[queue.pop()]["deps"]:
+            node = queue.pop()
+            for dep in nodes[node]["deps"]:
                 if {k["kind"] for k in dep["dep_kinds"]} <= {"dev"} or dep["pkg"] in seen:
+                    continue
+                if (names[node], names[dep["pkg"]]) not in resolved:
                     continue
                 seen.add(dep["pkg"])
                 queue.append(dep["pkg"])
-        on_platforms |= {names[i] for i in seen}
-    return resolved & on_platforms
+        built |= {names[i] for i in seen}
+    return {key: features[key] for key in built}
 
 
 def vendor(rust: Path, work: Path, offline: bool, reuse: Path | None) -> tuple[Path, list[dict], list[dict]]:
@@ -449,8 +574,9 @@ def vendor(rust: Path, work: Path, offline: bool, reuse: Path | None) -> tuple[P
     kept, stubbed = [], []
     for d in dirs:
         pkg = by_dir[d]
-        compiled = (pkg["name"], pkg["version"]) in built
-        copy_crate(raw / d, out / d, compiled)
+        key = (pkg["name"], pkg["version"])
+        compiled = key in built
+        copy_crate(raw / d, out / d, compiled, built.get(key, set()))
         (kept if compiled else stubbed).append({**pkg, "dir": d})
     print(f"vendored crates: {len(kept)} with sources, {len(stubbed)} as manifests only")
     return out, raw, kept, stubbed
@@ -547,15 +673,17 @@ def leave_out_tests(stage: Path) -> list[str]:
                 NEEDS_CHECKOUT.search(line) for line in lines if not line.lstrip().startswith("#")
             ):
                 left.append(f.name)
-    with open(stage / ".Rbuildignore", "a", encoding="utf-8", newline="\n") as ign:
-        ign.write("\n# The CRAN tarball (validation/scripts/cran_tarball.py)\n")
-        for name in left:
-            ign.write(f"^tests/{re.escape(name)}$\n")
-    # R CMD check runs each file from tests/ without --file, where the
-    # files' own lookup of helper.R falls back to the checkout's
-    # R/prospicio/tests/: in the tarball they source it from tests/.
+    # R CMD check runs every .R file directly under tests/ in an R process
+    # of its own, from tests/ and without --file. One driver runs the files
+    # of tests/cases/ in one process instead (cran_tests.R), so the package
+    # loads once rather than once per file. The files' own lookup of
+    # helper.R would fall back to the checkout's R/prospicio/tests/: in the
+    # tarball they source it from the directory they run in.
+    cases = tests / "cases"
+    cases.mkdir()
     for f in sorted(tests.glob("test-*.R")):
         if f.name in left:
+            f.unlink()
             continue
         text = f.read_text(encoding="utf-8")
         line = next((h for h in HELPER_LINES if h in text), None)
@@ -564,8 +692,11 @@ def leave_out_tests(stage: Path) -> list[str]:
                 f"{f.name} needs the shared helper for CRAN staging. "
                 f"Add {HELPER_LINES[1]} or use the standard file lookup."
             )
-        f.write_text(text.replace(line, 'source("helper.R")'), encoding="utf-8", newline="\n")
-    kept = len(list(tests.glob("test-*.R"))) - len(left)
+        (cases / f.name).write_text(text.replace(line, 'source("helper.R")'), encoding="utf-8", newline="\n")
+        f.unlink()
+    (tests / "helper.R").rename(cases / "helper.R")
+    shutil.copy2(TEST_DRIVER, tests / "run-all.R")
+    kept = len(list(cases.glob("test-*.R")))
     print(f"tests: {kept} files in the tarball, {len(left)} left out (slow or reading the checkout)")
     return left
 
@@ -576,6 +707,7 @@ def build(args: argparse.Namespace) -> None:
     stage = out / "stage" / "prospicio"
     copy_package(stage)
     bootstrap(stage, rscript)
+    lower_minimum(stage)
     rust = stage / "src" / "rust"
     trim_lock(rust, args.offline)
     vendor_dir, raw, kept, stubbed = vendor(rust, out / "work", args.offline, Path(args.reuse_vendor) if args.reuse_vendor else None)
@@ -583,11 +715,7 @@ def build(args: argparse.Namespace) -> None:
     write_archive(vendor_dir, archive)
     licences = audit_archive(archive, raw, {p["dir"] for p in stubbed})
     print(f"vendor.tar.xz matches upstream: every file's bytes and checksum, and {licences} licence files of {len(kept) + len(stubbed)} crates")
-    (rust / "vendor-config.toml").write_text(
-        '[source.crates-io]\nreplace-with = "vendored-sources"\n\n'
-        '[source.vendored-sources]\ndirectory = "vendor"\n',
-        encoding="utf-8", newline="\n",
-    )
+    (rust / "vendor-config.toml").write_text(VENDOR_CONFIG, encoding="utf-8", newline="\n")
     version = re.search(r"^Version: *(\S+)", (stage / "DESCRIPTION").read_text(), re.M).group(1)
     licences = write_authors(stage / "inst" / "AUTHORS", kept, stubbed, version)
     add_authors_entry(stage / "DESCRIPTION")
@@ -606,6 +734,57 @@ def build(args: argparse.Namespace) -> None:
 
 
 # --- check ---------------------------------------------------------------
+
+
+def timed_steps(lines) -> list[tuple[str, float]]:
+    """Print R CMD check's output as it comes and return each step with its
+    seconds. R prints times for a few steps only (installation, examples,
+    tests), and leaves out others that take minutes: it prints a step's line
+    when the step ends, so the time since the line before is the step's."""
+    steps: list[tuple[str, float]] = []
+    last = time.monotonic()
+    tests = None
+    for line in lines:
+        print(line, end="", flush=True)
+        now = time.monotonic()
+        # `checking tests ...` ends its line when the tests start, and
+        # their result comes on a line of its own.
+        if tests is not None and re.match(r"\s*(\[[^]]*\] )?(OK|NOTE|WARNING|ERROR)\s*$", line):
+            steps.append((tests, now - last))
+            tests, last = None, now
+        elif line.startswith("* checking "):
+            if tests is not None:
+                steps.append((tests, now - last))
+                tests, last = None, now
+            name = line[2:].split(" ...")[0].strip()
+            if line.rstrip().endswith("..."):
+                tests = name
+            else:
+                steps.append((name, now - last))
+            last = now
+        elif line.startswith("* ") and tests is None:
+            last = now
+    return steps
+
+
+def is_cran_time(step: str) -> bool:
+    """Whether CRAN's incoming check counts the step in its "Overall
+    checktime": the installation runs before that clock starts, and the
+    Windows machine does not repeat the examples with --run-donttest."""
+    return "can be installed" not in step and "--run-donttest" not in step
+
+
+def report_times(steps: list[tuple[str, float]], out: Path) -> float:
+    """Write every step's seconds to `out`, print the slow ones and the
+    total that counts for CRAN's limit, and return that total in minutes."""
+    out.write_text("".join(f"{t:.1f}\t{name}\n" for name, t in steps), encoding="utf-8")
+    counted = sum(t for name, t in steps if is_cran_time(name))
+    print("steps of 10 s or more:")
+    for name, t in sorted(steps, key=lambda x: -x[1]):
+        if t >= 10:
+            print(f"  {t:6.0f} s  {name}{'' if is_cran_time(name) else ' (not counted)'}")
+    print(f"check time without the installation: {counted / 60:.1f} min (CRAN's limit is 10 min)")
+    return counted / 60
 
 
 def check(args: argparse.Namespace) -> None:
@@ -636,9 +815,15 @@ def check(args: argparse.Namespace) -> None:
         run([rscript, "-e", f'install.packages("S7", lib = "{lib.as_posix()}", repos = "https://cloud.r-project.org")'], env=env)
     cmd = [r, "CMD", "check", "--as-cran", "--timings", *args.check_args, local.name]
     print("+", " ".join(cmd), flush=True)
-    code = subprocess.run(cmd, cwd=work, env=env).returncode
+    with subprocess.Popen(
+        cmd, cwd=work, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace", bufsize=1,
+    ) as proc:
+        steps = timed_steps(proc.stdout)
+    code = proc.returncode
     checkdir = work / "prospicio.Rcheck"
     print(f"\ncheck directory: {checkdir}")
+    minutes = report_times(steps, checkdir / "check-times.tsv")
     print(f"files cargo wrote under the empty CARGO_HOME: {sum(1 for _ in cargo_home.rglob('*'))}")
     timings = checkdir / "prospicio-Ex.timings"
     if timings.is_file():
@@ -656,6 +841,8 @@ def check(args: argparse.Namespace) -> None:
         print(status or "00check.log has no Status line")
     if code != 0 or "ERROR" in status or "WARNING" in status or not status:
         sys.exit(f"R CMD check failed (exit {code}): {status or 'no status'}")
+    if args.max_minutes is not None and minutes > args.max_minutes:
+        sys.exit(f"the check took {minutes:.1f} min without the installation, over the {args.max_minutes:g} min allowed here")
 
 
 def main() -> None:
@@ -669,6 +856,7 @@ def main() -> None:
     c.add_argument("tarball")
     c.add_argument("work", help="a new directory outside the checkout")
     c.add_argument("--lib", help="an R library with S7, instead of installing it into WORK")
+    c.add_argument("--max-minutes", type=float, help="fail when the check, without the installation, takes longer")
     c.add_argument("check_args", nargs="*", help="more arguments for R CMD check, after --")
     args = parser.parse_args()
     {"build": build, "check": check}[args.cmd](args)

@@ -17,7 +17,9 @@ with_package <- function(pkg) {
 # under the runner, records it for the runner's summary. For a comparison
 # that cannot hold on this machine for a reason the test has checked.
 skip_block <- function(reason) {
-  file <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+  # The CRAN tarball runs the files in one process, whose driver names each.
+  file <- getOption("prospicio.test_file",
+                    sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]))
   line <- sprintf("SKIP %s: %s", basename(file), reason)
   cat(line, "\n", sep = "")
   log <- Sys.getenv("PROSPICIO_R_SKIP_LOG")
